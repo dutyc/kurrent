@@ -1,6 +1,6 @@
 # Architecture
 
-![Architecture](../../docs/public/architecture.svg)
+![Architecture](../../docs/public/diagrams/en/architecture.svg)
 
 ## Control Plane / Data Plane Separation
 

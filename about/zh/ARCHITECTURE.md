@@ -1,6 +1,6 @@
 # 架构
 
-![架构设计](../../docs/public/architecture.svg)
+![架构设计](../../docs/public/diagrams/zh/architecture.svg)
 
 ## 控制面 / 数据面分离
 

@@ -18,7 +18,6 @@ Kurrent 的代码分属两个仓库：主仓库 [kurrent](https://github.com/dut
 | --- | --- | --- |
 | `main` | 部署线。提供 TPM 2.0 证明与 Secure Boot 签名首跳，`build-sb.sh` 产出 `dist/secureboot/snponly-sb.efi` | 持续更新 |
 | `legacy/no-tpm` | 与主仓同名分支配套的固件：软件设备密钥与 TOFU，不签名 | 可选 |
-| `research/nvme-of` | NVMe-oF 引导的早期研究 | 研究 |
 | `legacy-iscsi` | iSCSI 时期的固件实现 | 归档 |
 
 两侧同名分支配套使用：`main` 按 TPM AK 与 PCR 基线准入设备，固件侧缺少 AK、quote 或签名首跳时引导不会完成；`legacy/no-tpm` 以注册的设备公钥验签，不使用 TPM 与签名首跳。
