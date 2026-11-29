@@ -1,5 +1,5 @@
 // sessions 子命令：列出 / 逐个吊销 / 全部踢下线管理面会话。
-// 会话登记在控制面 state/sessions.yml（key = sha256(jti)）：删条目即下一请求失效；
+// 会话登记在控制面 state/kurrent.db 的 sessions 表（key = sha256(jti)）：删条目即下一请求失效；
 // revoke-all 同时递增 epoch，旧 Cookie 即使被重放也失效。
 package command
 

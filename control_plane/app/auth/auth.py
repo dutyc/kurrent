@@ -3,12 +3,12 @@
 分层（认证/授权/审计分离）：
 - 认证（authenticate 路由依赖）：三种凭据串行短试（首个成功即止），产出 Identity；全失败 401
   1. X-Client-Cert-DN + X-Client-Class=human：nginx 443 mTLS 校验后按 issuer 注入；
-     CN 必须存在于 state/users.yml，组来自该文件（证书字段不承载组）
+     CN 必须存在于 state/users 表，组来自该文件（证书字段不承载组）
   2. Authorization: Bearer：管理 token（pki 台账校验，usage=admin）
   3. Cookie kurrent_session：HMAC-SHA256 签名会话（滑动续期），浏览器登录态
 - 授权（authorize_request 路由依赖）：读请求 viewer 组即可，写请求需 admin 组
 - 主体类（principal.py）：路由声明允许类，全局依赖在认证前比对并拒绝越类访问
-- 审计：authenticate 把身份写入 state.current_actor，OperationLog 自动附加 actor
+- 审计：authenticate 把身份写入 operations.current_actor，record() 自动附加 actor
 
 信任前提：X-Client-Class 只由 nginx 在 mTLS SUCCESS 时按 issuer 注入；控制面只监听
 unix socket，客户端无法自带头绕过（P1）。证书不再解析 O 字段。
@@ -29,7 +29,7 @@ from fastapi import HTTPException, Request, Response
 
 from .. import pki
 from . import sessions
-from ..core import state
+from ..storage.operations import current_actor
 from . import users
 from ..core.config import ADMIN_GROUP, CLIENT_CERT_DN_HEADER, CLIENT_CLASS_HEADER, settings
 
@@ -92,11 +92,11 @@ def parse_dn(dn: str) -> tuple[str, list[str]]:
 
 def _identity_from_dn(dn: str, *, issuer: str = "", serial: str = "",
                       fingerprint: str = "") -> Identity:
-    """证书身份：CN 必须在 users.yml 中，组只来自该文件（未知用户 403）。"""
+    """证书身份：CN 必须在 users 表 中，组只来自该文件（未知用户 403）。"""
     cn, _ = parse_dn(dn)
     if not cn:
         raise HTTPException(status_code=401, detail="unauthorized: empty client certificate DN")
-    groups = users.user_groups(settings.users_file, cn)
+    groups = users.user_groups(cn)
     if groups is None:
         raise HTTPException(status_code=403, detail=f"forbidden: unknown user {cn}")
     return Identity(name=cn, groups=groups, method="cert", principal_class="human",
@@ -228,8 +228,8 @@ def _session_authenticator(request: Request) -> Identity | None:
         groups = list(entry.get("groups") or [])
         principal, scopes = "automation", list(entry.get("scopes") or [])
     else:
-        # 人类会话：每次请求重查 users.yml——删用户立即失效，改组立即生效
-        groups = users.user_groups(settings.users_file, name)
+        # 人类会话：每次请求重查 users 表——删用户立即失效，改组立即生效
+        groups = users.user_groups(name)
         if groups is None:
             sessions.revoke_user(name)
             raise HTTPException(status_code=401, detail="unauthorized: session user no longer exists")
@@ -264,7 +264,7 @@ async def authenticate(request: Request, response: Response) -> Identity:
     if ident.method == "session" and request.method in WRITE_METHODS:
         _check_origin(request)
     request.state.identity = ident
-    state.current_actor.set(ident.name)
+    current_actor.set(ident.name)
     if ident.method == "session":
         _refresh_session(request, response)
     return ident

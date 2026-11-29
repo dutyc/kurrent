@@ -143,22 +143,22 @@ func TestInitMissingNetworkingKeys(t *testing.T) {
 func TestResolveControlPlaneDir(t *testing.T) {
 	repo, cp, _, _ := newFakeRepo(t)
 	// --dir 显式
-	if got, err := resolveControlPlaneDir(cp); err != nil || got != cp {
+	if got, err := resolveControlPlaneDir(cp, ""); err != nil || got != cp {
 		t.Fatalf("resolveControlPlaneDir(%s) = %q, %v", cp, got, err)
 	}
 	// 仓库根（cwd 下存在 control_plane/）
 	t.Chdir(repo)
-	if got, err := resolveControlPlaneDir(""); err != nil || got != cp {
+	if got, err := resolveControlPlaneDir("", ""); err != nil || got != cp {
 		t.Fatalf("repo root resolution = %q, %v, want %q", got, err, cp)
 	}
 	// 已位于 control_plane 内（cwd 下存在 config/）
 	t.Chdir(cp)
-	if got, err := resolveControlPlaneDir(""); err != nil || got != cp {
+	if got, err := resolveControlPlaneDir("", ""); err != nil || got != cp {
 		t.Fatalf("resolution inside control_plane = %q, %v, want %q", got, err, cp)
 	}
 	// 找不到
 	t.Chdir(t.TempDir())
-	if _, err := resolveControlPlaneDir(""); err == nil {
+	if _, err := resolveControlPlaneDir("", ""); err == nil {
 		t.Fatal("expected an error for the missing control_plane directory")
 	}
 }

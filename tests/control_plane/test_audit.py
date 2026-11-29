@@ -3,18 +3,28 @@
 import json
 
 import pytest
-import yaml
 
 from control_plane.app.auth import audit
 from control_plane.app import pki
 from control_plane.app.core.config import settings
+from control_plane.app.storage import users as users_store
+from db_helpers import audit_text, query
 
 
 def _events() -> list[dict]:
-    path = settings.audit_file
-    if not path.exists():
-        return []
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+    events = []
+    for row in query("SELECT * FROM auth_audit ORDER BY id"):
+        entry = {
+            "ts": row["ts"], "event": row["event"],
+            "principal_class": row["principal_class"], "principal": row["principal"],
+            "issuer": row["issuer"], "serial": row["serial"],
+            "fingerprint_sha256": row["fingerprint_sha256"], "route": row["route"],
+            "decision": row["decision"], "reason": row["reason"],
+            "request_id": row["request_id"], "client_ip": row["client_ip"],
+        }
+        entry.update(json.loads(row["payload"] or "{}"))
+        events.append(entry)
+    return events
 
 
 def _event_for(response) -> dict:
@@ -27,10 +37,9 @@ def _alarms(name: str) -> list[dict]:
 
 
 @pytest.fixture(autouse=True)
-def users_file():
-    settings.users_file.write_text(yaml.safe_dump({
-        "users": {"admin": {"groups": ["admin"]}, "alice": {"groups": ["viewer"]}}
-    }, sort_keys=True), encoding="utf-8")
+def users_file(client):
+    users_store.upsert("admin", ["admin"])
+    users_store.upsert("alice", ["viewer"])
 
 
 @pytest.fixture()
@@ -67,7 +76,7 @@ def test_deny_event_records_reason_and_no_secret(client, secure):
     event = _event_for(res)
     assert event["decision"] == "deny"
     assert event["reason"]
-    raw = settings.audit_file.read_text(encoding="utf-8")
+    raw = audit_text()
     assert "0123456789abcdef" not in raw  # token 明文不入审计
 
 
@@ -139,15 +148,6 @@ def test_auth_failure_burst_alarms_on_fresh_clock(client, secure, monkeypatch):
     assert alarms
 
 
-def test_users_file_change_alarms(client, secure):
-    audit.check_users_file_change()
-    settings.users_file.write_text(yaml.safe_dump(
-        {"users": {"admin": {"groups": ["admin"]}}}, sort_keys=True), encoding="utf-8")
-    assert client.get("/agents", headers={
-        "X-Client-Cert-DN": "/CN=admin", "X-Client-Class": "human"}).status_code == 200
-    assert _alarms("users_file_changed")
-
-
 def test_bootstrap_identity_mismatch_alarms(client, tmp_path):
     original = settings.pki_dir
     object.__setattr__(settings, "pki_dir", tmp_path)
@@ -169,16 +169,17 @@ def test_boot_injected_unverified_alarms():
     assert _alarms("boot_credential_unverified")
 
 
-def test_pki_lifecycle_alarms(client, monkeypatch):
-    """管理员证书签发 / CA 生成（启动时）与 CRL 更新（吊销时）都留告警。"""
+def test_pki_lifecycle_alarms(client, monkeypatch, tmp_path):
+    """CA 生成、管理员证书签发与 CRL 更新（吊销）都留告警。"""
     from control_plane.app.pki import routes as certs_mod
     monkeypatch.setattr(certs_mod, "reload_nginx", lambda: {"status": "ok"})
+    pki.ensure_ca(tmp_path, "users")
     assert _alarms("ca_generated")
-    assert _alarms("admin_cert_issued")
     ca_cert, ca_key = pki.ensure_ca(settings.pki_dir, "users")
     pki.ensure_admin_credentials(settings.pki_dir, ca_cert, ca_key,
                                  settings.admin_conf.parent / "audit-user.conf",
                                  cn="audit-user", days=1)
+    assert _alarms("admin_cert_issued")
     res = client.delete("/pki/users/audit-user")
     assert res.status_code == 200, res.text
     assert _alarms("crl_updated")

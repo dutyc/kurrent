@@ -44,7 +44,7 @@ PSK 由认证密钥派生，不独立存储。轮换或吊销认证密钥因此�
 
 密钥明文只出现在链路必要范围：
 
-- 控制面 `state/credentials.yml`；
+- 控制面 `state/kurrent.db` 的 `credentials` 表；
 - Agent 缓存（含派生 PSK）；
 - 存储节点 configfs `dhchap_key`；
 - 存储节点内核 `.nvme` keyring。

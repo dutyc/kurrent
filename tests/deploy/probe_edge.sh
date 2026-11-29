@@ -135,14 +135,14 @@ if docker exec kurrent-webui test -s /etc/nginx/pki/clients.crl; then
 else
     fail "nginx container is missing /etc/nginx/pki/clients.crl"
 fi
-if docker exec kurrent-control-plane test -s /app/state/audit.jsonl; then
-    if docker exec kurrent-control-plane grep -q '"request_id"' /app/state/audit.jsonl; then
+if docker exec kurrent-control-plane test -s /app/state/kurrent.db; then
+    if docker exec kurrent-control-plane python -c 'import sqlite3,sys; c=sqlite3.connect("/app/state/kurrent.db"); sys.exit(0 if c.execute("select 1 from auth_audit where length(request_id) > 0 limit 1").fetchone() else 1)'; then
         pass "audit events contain request_id"
     else
         fail "audit events are missing request_id"
     fi
 else
-    fail "the control plane did not write /app/state/audit.jsonl"
+    fail "the control plane did not write /app/state/kurrent.db"
 fi
 
 # ── F-11：组件面 CRL 分发（nodes/control 双表，fail-closed 的原料在盘上）──
@@ -225,10 +225,10 @@ if [ -n "$TOKEN" ]; then
         "$(code -X DELETE -H "Authorization: Bearer $TOKEN" "$BASE/api/cp/devices/revoked")"
     check_code 200 "revoke the readonly token" \
         "$(code -X DELETE --cert "$CERT" --key "$KEY" "$BASE/api/cp/pki/tokens/$TOKEN_ID")"
-    if docker exec kurrent-control-plane grep -qF "$TOKEN" /app/state/audit.jsonl; then
-        fail "the audit file contains a plaintext token"
+    if docker exec kurrent-control-plane python -c 'import sqlite3; c=sqlite3.connect("/app/state/kurrent.db"); [print("|".join(str(v) for v in r)) for r in c.execute("select * from auth_audit")]' | grep -qF "$TOKEN"; then
+        fail "the audit records contain a plaintext token"
     else
-        pass "the audit file does not contain a plaintext token"
+        pass "the audit records do not contain a plaintext token"
     fi
 else
     fail "failed to issue the readonly token"

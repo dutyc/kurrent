@@ -14,7 +14,7 @@ title: "基础与状态"
 转发，容器健康检查走同一 socket。本机调试请经 443 入口，或进入控制面容器访问该 socket。
 
 > **说明：** 入口使用自签服务器证书（状态根下 `control-plane/state/certs/server.crt`，控制面启动时自动生成；
-> 状态根默认 `~/.local/state/kurrent`，`kurrent deployment show` 可查），curl 需加 `-k`，
+> 状态根为 `/var/lib/kurrent`，`kurrent deployment show` 可查），curl 需加 `-k`，
 > 或用 `--cacert <state>/control-plane/state/certs/server.crt` 固定信任该证书本体。未签名调试固件以
 > TOFU 固定该证书指纹；签名固件走 4443，只信任构建时嵌入的 boot CA。
 
@@ -29,20 +29,20 @@ title: "基础与状态"
 
 ## 状态与配置文件
 
-控制面的状态与配置分工如下（容器内路径；宿主对应状态根下的 `control-plane/{state,config,dnsmasq,bootstrap}/`，状态根默认 `~/.local/state/kurrent`，`KURRENT_STATE_DIR` 可覆盖）：
+控制面的台账集中在单个 SQLite 库（`state/kurrent.db`，0600）；密钥材料与派生文件仍在磁盘（容器内路径；宿主对应状态根下的 `control-plane/{state,dnsmasq,bootstrap}/`，系统状态根为 `/var/lib/kurrent`，`KURRENT_STATE_DIR` 可覆盖）：
 
-| 文件 | 含义 |
+| 存储 | 含义 |
 |---|---|
-| `config/agents.yml` | Agent 节点清单与调度角色 |
-| `state/devices.yml` | 设备台账（设备池 / 绑定 / 指纹 / TPM AK 与 PCR 基线）——**绑定关系唯一权威**（`bound_worker_id`） |
-| `state/workers.yml` | Worker 台账（计算身份 / 系统盘 / 默认启动） |
-| `state/credentials.yml` | NVMe-oF 认证密钥库（DHHC-1，按 Worker 跟盘） |
-| `state/credential-push.yml` | 凭据推送状态台账（逐 Agent 送达结果，对账与投影用，见[系统盘](./disks.md)） |
-| `state/masters.yml` | 母盘标签登记台账（os / os_version 备注，见[Agent 与存储](./agents.md)） |
-| `state/settings.json` | 运行时设置（注册窗口 / 证明强制开关） |
-| `state/users.yml` | 管理面用户组映射（CN → groups；首次启动自举 admin 条目，之后随证书 CN 查组） |
-| `state/sessions.yml` | 服务端会话登记（key = `sha256(jti)`；删条目即失效，`epoch` 用于全部下线） |
-| `state/audit.jsonl` | 认证/授权/凭据审计与告警（见[认证与授权](./auth.md)；与 `operations.jsonl` 分离） |
+| `state/kurrent.db` → `agents` | Agent 节点清单与调度角色 |
+| `state/kurrent.db` → `devices` | 设备台账（设备池 / 绑定 / 指纹 / TPM AK 与 PCR 基线）——**绑定关系唯一权威**（`bound_worker_id`） |
+| `state/kurrent.db` → `workers` | Worker 台账（计算身份 / 系统盘 / 默认启动） |
+| `state/kurrent.db` → `credentials` | NVMe-oF 认证密钥库（DHHC-1，按 Worker 跟盘） |
+| `state/kurrent.db` → `credential_pushes` | 凭据推送状态台账（逐 Agent 送达结果，对账与投影用，见[系统盘](./disks.md)） |
+| `state/kurrent.db` → `masters` | 母盘标签登记台账（os / os_version 备注，见[Agent 与存储](./agents.md)） |
+| `state/kurrent.db` → `kv_settings` | 运行时设置（注册窗口 / 证明强制开关） |
+| `state/kurrent.db` → `users` | 管理面用户组映射（CN → groups；首次启动自举 admin 条目，之后随证书 CN 查组） |
+| `state/kurrent.db` → `sessions` | 服务端会话登记（key = `sha256(jti)`；删条目即失效，`epoch` 用于全部下线） |
+| `state/kurrent.db` → `auth_audit` | 认证/授权/凭据审计与告警（见[认证与授权](./auth.md)；与 `operations` 表分离） |
 | `state/pki/ca/{users,nodes,control}/` | 三分根 CA（users=人类、nodes=节点组件、control=控制面客户端） |
 | `state/pki/users/issued.yml` | users 域证书登记（按序列号；含吊销时间与原因） |
 | `state/pki/components/issued.yml` | nodes 域组件证书登记（agent / nvmet-host，签发时写入；含吊销时间与原因） |
@@ -50,14 +50,14 @@ title: "基础与状态"
 | `state/pki/nginx/ca-bundle.pem` | nginx 信任包（仅 users + nodes 公钥；不含私钥） |
 | `state/pki/nginx/clients.crl` | nginx 客户端证书 CRL（users + nodes 两张表拼接） |
 | `state/pki/nginx/nodes.crl` / `control.crl` | 组件面 CRL（分别由 nodes / control CA 签发；经 `/enroll/crl` 分发给组件，`nextUpdate` 30 天） |
-| `state/operations.jsonl` | 控制面操作轨迹（含 actor） |
+| `state/kurrent.db` → `operations` | 控制面操作轨迹（含 actor） |
 | `dnsmasq/dhcp-hosts.conf` | `MAC -> hostname` 绑定（**派生视图**，权威在设备台账） |
 | `bootstrap/` | 首次部署的一次性管理凭据交换目录（`request` → `ready` → `consumed`；消费后删除） |
 
 说明：
 
-- 部署记录 `~/.kurrent/deployment.yaml`（0600）固定项目名、仓库根与状态根，不在容器内；`kurrent deployment show` 只读展示；
-- `workers.yml` **不记录 MAC**，MAC 与绑定关系统一由设备台账持有，Worker 侧只是投影；
+- 部署记录 `<state>/deployment.yaml`（0600）固定项目名、仓库根与状态根，不在容器内；`kurrent deployment show` 只读展示；
+- `kurrent.db 的 workers 表` **不记录 MAC**，MAC 与绑定关系统一由设备台账持有，Worker 侧只是投影；
 - compose 把整个 `dnsmasq/` 目录挂进控制面容器（控制面还要往该目录写 `dnsmasq.conf`）；
 - 写 `dhcp-hosts.conf` 采用**截断写**（保持 inode），不用临时文件做 atomic replace：该文件以文件级 bind mount 进 dnsmasq 容器，换掉 inode 后容器读到的仍是旧文件；
 - `dnsmasq/dhcp-hosts.conf` 一行一个绑定，格式固定为：

@@ -7,6 +7,7 @@ import yaml
 
 from control_plane.app import pki
 from control_plane.app.core.config import settings
+from control_plane.app.storage import users as users_store
 
 ADMIN_DN = "/CN=admin/O=admin"
 TEST_MAC = "00:11:22:33:44:ab"
@@ -17,10 +18,9 @@ def cert_headers(dn: str) -> dict:
 
 
 @pytest.fixture(autouse=True)
-def users_file():
-    settings.users_file.write_text(yaml.safe_dump({
-        "users": {"admin": {"groups": ["admin"]}, "alice": {"groups": ["viewer"]}}
-    }, sort_keys=True), encoding="utf-8")
+def users_file(client):
+    users_store.upsert("admin", ["admin"])
+    users_store.upsert("alice", ["viewer"])
 
 
 @pytest.fixture()

@@ -47,17 +47,17 @@ kurrent config show      # 注入默认值后的生效形态
 
 ```bash
 vim control_plane/kurrent.yaml
-kurrent config validate
-kurrent init
-kurrent config status
+sudo kurrent config validate
+sudo kurrent init --system
+sudo kurrent config status
 ```
 
 节点：
 
 ```bash
 vim storager/kurrent.yaml
-kurrent config validate --node
-kurrent join <cp-url>
+sudo kurrent config validate --node
+sudo kurrent join <cp-url>
 ```
 
 ## 接下来

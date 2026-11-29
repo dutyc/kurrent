@@ -14,7 +14,7 @@ The system is split along one clean line: the control plane handles identity, sc
 
 ### Controller
 
-The Controller is the brain of the cluster. The control-plane HTTP service listens only on an in-container unix socket; nginx exposes `:443` as the management entry for the WebUI and management API. Signed firmware uses `:4443` for boot HTTPS, which proxies only `/boot-vars`, `/devices/report` and `/devices/challenge`; `:80` only redirects. dnsmasq runs on the host network and serves DHCP, TFTP and boot files. State is persisted as plain files (YAML / JSONL) in the state root outside the repository (`control-plane/state/`, `control-plane/config/`, `control-plane/dnsmasq/`); there is no database. The control-plane declaration is authoritative, and artifacts such as `dnsmasq.conf` are rendered from it at startup. The WebUI and CLI are just REST clients, and the state location is decoupled from the repository.
+The Controller is the brain of the cluster. The control-plane HTTP service listens only on an in-container unix socket; nginx exposes `:443` as the management entry for the WebUI and management API. Signed firmware uses `:4443` for boot HTTPS, which proxies only `/boot-vars`, `/devices/report` and `/devices/challenge`; `:80` only redirects. dnsmasq runs on the host network and serves DHCP, TFTP and boot files. Control-plane ledgers, sessions, users and audit are persisted in `control-plane/state/kurrent.db` (SQLite, WAL, 0600) under the state root outside the repository; key material and derived files such as `control-plane/dnsmasq/` stay on disk. The system state root is `/var/lib/kurrent`. The control-plane declaration is authoritative, and artifacts such as `dnsmasq.conf` are rendered from it at startup. The WebUI and CLI are just REST clients, and the state location is decoupled from the repository.
 
 ### Storager
 
@@ -87,7 +87,7 @@ Device identity rests on the TPM AK, single-use nonce PCR quotes, the platform b
 
 ## State and Derived Artifacts
 
-The control-plane declaration and the node declaration are the only inputs; the former defines networking, PKI, the registration window and boot policy, while the latter defines the data directory, backend and NQN namespace. Runtime state lives under `<state>`, defaulting to `~/.local/state/kurrent` and pinned by `~/.kurrent/deployment.yaml`; ledgers, sessions, tokens, audit and PKI all live there, decoupled from the repository.
+The control-plane declaration and the node declaration are the only inputs; the former defines networking, PKI, the registration window and boot policy, while the latter defines the data directory, backend and NQN namespace. Runtime state lives under `<state>` (`/var/lib/kurrent` for system deployments) and is pinned by `<state>/deployment.yaml`; ledgers, sessions, tokens, audit and PKI all live there, decoupled from the repository.
 
 Trust material also lives under the state root: three root CAs (users, nodes, control) issue human, component and control-plane certificates; server certificates and CRLs serve nginx, while the boot chain is anchored by the boot CA embedded in the signed firmware; node identity, bootstrap credentials, component PKI and logs live under `<state>/storager`. On first deployment the management credential is handed to the deploying user through the one-shot exchange at `<state>/control-plane/bootstrap`; the bundle is deleted once consumed, while the authoritative `admin.conf` stays in the control-plane state directory.
 

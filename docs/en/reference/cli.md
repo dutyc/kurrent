@@ -11,7 +11,7 @@ mkdir -p bin
 cd cli
 go build -o ../bin/kurrent .
 sudo install -m 0755 ../bin/kurrent /usr/local/bin/kurrent
-kurrent init                   # first deployment: also installs management credentials into ~/.kurrent
+sudo kurrent init --system     # first system deployment: also installs management credentials into ~/.kurrent
 kurrent credentials install    # refresh the snapshot after rotation
 ```
 
@@ -32,7 +32,7 @@ Without management credentials, `--server` and `--token` must be given explicitl
 
 ### One-shot credential exchange
 
-The exchange directory `<state>/control-plane/bootstrap` (0700, owned by the deploying user) is mounted as `/app/bootstrap`:
+The exchange directory `<state>/control-plane/bootstrap` (0700, owned by the deploying process; root in system deployments) is mounted as `/app/bootstrap`:
 
 1. `init` writes `request`.
 2. Once PKI and `admin.conf` are ready, the control plane copies `admin.conf` and the server CA, admin certificate and key it references into `pki/`, rewrites the paths to be bundle-relative, writes them 0700/0600 with the exchange directory's owner, then writes `ready` (per-file SHA-256) last and removes `request`.
@@ -72,22 +72,22 @@ kurrent [--credentials PATH] [--server URL] [--token T] <group> <verb> [args]
 ```bash
 kurrent config print init-defaults > control_plane/kurrent.yaml
 $EDITOR control_plane/kurrent.yaml
-kurrent config validate
-kurrent init
-kurrent config status
+sudo kurrent config validate
+sudo kurrent init --system
+sudo kurrent config status
 ```
 
 `init` does the following:
 
 - preflights Docker/Compose v2, the WebUI build output, and ownership/writability of the state root and `~/.kurrent`;
 - builds the validation image and fully validates the declaration, writing nothing on failure;
-- creates the state root (default `~/.local/state/kurrent`), seeds the compose mount points, and writes the deployment record as `bootstrapping`; files written by the containers as root are re-owned to the directory's owner, so host-side backup and migration need no `sudo`;
+- creates the system state root `/var/lib/kurrent` (root 0700), seeds the compose mount points, and writes `<state>/deployment.yaml` as `bootstrapping`; `--system` also installs the declaration at `/etc/kurrent/kurrent.yaml`;
 - starts the stack under the pinned project `kurrent`, restarts the control plane, and waits for `/healthz`; rolls back to the previous declaration and restores service on startup failure;
 - waits for the one-shot credential exchange, verifies it, installs it into `~/.kurrent`, and runs an mTLS `GET /whoami` self-test with the installed copy;
 - consumes the bundle, restarts dnsmasq, confirms it stays up, and moves the record to `ready`;
 - is idempotent: rerunning after an edit applies the change; after moving the checkout it reuses the recorded state root and recreates the containers.
 
-`--config` can point at another declaration file and apply it as the control-plane configuration. `--state-dir` selects the state root; `--adopt-state` migrates legacy in-repository state (stops the old stack, copies and verifies every file, then removes the old copies after success).
+`--config` can point at another declaration file and apply it as the control-plane configuration. `--state-dir` selects the state root; `--system` uses `/var/lib/kurrent` and `/etc/kurrent` (requires root); `--adopt-state` migrates legacy in-repository state (stops the old stack, copies and verifies every file, then removes the old copies after success). A non-root lab deployment must pass an explicit `--state-dir`; a home-directory state root also requires `--allow-home-state`.
 
 ## Node join
 
@@ -104,7 +104,7 @@ kurrent join https://192.168.80.1 --token <token> --agent-id 3f2a9c1d8b7e
 `join` does the following:
 
 - generates `storager/kurrent.yaml` from the template when missing, or reads it and syncs the control-plane address when present;
-- creates `storager/{state,bootstrap,pki,logs,certs}` under the node state root (default `~/.local/state/kurrent`) and writes the identity `state/agent.id` and `bootstrap/agent.token` (0600);
+- creates `storager/{state,bootstrap,pki,logs,certs}` under the node state root (default `/var/lib/kurrent` for root; non-root must pass `--state-dir`) and writes the identity `state/agent.id` and `bootstrap/agent.token` (0600);
 - resolves the controller trust anchor into `certs/cp-ca.crt`: `--cp-ca` > the co-located controller's `control-plane/state/certs/server.crt` > an existing node copy;
 - injects `diskDir`, the node state root and the trust anchor as compose variables and converges the Agent under the pinned project `kurrent-storage`;
 - on the nvmet backend, checks kernel modules, configfs, and `tlshd >= 1.5.0`, and points to `storager/nvmeof/host-prepare.sh` when not ready;
@@ -163,7 +163,7 @@ kurrent cert components
 kurrent cert revoke-component 3f2a9c1d8b7e
 ```
 
-The private key is generated locally and never uploaded; only the CSR is submitted. `issue` requires the CN to be registered in `<state>/control-plane/state/users.yml`. Revocation re-signs the CRL, reloads nginx, and invalidates sessions bound to that certificate. Revoking a component also deletes that node's bootstrap tokens; recovery means issuing a new token and rerunning `join`.
+The private key is generated locally and never uploaded; only the CSR is submitted. `issue` requires the CN to be registered in the `users` table in `<state>/control-plane/state/kurrent.db`. Revocation re-signs the CRL, reloads nginx, and invalidates sessions bound to that certificate. Revoking a component also deletes that node's bootstrap tokens; recovery means issuing a new token and rerunning `join`.
 
 ## NVMe-oF credentials
 

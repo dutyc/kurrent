@@ -267,7 +267,7 @@ Tab 切换：Identity / Disks / Boot / CD（条件展示）/ NVMe-oF Credential�
 - 状态行：可登录账户数、可管理节点数（仅统计已登记节点）、可用令牌数、已吊销证书数
 - 四个页签按访问主体划分：
   - **用户**（users CA）：按 CN 聚合，展示权限组（`GET /pki/users` 的 `groups`，组来自
-    `users.yml`）、访问范围（admin = 全部资源，其余只读）、到期、状态；当前请求自身使用的
+    `users` 表）、访问范围（admin = 全部资源，其余只读）、到期、状态；当前请求自身使用的
     证书标记为「当前证书」且不可吊销。下方为用户会话（`GET /sessions` 中 `cert_fp` 非空），
     逐行吊销
   - **存储节点**（nodes CA + 节点令牌）：证书按 `agent_id` 聚合 agent 与 nvmet-host 各自的

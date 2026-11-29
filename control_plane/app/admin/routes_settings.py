@@ -8,7 +8,8 @@ from fastapi import Depends, HTTPException, Request
 from ..auth.auth import authenticate, authorize_request
 from ..core.config import REGISTRATION_WINDOW_TTL_MIN_MINUTES, settings
 from ..core.models import OpenRegistrationWindowRequest, SetEnforcementRequest
-from ..core.stores import record, runtime_settings
+from ..storage import settings as runtime_settings
+from ..storage.operations import record
 from ..trust.trust import PLATFORM_ENROLLMENT_KEY, enforcement_enabled, platform_enrolled, platform_window, platform_window_open, window_open, window_record, window_status
 from ..core.utils import client_host, now_iso
 
@@ -57,10 +58,9 @@ def open_registration_window(req: OpenRegistrationWindowRequest, request: Reques
     if req.max_devices is not None and not (1 <= req.max_devices <= devices_max):
         raise HTTPException(400, f"max_devices must be within 1-{devices_max}")
     record_ = {"opened_at": now_iso(), "ttl_minutes": req.ttl_minutes, "max_devices": req.max_devices}
-    with runtime_settings.locked():
-        if window_open():
-            raise HTTPException(409, "registration window already open")
-        runtime_settings.set("registration_window", record_)
+    if window_open():
+        raise HTTPException(409, "registration window already open")
+    runtime_settings.set("registration_window", record_)
     record("settings.registration_window", "open", ttl_minutes=req.ttl_minutes,
            max_devices=req.max_devices, client=client_host(request))
     return _window_payload()
@@ -69,10 +69,9 @@ def open_registration_window(req: OpenRegistrationWindowRequest, request: Reques
 @router.delete("/settings/registration-window")
 def close_registration_window(request: Request):
     """提前关闭注册窗口：窗口期外注册被拒。从未开启/无记录 → 409。"""
-    with runtime_settings.locked():
-        if not window_record():
-            raise HTTPException(409, "registration window is not open")
-        runtime_settings.set("registration_window", None)
+    if not window_record():
+        raise HTTPException(409, "registration window is not open")
+    runtime_settings.set("registration_window", None)
     record("settings.registration_window", "close", client=client_host(request))
     return {"open": False}
 
@@ -107,10 +106,9 @@ def get_platform_enrollment():
 def open_platform_enrollment(request: Request):
     """开启平台注册窗口：未注册的机器下次引导会写入平台密钥并重启；
     已注册的机器重复执行不会改动变量。已开启 → 409（先关闭再开）。"""
-    with runtime_settings.locked():
-        if platform_window_open():
-            raise HTTPException(409, "platform enrollment window already open")
-        runtime_settings.set(PLATFORM_ENROLLMENT_KEY, {"opened_at": now_iso()})
+    if platform_window_open():
+        raise HTTPException(409, "platform enrollment window already open")
+    runtime_settings.set(PLATFORM_ENROLLMENT_KEY, {"opened_at": now_iso()})
     record("settings.platform_enrollment", "open", client=client_host(request))
     return _platform_payload()
 
@@ -118,10 +116,9 @@ def open_platform_enrollment(request: Request):
 @router.delete("/settings/platform-enrollment")
 def close_platform_enrollment(request: Request):
     """关闭平台注册窗口：引导脚本不再下发密钥注册流程；已注册设备不受影响。"""
-    with runtime_settings.locked():
-        if not platform_window_open():
-            raise HTTPException(409, "platform enrollment window is not open")
-        runtime_settings.set(PLATFORM_ENROLLMENT_KEY, None)
+    if not platform_window_open():
+        raise HTTPException(409, "platform enrollment window is not open")
+    runtime_settings.set(PLATFORM_ENROLLMENT_KEY, None)
     record("settings.platform_enrollment", "close", client=client_host(request))
     return _platform_payload()
 

@@ -52,7 +52,11 @@ type CredentialsClient struct {
 // RecordCredentialsPath 部署记录指向的实时管理凭据（<state>/control-plane/state/admin.conf）；
 // 记录缺失/非法时返回 ""（发现链继续走旧布局与用户快照）。
 func RecordCredentialsPath() string {
-	rec, err := deploy.ReadDeploymentRecord()
+	state, err := deploy.ResolveStateRoot("")
+	if err != nil {
+		return ""
+	}
+	rec, err := deploy.ReadDeploymentRecord(state)
 	if err != nil || rec == nil {
 		return ""
 	}

@@ -26,7 +26,10 @@ from .boot import conf
 from .boot import nginx_reload
 from .boot import routes
 from .boot import routes_assets
+from .boot.dnsmasq import DnsmasqHosts
 from .core import (config, maintenance, runtime_status, utils)
+from .storage import db as storage_db
+from .storage import devices as device_rows, workers as worker_rows
 from .fleet import credentials as worker_credentials
 from .fleet import routes_agents as agents
 from .fleet import routes_credentials as credentials_routes
@@ -87,10 +90,16 @@ for _route in app.routes:
     if isinstance(_route, APIRoute) and not hasattr(_route, "principal"):
         raise RuntimeError(f"route {_route.path} missing principal declaration")
 
-# 启动时执行一次旧数据迁移（幂等；失败仅记日志，不阻断启动）
-devices.migrate_legacy_devices()
-workers.migrate_single_disk_default()
-workers.migrate_menu_defaults()
+# 状态库初始化：建表（幂等）；此后所有台账/会话/审计都走 SQLite
+storage_db.initialize()
+
+# dhcp-hosts.conf 是台账的投影：启动时按 devices/workers 全量重建（丢失或漂移自愈）
+try:
+    DnsmasqHosts(config.settings.dnsmasq_hosts_file).rebuild_from(
+        device_rows.load(), worker_rows.load())
+except Exception as exc:
+    log.exception("dnsmasq: failed to rebuild dhcp-hosts projection")
+    runtime_status.record_error("failed to rebuild the dhcp-hosts projection", exc)
 
 # 派生件按声明生成；失败记录到 runtime_status（/healthz 503 → kurrent init 回滚声明）
 runtime_status.reset()
@@ -123,8 +132,7 @@ except Exception as exc:
 # 按 issuer 检测后重签。nginx 只读挂载 nginx/ca-bundle.pem（users + nodes）。
 try:
     ca_set = pki.ensure_ca_set(config.settings.pki_dir)
-    users.ensure_users_file(config.settings.users_file, config.settings.admin_cn)
-    audit.check_users_file_change()  # 建立变更基线（之后改动即告警）
+    users.ensure_admin(config.settings.admin_cn)
     pki.ensure_control_plane_client_cert(
         config.settings.pki_dir, *ca_set["control"], config.settings.control_plane_component,
     )
@@ -137,12 +145,12 @@ try:
     pki.write_nginx_crl(config.settings.pki_dir)
     pki.ensure_session_key(config.settings.session_key_file)
     # 容器以 root 运行：把本轮新建的目录/文件属主对齐宿主状态根所有者（目录 0700 也要修，
-    # 否则宿主用户无法进入子目录做备份/迁移）。agents.yml 是单文件 bind mount，
-    # 容器内父目录属镜像 root，需显式以状态根为参考。
+    # 否则宿主用户无法进入子目录做备份/迁移）。状态根内的单文件与数据库由容器 root 创建，
+    # 需显式以状态根为参考对齐宿主属主。
     state_root = Path(config.settings.pki_dir).parent
     for root in (state_root, Path(config.DEFAULT_DNSMASQ_CONF).parent, config.settings.bootstrap_dir):
         utils.align_tree(root)
-    utils.align_owner(config.settings.agents_file, ref=state_root)
+    utils.align_owner(config.settings.db_file, ref=state_root)
 except Exception as exc:
     log.exception("pki: failed to ensure component PKI")
     runtime_status.record_error("failed to initialize the component PKI", exc)

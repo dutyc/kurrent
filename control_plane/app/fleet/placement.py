@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .client import AgentConfig
-from .scheduler import AgentRegistry
+from .registry import AgentRegistry
 
 
 class PlacementError(Exception):

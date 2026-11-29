@@ -1,6 +1,7 @@
 """控制面单测夹具：TestClient + 每用例状态隔离 + TPM 身份与高层场景。"""
 
 import hashlib
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -9,9 +10,11 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from fastapi.testclient import TestClient
 
+from control_plane.app.auth import users as auth_users
 from control_plane.app.core import ratelimit
 from control_plane.app.trust import trust as trust_mod
 from control_plane.app.core.config import settings
+from control_plane.app.storage import db as storage_db
 from control_plane.app.main import app
 
 TEST_TOKEN = "test-control-token"
@@ -29,20 +32,13 @@ MAC_D = "00:11:22:33:44:88"
 
 @pytest.fixture()
 def client():
-    """TestClient：每个用例前清空全部状态文件 + 挑战 nonce 存储，保证用例互不污染。"""
-    for f in (
-        settings.agents_file,
-        settings.workers_file,
-        settings.devices_file,
-        settings.operations_file,
-        settings.settings_file,
-        settings.dnsmasq_hosts_file,
-        settings.credentials_file,
-        settings.credential_push_file,
-        settings.masters_file,
-        settings.sessions_file,
-    ):
+    """TestClient：每个用例前重建状态库 + 清空 dnsmasq 投影与挑战 nonce，保证用例互不污染。"""
+    db = settings.db_file
+    for f in (db, Path(f"{db}-wal"), Path(f"{db}-shm")):
         f.unlink(missing_ok=True)
+    storage_db.initialize()
+    auth_users.ensure_admin(settings.admin_cn)
+    settings.dnsmasq_hosts_file.unlink(missing_ok=True)
     trust_mod._nonce_store.clear()
     ratelimit.reset()
     with TestClient(app) as c:
@@ -162,7 +158,7 @@ def mock_agent_client(monkeypatch):
     用例内先 POST /agents 注册（role.disk=true）即可走完整建盘/删盘/放置链路
     （放置策略内部 healthz/capabilities/list_masters/list_luns 同样命中 fake）。
     """
-    from control_plane.app.core.stores import agents
+    from control_plane.app.fleet.registry import registry as agents
 
     fake = SimpleNamespace(
         healthz=lambda: {"status": "ok"},

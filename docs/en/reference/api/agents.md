@@ -10,7 +10,7 @@ Storage nodes register as Agents. The endpoints below cover the Agent ledger, ma
 
 ### Description
 
-Lists Agents configured in `config/agents.yml`. By default, it also probes each Agent’s `/healthz` and `/capabilities` in real time.
+Lists Agents configured in the `agents` table in `state/kurrent.db`. By default, it also probes each Agent’s `/healthz` and `/capabilities` in real time.
 
 `health` has three states: `ok` (healthy); `degraded` (the agent is up but the data plane is not ready — for the nvmet backend this means the host service is unreachable or configfs is not ready; the reason is in `error`); `error` (agent unreachable or capability probing failed). With `live=false` no probing is done and `health` is absent.
 
@@ -80,7 +80,7 @@ curl -s "$BASE_URL/agents?live=false" \
 
 ### Description
 
-Registers a new Agent: writes to `config/agents.yml` and takes effect immediately (the Agent will be included in disk creation / mount scheduling). Duplicate `id` registration returns `409`.
+Registers a new Agent: writes to the `agents` table in `state/kurrent.db` and takes effect immediately (the Agent will be included in disk creation / mount scheduling). Duplicate `id` registration returns `409`.
 
 **Recommended flow**: first fill in the API address in the WebUI (or use `POST /agents/probe`, see this section) and probe to automatically obtain role, tags, data-plane address, etc. After confirming, call this endpoint to complete registration. Direct full-parameter submission is also supported.
 
@@ -196,7 +196,7 @@ curl -s -X POST "$BASE_URL/agents/probe" \
 
 ### Description
 
-Updates an existing Agent: overwrites the corresponding entry in `config/agents.yml` and takes effect immediately (disk creation / mount scheduling uses the new configuration). The `id` cannot be changed (taken from the path parameter).
+Updates an existing Agent: overwrites the corresponding entry in the `agents` table in `state/kurrent.db` and takes effect immediately (disk creation / mount scheduling uses the new configuration). The `id` cannot be changed (taken from the path parameter).
 
 Use cases: disable/enable a node (drain), data-plane address migration, remark and role adjustments. **For auto-registered nodes (tags containing `auto`), `base_url` is managed by the node declaration** (declaration authority, see [Identity and PKI](./identity.md)): submitting the current value succeeds (the regular shape of a WebUI edit save); submitting a different value returns `409` — after a node move, edit `spec.agent.advertiseUrl` in the node’s `storager/kurrent.yaml` and re-run `kurrent join`; renewal syncs it automatically. Manually registered nodes can still change the address from the control plane.
 
@@ -257,7 +257,7 @@ curl -s -X PUT "$BASE_URL/agents/c3d4e5f60123" \
 
 ### Overview
 
-Master tags are control-plane annotations (`state/masters.yml`) — `os` / `os_version` are **annotation-only** (for human understanding, no whitelist validation):
+Master tags are control-plane annotations (the `masters` table in `state/kurrent.db`) — `os` / `os_version` are **annotation-only** (for human understanding, no whitelist validation):
 
 - There is no valid OS set: disk creation `os` is a free string, and multiple versions of the same OS are distinguished by the disk-level `os_tag` (a 12-hex random identifier, the data-plane unique key). Master tags only associate a master name with an OS/version.
 - **Tagging does not verify that the master exists** (an Agent may be offline; the ledger is authoritative); `/masters` attaches `os` / `os_version` to tagged entries only.
@@ -309,7 +309,7 @@ Returns `{ "agent": ..., "name": ..., "removed": true|false }` (`removed=false` 
 
 ### Description
 
-Removes the Agent’s registry entry (`config/agents.yml`) and cleans up its master tags (`state/masters.yml` entry under masters). **Control-plane records only — nothing is blocked and no certificates/running LUNs on the node are touched**.
+Removes the Agent’s registry entry (the `agents` table in `state/kurrent.db`) and cleans up its master tags (the `masters` table in `state/kurrent.db`). **Control-plane records only — nothing is blocked and no certificates/running LUNs on the node are touched**.
 
 Semantics (a corollary of declaration authority): the deletion is **soft** — the node still runs with its declaration and re-registers automatically at the next renewal (re-joining requires no new bootstrap token); to truly decommission a node, act on the **node side** (stop the containers / remove the declaration). Side effect: after the registry entry is removed, disks still hosted on that node cannot have their boot addresses projected until the node re-registers (the registry is the knowledge); the response reports this via `disks_hosted` / `affected_workers` (informational only, not blocking).
 
@@ -343,7 +343,7 @@ The data-plane backend is selected by the node declaration `spec.agent.backend`:
 
 Differences from Worker lifecycle endpoints (`POST /workers`, `DELETE /workers/{worker_id}`):
 
-- Worker endpoints are **inventory-oriented**: they generate the disk NQN and derived IQN, write `state/workers.yml`, and maintain the dnsmasq derived projection.
+- Worker endpoints are **inventory-oriented**: they generate the disk NQN and derived IQN, write the `workers` table in `state/kurrent.db`, and maintain the dnsmasq derived projection.
 - LUN management endpoints are **data-plane direct management**: they do not write any inventory; they directly operate targets on the Agent. Suitable for master image management, manual troubleshooting, temporary ISO mounting, etc.
 
 All endpoints require management-plane authentication (see [Authentication](./auth.md)). If the Agent is not found, `404 agent not found` is returned. If the Agent is unreachable, `503` is returned. Business validation errors from the Agent side (e.g., NQN prefix mismatch, file already exists, target already exists) are passed through with the Agent’s status code and `detail`:
@@ -360,7 +360,7 @@ Lists all targets/LUNs on the specified Agent. On the nvmet backend the target i
 
 | Parameter | Required | Description |
 |---|---:|---|
-| `agent_id` | Yes | Agent identifier, corresponding to a key in `config/agents.yml`. |
+| `agent_id` | Yes | Agent identifier, corresponding to a key in the `agents` table in `state/kurrent.db`. |
 
 #### curl
 
@@ -589,7 +589,7 @@ curl -s "$BASE_URL/masters" \
 | Field | Description |
 |---|---|
 | `agents` | Array, one entry per Agent with the disk role enabled. |
-| `agents[].agent` | Agent identifier (key in `config/agents.yml`). |
+| `agents[].agent` | Agent identifier (key in the `agents` table in `state/kurrent.db`). |
 | `agents[].storager_ip` | Data-plane address (same fallback rule as `/boot-vars`). |
 | `agents[].masters` | Array of masters, each `{name, size, mtime, gpt}`: filename / size in bytes / modification timestamp / GPT sector layout (`4k` / `512` / `none`). |
 | `agents[].error` | Error details if querying this node failed (absent for successful nodes). |

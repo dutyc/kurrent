@@ -1,6 +1,6 @@
 # Audit and Alarms
 
-Every management request appends one `state/audit.jsonl` record with principal class, principal, issuer, serial, fingerprint, route, decision, reason and request_id. Secrets and token plaintext are never recorded.
+Every management request appends one record to the `auth_audit` table in `state/kurrent.db` with principal class, principal, issuer, serial, fingerprint, route, decision, reason and request_id. Secrets and token plaintext are never recorded.
 
 If the write fails, the request returns 503 (fail-closed).
 
@@ -14,7 +14,6 @@ Eight event classes are written as `event=alarm`:
 - a burst of authentication failures from the same source;
 - bootstrap identity or CN mismatch;
 - user/admin certificate issuance, CRL update, CA generation;
-- `users.yml` changes;
 - audit write failure.
 
 ## Delivery

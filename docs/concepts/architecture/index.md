@@ -24,7 +24,7 @@ Controller 是管理中枢，决定谁能启动、启动哪块盘、盘放在哪
 - 80 端口只做一件事：把 HTTP 请求重定向到 HTTPS。
 - dnsmasq 以 host 网络模式运行，提供 DHCP、TFTP 与引导文件分发，是设备开机后最先接触到的服务。
 
-状态以纯文件（YAML / JSONL）持久化在仓库外的状态根目录（`control-plane/state/`、`control-plane/config/`、`control-plane/dnsmasq/`），当前没有数据库。文件形式让状态可以直接查看、备份与迁移。控制面声明是唯一的权威输入，`dnsmasq.conf` 等派生文件在启动时按声明渲染，不手工维护。
+控制面台账、会话、用户与审计持久化在仓库外状态根下的 `control-plane/state/kurrent.db`（SQLite，WAL、0600）；密钥材料与 `control-plane/dnsmasq/` 等派生文件仍在磁盘。系统状态根为 `/var/lib/kurrent`。控制面声明是唯一的权威输入，`dnsmasq.conf` 等派生文件在启动时按声明渲染，不手工维护。
 
 WebUI 与 CLI 都只是 REST API 的客户端，不直接读写状态文件；状态位置与代码仓库解耦，移动仓库不影响运行中的系统。
 
@@ -133,7 +133,7 @@ NQN（NVMe Qualified Name）是 NVMe 子系统的全局唯一名称，系统盘�
 
 控制面声明与节点声明是系统仅有的两份输入：前者定义网络、证书体系、注册窗口与引导策略，后者定义数据目录、存储后端与 NQN 命名域。其余配置都由它们派生，避免多处维护同一事实。
 
-运行时状态位于状态根目录 `<state>`，默认 `~/.local/state/kurrent`，由 `~/.kurrent/deployment.yaml` 固定。台账、会话、token、审计与证书材料都存放在这里，与代码仓库解耦。
+运行时状态位于状态根目录 `<state>`，系统部署为 `/var/lib/kurrent`，由 `<state>/deployment.yaml` 固定。台账、会话、token、审计与证书材料都存放在这里，与代码仓库解耦。
 
 信任材料同样位于状态根：
 

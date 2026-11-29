@@ -8,7 +8,7 @@
 - POST /renew：证书轮换。凭据 = 组件现有 client cert（nginx 该路径强制 mTLS，
   issuer 必须是 ca-nodes，class=component）；校验 CN == <prefix>-<agent_id> 后重签。
   **在册校验只对非 agent 组件成立**：nvmet-host 要求在册（否则 400），而 agent
-  组件与 /enroll 同语义（_issue 内自动登记）——因此从 agents.yml 移除一个
+  组件与 /enroll 同语义（_issue 内自动登记）——因此从 agents 表 移除一个
   agent 并不会拒绝它的 renew，它会在下次轮换时按节点声明重新登记。
 
 两个接口都不挂 verify_control_token（那是 webui 的鉴权；组件凭据是证书/token 本身）。
@@ -22,7 +22,7 @@ from pydantic import BaseModel, field_validator
 from ..auth import audit
 from ..core import config
 from .. import pki
-from ..core import stores
+from ..fleet.registry import registry as agents
 from ..auth.auth import settings
 from ..auth.principal import PrincipalRouter, principal
 from ..core.utils import AGENT_ID_RE, client_host
@@ -52,7 +52,7 @@ class EnrollReq(BaseModel):
 def _issue(agent_id: str, component: str, req: EnrollReq) -> dict:
     """校验在册（agent 组件自动登记）+ 签发，返回 {certificates, ca_crt}。"""
     try:
-        stores.agents.get(agent_id)  # agents.yml 在册校验（两类组件共用）
+        agents.get(agent_id)  # agents 表 在册校验（两类组件共用）
     except KeyError:
         if component != "agent":
             # nvmet-host 与 agent 共享 agent_id：须 agent 组件先行在册（部署序
@@ -70,10 +70,9 @@ def _issue(agent_id: str, component: str, req: EnrollReq) -> dict:
             raise HTTPException(400, "base_url must start with http:// or https://")
         backend = str(req.capabilities.get("backend") or "").strip()
         tags = ("auto", "storage") if backend else ("auto",)
-        with stores.store.locked():
-            stores.agents.add(agent_id, base_url, role_disk=True,
-                              role_cd=bool(req.capabilities.get("cd")),
-                              enabled=True, tags=tags)
+        agents.add(agent_id, base_url, role_disk=True,
+                   role_cd=bool(req.capabilities.get("cd")),
+                   enabled=True, tags=tags)
         log.info("enroll: auto-registered agent %s (base_url=%s, backend=%s)",
                  agent_id, base_url, backend or "-")
     else:
@@ -82,12 +81,11 @@ def _issue(agent_id: str, component: str, req: EnrollReq) -> dict:
         # 控制面属性（enabled/storager_ip/tags）与昵称不碰。
         # 仅 agent 组件刷新（nvmet-host 的请求体不承载节点声明字段）。
         if component == "agent":
-            with stores.store.locked():
-                changed = stores.agents.refresh_from_declaration(
-                    agent_id,
-                    base_url=req.base_url,
-                    role_cd=bool(req.capabilities["cd"]) if "cd" in req.capabilities else None,
-                )
+            changed = agents.refresh_from_declaration(
+                agent_id,
+                base_url=req.base_url,
+                role_cd=bool(req.capabilities["cd"]) if "cd" in req.capabilities else None,
+            )
             if changed:
                 log.info("enroll: refreshed agent %s from node declaration "
                          "(base_url/role.cd)", agent_id)
@@ -140,7 +138,7 @@ def enroll(req: EnrollReq, request: Request, authorization: str = Header("", ali
     # 部署序保证 agent 先引导；nvmet-host 容器 restart 重试即可）
     if req.component != "agent":
         try:
-            stores.agents.get(req.agent_id)
+            agents.get(req.agent_id)
         except KeyError:
             raise HTTPException(400, f"agent not registered: {req.agent_id}") from None
     try:

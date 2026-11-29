@@ -9,6 +9,7 @@ import pytest
 
 from control_plane.app.core.config import settings
 from control_plane.app.fleet.credentials import _derive_tls_psk, _generate_dhhc1, _secret_hash, _validate_dhhc1
+from db_helpers import operations_text, credentials_doc
 
 MAC_A = "00:11:22:33:44:55"
 
@@ -84,9 +85,9 @@ def test_set_get_delete_roundtrip(client, auth_headers):
     assert secret not in res.text
 
     # 落盘文件含明文（注入必需）与哈希
-    data = settings.credentials_file.read_text(encoding="utf-8")
-    assert secret in data
-    assert "sha256:" in data
+    data = credentials_doc()
+    assert secret in json.dumps(data)
+    assert "sha256:" in json.dumps(data)
 
     res = client.delete("/workers/worker-01/credential", headers=auth_headers)
     assert res.status_code == 200
@@ -114,8 +115,8 @@ def test_set_credential_invalid_rejected(client, auth_headers):
     res = client.put("/workers/worker-01/credential", json={"secret": "DHHC-1:01:AAAA"}, headers=auth_headers)
     assert res.status_code == 422
     # 非法格式不落盘
-    if settings.credentials_file.exists():
-        assert "worker-01" not in settings.credentials_file.read_text(encoding="utf-8")
+    if credentials_doc()["credentials"]:
+        assert "worker-01" not in credentials_doc()["credentials"]
 
 
 def test_set_credential_idempotent(client, auth_headers):
@@ -148,7 +149,7 @@ def test_credential_audit_no_secret(client, auth_headers):
     client.get("/workers/worker-01/credential", headers=auth_headers)
     client.delete("/workers/worker-01/credential", headers=auth_headers)
 
-    ops = settings.operations_file.read_text(encoding="utf-8")
+    ops = operations_text()
     assert "credential.set" in ops
     assert "credential.get" in ops
     assert "credential.revoke" in ops
@@ -369,7 +370,7 @@ def test_boot_vars_invalid_backend_is_not_stgt(
 def test_backend_for_unregistered_agent_returns_none(monkeypatch, caplog):
     """未登记 Agent 同样属于后端未知，返回 None 而不是 stgt。"""
     from control_plane.app.boot.routes import _backend_for
-    from control_plane.app.core.stores import agents
+    from control_plane.app.fleet.registry import registry as agents
 
     def missing(_agent_id):
         raise KeyError(_agent_id)
@@ -409,7 +410,7 @@ def test_boot_vars_credential_audit(
     client.put("/workers/worker-01/credential", json={"secret": secret}, headers=auth_headers)
     signed_boot_vars(MAC_A, "worker-01")
 
-    ops = settings.operations_file.read_text(encoding="utf-8")
+    ops = operations_text()
     assert "boot_vars.credential" in ops
     assert '"injected": true' in ops
     assert secret not in ops  # 审计不记密钥本体
@@ -509,7 +510,7 @@ def test_push_on_credential_set(client, auth_headers, register_claimed_device, m
     res = client.put("/workers/worker-01/credential", json={"secret": secret}, headers=auth_headers)
     assert res.status_code == 200
     assert pushes == [("worker-01", secret, [disk_nqn], [HOST_NQN])]
-    ops = settings.operations_file.read_text(encoding="utf-8")
+    ops = operations_text()
     assert '"credential.push"' in ops
     assert secret not in ops
 
@@ -599,9 +600,9 @@ def test_push_failure_nonblocking(client, auth_headers, register_claimed_device,
 
     res = client.put("/workers/worker-01/credential", json={"secret": make_secret()}, headers=auth_headers)
     assert res.status_code == 200
-    ops = [json.loads(line) for line in settings.operations_file.read_text(encoding="utf-8").splitlines()]
+    ops = [json.loads(line) for line in operations_text().splitlines()]
     assert any(e["op"] == "credential.push" and e["status"] == "failed" for e in ops)
-    assert "agent unreachable" in settings.operations_file.read_text(encoding="utf-8")
+    assert "agent unreachable" in operations_text()
 
 
 # ============================ 建盘即签发（nvmet 子系统与密钥同时就位） ============================
@@ -657,7 +658,7 @@ def test_disk_create_issues_credential_on_nvmet(client, auth_headers, mock_agent
     assert body["exists"] is True and body["push"]["result"] == "ok"
     assert secret not in client.get("/workers/worker-01/credential", headers=auth_headers).text
 
-    ops = settings.operations_file.read_text(encoding="utf-8")
+    ops = operations_text()
     assert '"credential.issue"' in ops and secret not in ops
     assert _secret_hash(secret)[:15] == body["secret_hash"]
 
@@ -686,7 +687,7 @@ def test_disk_create_keeps_existing_credential_on_nvmet(client, auth_headers, mo
     after = client.get("/workers/worker-01/credential", headers=auth_headers).json()
     assert after["secret_hash"] == before["secret_hash"]
     assert after["created_at"] == before["created_at"]
-    assert '"credential.issue"' not in settings.operations_file.read_text(encoding="utf-8")
+    assert '"credential.issue"' not in operations_text()
 
 
 def test_disk_create_no_credential_on_non_nvmet(client, auth_headers, mock_agent_client):
@@ -706,7 +707,7 @@ def test_disk_create_no_credential_on_non_nvmet(client, auth_headers, mock_agent
     assert res.status_code == 201, res.text
 
     assert pushes == [] and _credential_exists(client, auth_headers) is False
-    assert '"credential.issue"' not in settings.operations_file.read_text(encoding="utf-8")
+    assert '"credential.issue"' not in operations_text()
 
 
 def test_batch_disk_create_issues_credentials(client, auth_headers, mock_agent_client):

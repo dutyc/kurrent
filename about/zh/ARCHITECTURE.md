@@ -18,7 +18,7 @@
 - **Web UI**——REST API 的一个客户端，不是独立系统；鉴权走会话 Cookie
 - **CLI**（`kurrent`）——`config print` 生成声明 → `init` 收敛控制面 → `token create` 签发引导凭据 → `join` 节点接入
 
-状态以纯文件（YAML / JSONL）持久化在仓库外状态根下的 `control-plane/state/` 与 `control-plane/config/`（默认 `~/.local/state/kurrent`，`KURRENT_STATE_DIR` 可覆盖，部署记录 `~/.kurrent/deployment.yaml` 固定位置），当前未引入数据库；声明式配置 `control_plane/kurrent.yaml` 为权威，派生物（如 `dnsmasq.conf`）由控制面启动时按它渲染。状态位置与仓库解耦，移动或改名 checkout 不改变部署。全部能力经 REST 开放——Web UI 与 CLI 都只是它的客户端。
+控制面台账、会话、用户目录与两类审计持久化在仓库外状态根下的 `control-plane/state/kurrent.db`（SQLite，WAL、0600），密钥材料与派生文件仍在磁盘；系统状态根为 `/var/lib/kurrent`（root 0700），部署记录为 `<state>/deployment.yaml`。声明式配置以仓库内 `control_plane/kurrent.yaml` 为源，系统部署由 `kurrent init --system` 安装到 `/etc/kurrent/kurrent.yaml` 并以只读方式挂载，派生物（如 `dnsmasq.conf`）由控制面启动时按它渲染。状态位置与仓库解耦，移动或改名 checkout 不改变部署。全部能力经 REST 开放——Web UI 与 CLI 都只是它的客户端。
 
 ### Storager（存储节点）
 
@@ -71,17 +71,17 @@
 
 **① 管理面认证**——三种凭据串行短试、统一产出 `Identity{name, groups, method, class}`：
 
-- mTLS 客户端证书（nginx 校验链后透传 DN/issuer/serial/fingerprint/class；CN = 用户名，组由 `state/users.yml` 决定；证书可由 `POST /pki/users/{cn}` 为已登记用户签发，users CA 吊销走 CRL（可按序列号），下一次握手即拒绝；控制面每 12 小时重签 CRL 并由 nginx 容器内 watcher 自行 reload）
+- mTLS 客户端证书（nginx 校验链后透传 DN/issuer/serial/fingerprint/class；CN = 用户名，组由 `state/kurrent.db` 的用户表决定；证书可由 `POST /pki/users/{cn}` 为已登记用户签发，users CA 吊销走 CRL（可按序列号），下一次握手即拒绝；控制面每 12 小时重签 CRL 并由 nginx 容器内 watcher 自行 reload）
 - 管理 token（Bearer；台账只存 sha256 摘要；scope = `admin` / `readonly` / `enroll`，TTL 默认 24 小时、上限 30 天，`last_used_at` 节流回写）
-- 服务端会话（Cookie `__Host-kurrent_session` 只携带 `{jti, exp, epoch}`，身份与组以 `state/sessions.yml` 为准；12 小时 TTL，删登记即下一请求失效，支持逐个吊销与全部下线）
+- 服务端会话（Cookie `__Host-kurrent_session` 只携带 `{jti, exp, epoch}`，身份与组以 `state/kurrent.db` 的 sessions 表为准；12 小时 TTL，删登记即下一请求失效，支持逐个吊销与全部下线）
 
 凭据域按三个独立根拆分：`users`（人类证书）、`nodes`（agent / nvmet-host）、`control`（控制面客户端）。nginx 只信任 users + nodes 的公钥包，按证书 issuer 判定主体类 `human` / `component`；控制面每个路由声明接受的主体类，**默认拒绝**——节点证书不能访问管理面，人类证书不能调用 `/enroll/renew`。引导 token 绑定节点身份（`agent_id`）且**默认一次性**（60 分钟 TTL，批量用 `max_uses` 显式放开），不再存在「任意节点可用」的通用 token。
 
 组件证书同样可即时吊销：签发（enroll / renew）时按序列号登记，`DELETE /pki/components/{agent_id}` 标记吊销、写 nodes CRL（`clients.crl` 的第二张表）、reload nginx 并删除该节点的 bootstrap token；`/enroll/renew` 对已吊销序列号返回 403，堵住 CRL 尚未 reload 时换发新证书的窗口。
 
-授权：读请求只需已认证，写请求需 `admin` 组；`enroll` scope 的 token 只能签发 bootstrap token，不能签发 admin token。凭据自举：控制面启动时创建三个 CA，用 users CA 签发 admin 证书并渲染 `admin.conf`（CN=admin，无 O），管理员组映射写入 `users.yml`。
+授权：读请求只需已认证，写请求需 `admin` 组；`enroll` scope 的 token 只能签发 bootstrap token，不能签发 admin token。凭据自举：控制面启动时创建三个 CA，用 users CA 签发 admin 证书并渲染 `admin.conf`（CN=admin，无 O），管理员组映射写入用户表。
 
-**审计与告警**：每请求写一条 `state/audit.jsonl`（主体类 / 主体 / issuer / serial / fingerprint / 路由 / 决策 / 原因 / request_id），不记录 secret 与 token 明文；写盘失败时请求 `503`（fail-closed）。八条检测写入 `event=alarm`：引导凭据 `injected && !verified`、component/control 进入管理路由、未知 issuer / CRL 命中（CRL 拒绝发生在 nginx 握手层，应用审计记录到达应用层的 issuer 证据）、同源认证失败风暴、bootstrap 身份/CN 不符、用户/管理员证书签发 / CRL 更新 / CA 生成、`users.yml` 变更、审计写入失败。
+**审计与告警**：每请求在 `state/kurrent.db` 的认证审计表写一条记录（主体类 / 主体 / issuer / serial / fingerprint / 路由 / 决策 / 原因 / request_id），不记录 secret 与 token 明文；写盘失败时请求 `503`（fail-closed）。八条检测写入 `event=alarm`：引导凭据 `injected && !verified`、component/control 进入管理路由、未知 issuer / CRL 命中（CRL 拒绝发生在 nginx 握手层，应用审计记录到达应用层的 issuer 证据）、同源认证失败风暴、bootstrap 身份/CN 不符、用户/管理员证书签发 / CRL 更新 / CA 生成、用户目录变更、审计写入失败。
 
 **信任前提**：`X-Client-Cert-*` 与 `X-Client-Class` 头只信 nginx 注入（其余反代 location 默认清空），因此 **443 是唯一对外入口、控制面只监听 unix socket**——缺一即可伪造管理员身份。
 

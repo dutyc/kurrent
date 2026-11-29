@@ -10,7 +10,7 @@ title: "运维与验证"
 
 ### 说明
 
-读取控制面的操作流水。这个文件是 `state/operations.jsonl` 的增量查询接口。
+读取控制面的操作流水。这个文件是 `state/kurrent.db 的 operations 表` 的增量查询接口。
 
 ### Query 参数
 
@@ -101,7 +101,7 @@ curl -s "$BASE_URL/boot-vars?mac=000c29b98b2d&hostname=worker-01&format=json"
 
 ### 查 Agent 配置和能力
 
-`config/agents.yml` 由控制面容器内部读取。Agent 如果和控制面在同一台宿主机上，不能写 `http://localhost:4840`——容器里的 `localhost` 指向控制面容器自己。
+`state/kurrent.db 的 agents 表` 由控制面容器内部读取。Agent 如果和控制面在同一台宿主机上，不能写 `http://localhost:4840`——容器里的 `localhost` 指向控制面容器自己。
 
 默认 compose 已配置：
 

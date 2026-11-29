@@ -51,7 +51,7 @@ The first baseline is only as trustworthy as the provisioning environment: if th
 | `pcr_mismatch` | The PCR digest differs from the platform baseline | `/boot-vars` (pending kept) |
 | `missing_mac` | A request without a MAC under enforcement | `/boot-vars` |
 
-The device never sees the reason code: a rejected `/boot-vars` returns an empty script and the device has no variables to run. The code is written to the audit log `state/audit.jsonl` and kept as the device's `attestation.last_reason` (returned by `GET /devices`; the WebUI device detail page shows the attestation state and baseline).
+The device never sees the reason code: a rejected `/boot-vars` returns an empty script and the device has no variables to run. The code is written to the `auth_audit` table in `state/kurrent.db` and kept as the device's `attestation.last_reason` (returned by `GET /devices`; the WebUI device detail page shows the attestation state and baseline).
 
 ## Boundaries
 

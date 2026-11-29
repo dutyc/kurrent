@@ -6,6 +6,7 @@ import pytest
 
 from control_plane.app.core import ratelimit
 from control_plane.app.core.config import settings
+from db_helpers import audit_text
 
 MAC = "00:11:22:33:44:55"
 
@@ -26,7 +27,7 @@ def limits(monkeypatch):
 
 def _alarms() -> list[dict]:
     try:
-        lines = settings.audit_file.read_text(encoding="utf-8").splitlines()
+        lines = audit_text().splitlines()
     except OSError:
         return []
     return [doc for doc in (json.loads(line) for line in lines if line.strip())

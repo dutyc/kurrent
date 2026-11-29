@@ -43,9 +43,9 @@ Provides per-worker boot variables for iPXE boot scripts. This endpoint does not
 
 The Control Plane identifies the device and projects boot variables in the following order:
 
-1. `mac` → `state/devices.yml` (device inventory) → `bound_worker_id` → `state/workers.yml`
-2. `hostname` → `state/workers.yml` (by hostname or worker_id; fallback when no MAC is supplied or the device is not in the inventory)
-3. `config/agents.yml` (data-plane address of the default boot disk’s Agent)
+1. `mac` → the `devices` table in `state/kurrent.db` (device inventory) → `bound_worker_id` → the `workers` table in `state/kurrent.db`
+2. `hostname` → the `workers` table in `state/kurrent.db` (by hostname or worker_id; fallback when no MAC is supplied or the device is not in the inventory)
+3. the `agents` table in `state/kurrent.db` (data-plane address of the default boot disk’s Agent)
 
 Then returns the Worker's data-plane address, boot disk NQN, default menu item, and menu timeout.
 
@@ -61,21 +61,21 @@ The response of `/boot-vars` is a projection of the inventory:
 | `disk_nqn` | The full NQN of the default boot disk (same disk selection rule; disk record `nqn` — the data-plane unique identifier and the authoritative value from the control plane) — the firmware splices it verbatim into `sanboot nvme://<ip>:<data-port>/${disk-nqn}` and no longer reassembles it from hostname/os/os-tag. Not returned when the disk record lacks `nqn` or when the Worker has no system disk. |
 | `base_iqn` | The IQN of the Worker’s default boot disk (the disk for `default_disk`; if not set, the first disk) with the last colon-and-following part stripped — the disk NQN is the authoritative identifier, the IQN is derived from it. **Not returned** if the Worker has no system disk (iPXE falls back to the static default in `boot.ipxe.cfg`). |
 | `storager_ip` | The `storager_ip` of the Agent that hosts the default boot disk (same disk selection rule as above) — the data-plane address used by NVMe-oF boot. Not returned when there is no system disk. |
-| `iscsi_sep` | The iSCSI root **separator** (the part between `${storager-ip}` and `${base-iqn}`). **Returned for stgt / LIO backends only**: `:::1:` for stgt backends (lun placeholder 1), `::::` for LIO backends (empty placeholder). The backend type is resolved by **querying the Agent’s `/capabilities` `backend` field in real time** (the node reports its own capability — capability is truth); if the agent is unregistered / the query fails / the value is invalid, the backend is treated as unknown, a warning is logged, and this field is omitted (it no longer falls back to stgt format). It is **not derived from the Agent’s `tags`** in `agents.yml` (tags are human annotations only — otherwise a drifting tag would assemble a wrong separator). **Not sent for nvmet backends**. Not returned when there is no system disk. The current boot scripts do not consume this field; it is retained for API clients of the iSCSI compatibility backend. |
-| `nbft_secret` | The Worker’s NVMe-oF authentication key (DHHC-1, `state/credentials.yml` indexed by worker_id, see [System disks](./disks.md)). **Injected only when the Worker is bound, has a key entry, and TPM attestation passes**; not returned when there is no key / the Worker is unbound / the request is unverified / the request is denied. Consumed by the firmware as `nvme://...?secret=${nbft-secret}` (on nvmet backends a missing key withholds the whole `/boot-vars` payload and the menu refuses to boot) |
+| `iscsi_sep` | The iSCSI root **separator** (the part between `${storager-ip}` and `${base-iqn}`). **Returned for stgt / LIO backends only**: `:::1:` for stgt backends (lun placeholder 1), `::::` for LIO backends (empty placeholder). The backend type is resolved by **querying the Agent’s `/capabilities` `backend` field in real time** (the node reports its own capability — capability is truth); if the agent is unregistered / the query fails / the value is invalid, the backend is treated as unknown, a warning is logged, and this field is omitted (it no longer falls back to stgt format). It is **not derived from the Agent’s `tags`** in the `agents` table in `state/kurrent.db` (tags are human annotations only — otherwise a drifting tag would assemble a wrong separator). **Not sent for nvmet backends**. Not returned when there is no system disk. The current boot scripts do not consume this field; it is retained for API clients of the iSCSI compatibility backend. |
+| `nbft_secret` | The Worker’s NVMe-oF authentication key (DHHC-1, the `credentials` table in `state/kurrent.db` indexed by worker_id, see [System disks](./disks.md)). **Injected only when the Worker is bound, has a key entry, and TPM attestation passes**; not returned when there is no key / the Worker is unbound / the request is unverified / the request is denied. Consumed by the firmware as `nvme://...?secret=${nbft-secret}` (on nvmet backends a missing key withholds the whole `/boot-vars` payload and the menu refuses to boot) |
 | `nbft_tls_psk` | Pre-shared key for NVMe/TCP TLS: a **pure function of the authentication key** (`HMAC-SHA256(raw_key, b"kurrent-nvme-tls-psk-v1")` → 64 hex, see [System disks](./disks.md); no separate storage field — rotating or revoking the key rotates or revokes the PSK atomically). Returned **only when all four hold: the Worker is bound with a key, TPM attestation passes, the backend is nvmet, and the Agent reports a ready data-plane port**; otherwise the whole boot-variable payload is withheld (boot refused, audited) — encryption is the default and there is no plaintext fallback. The firmware uses it for its own handshake on that port and hands it to the initramfs via the NBCT table, which reconnects with `--tls` on the same port |
 | `nbft_tls_port` | Data-plane port (shared by the firmware and kernel boot segments; read live from the Agent’s `/capabilities.port.trsvcid` — capability is truth, same live-query rule as `iscsi_sep`/`backend`); returned under the same conditions as `nbft_tls_psk`. The menu appends `&tls_psk=${nbft-tls-psk}&tls_trsvcid=${nbft-tls-port}` to the sanboot URI |
 | `hostnqn` | The Worker’s initiator Host NQN (disk NQN prefix + `:host.<worker_id>`, in the same namespace as the disk NQN and matching the host entry registered in nvmet-host); **injected when the default disk carries an NQN**. Consumed by the firmware: iPXE nvmetcp defaults hostnqn to `nqn.2014-08.org.ipxe:<uuid>` (falling back to `:ipxe` without a UUID); a mismatch against the registered value fails strict-mode authentication, so it must be overridden with this field (firmware patch `0005` supports the `hostnqn` setting) |
 | `os` | The OS name of the Worker’s default boot disk (the disk for `default_disk`; if not set, the first disk; the disk record is authoritative) — the menu keeps a single generic OS item (`boot-os`), and this variable is display-only for the menu label; the data-plane path comes from `disk_nqn`. Not returned when the Worker has no system disk (reboot loop waits for disk creation). |
 | `os_version` | Version annotation of the default boot disk (disk record `os_version`; `''` = no version) — omitted when empty; the `os-label` assembly in menu.ipxe adapts (shows `os version` when present). Not returned when the Worker has no system disk. |
-| `menu_default` | Derived chain: `boot.menu_default` (explicit override, highest priority) > `workers.yml` `default_disk` (the first disk is set as default automatically; use [setting the default disk](./disks.md) for multi-disk, os_tag references a specific disk) > `reboot` (loop reboot waiting when not configured). Setting `boot.menu_default` (`config` / `shell` / `reboot` / `exit`) overrides the default disk and selects that item; when unset it falls back to the `default_disk` `boot-os` (the only OS item); when neither is set it is `reboot` |
+| `menu_default` | Derived chain: `boot.menu_default` (explicit override, highest priority) > the `default_disk` field in the `workers` table in `state/kurrent.db` (the first disk is set as default automatically; use [setting the default disk](./disks.md) for multi-disk, os_tag references a specific disk) > `reboot` (loop reboot waiting when not configured). Setting `boot.menu_default` (`config` / `shell` / `reboot` / `exit`) overrides the default disk and selects that item; when unset it falls back to the `default_disk` `boot-os` (the only OS item); when neither is set it is `reboot` |
 | `menu_timeout` | When a default boot is configured: `boot.menu_timeout` > `spec.boot.menuTimeoutMs` (default 5000). When in `reboot` loop: always uses `spec.boot.autoBootTimeoutMs` (default 1). Units are milliseconds. |
 
 Worker lookup rules (**binding authority first**):
 
 ```text
-mac -> devices.yml (device inventory) -> bound_worker_id -> workers.yml
-mac missing or not found -> hostname -> workers.yml (by hostname or worker_id)
+mac -> the devices table in kurrent.db (device inventory) -> bound_worker_id -> the workers table in kurrent.db
+mac missing or not found -> hostname -> the workers table in kurrent.db (by hostname or worker_id)
 mac not found and hostname not found -> dnsmasq projection (legacy / no-inventory fallback)
 not identified and mac provided ->
   - device in pool (pooled) -> reboot loop (menu-default=reboot + short timeout), waiting for binding
@@ -104,7 +104,7 @@ boot.menu_default (explicit override, highest priority) -> default_disk (the fir
 
 When a new device boots without an identity, iPXE first `chain`s `/devices/report` (11 fingerprint fields + TPM AK and Secure Boot state, see [Devices](./devices.md)) and then requests `/boot-vars`. **Enrollment only happens during the registration window**: only when the window is open, the admission quota is not used up, the report carries a valid TPM AK (`ak_public` / `ak_name` / `ak_type`), and it self-reports `sb=1` does an unknown MAC enter the device pool; after the window closes, reports from unknown MACs are neither pooled nor written to the ledger, leaving only a rejection audit record (there is no enrollment channel outside the window, and a permanent window cannot be configured at the code level). Devices without a TPM, or with Secure Boot off, are not admitted.
 
-1. `GET /devices/report`: unknown MAC + window open + quota left + valid AK + `sb=1` → written to `state/devices.yml` (`state=pooled`, fingerprint stored, `identity` records the AK, `source=ipxe`); otherwise audited as `device.register rejected` (`no_tpm` / `sb_disabled` / `window_closed`)
+1. `GET /devices/report`: unknown MAC + window open + quota left + valid AK + `sb=1` → written to the `devices` table in `state/kurrent.db` (`state=pooled`, fingerprint stored, `identity` records the AK, `source=ipxe`); otherwise audited as `device.register rejected` (`no_tpm` / `sb_disabled` / `window_closed`)
 2. `GET /boot-vars`: MAC in the pool and unbound → returns `menu-default=reboot` + short timeout, rebooting in a loop until the admin binds it
 3. After the admin binds the device to a Worker (WebUI / API; single or batch binding (see [Device Pool](./devices.md))), the next boot follows the Worker configuration normally
 
@@ -263,7 +263,7 @@ In `menu.ipxe`, the main boot entry assembles the NVMe-oF root-path (`set root-p
 
 ### Agent Data-Plane Address
 
-`/boot-vars` returns the **data-plane address** that Workers use to connect to storage (used by NVMe-oF boot), not the Agent’s HTTP API address. It is recommended to explicitly configure it in `config/agents.yml`:
+`/boot-vars` returns the **data-plane address** that Workers use to connect to storage (used by NVMe-oF boot), not the Agent’s HTTP API address. It is recommended to explicitly configure it in the `agents` table in `state/kurrent.db`:
 
 ```yaml
 agents:
@@ -343,7 +343,7 @@ curl -X DELETE "$BASE_URL/settings/registration-window" \
 
 #### GET/PUT /settings/enforcement
 
-Gets/toggles the TPM attestation enforcement switch (persisted to `state/settings.json`, survives restarts).
+Gets/toggles the TPM attestation enforcement switch (persisted to the `kv_settings` table in `state/kurrent.db`, survives restarts).
 
 **Request body (PUT)**:
 
@@ -413,7 +413,7 @@ Precondition: the target must be in Setup Mode or have Secure Boot disabled. Mac
 | `result` | Yes | `sbenroll` result: `ok` / `foreign` (another PK installed) / `failed` |
 
 - Every report writes an audit entry `platform.enroll` (`ok` → `ok`, otherwise `failed`, with the cause kept in `result`).
-- First `ok`: the MAC is recorded as platform-enrolled (`state/settings.json`) and the response is `#!ipxe` + `reboot`.
+- First `ok`: the MAC is recorded as platform-enrolled (the `kv_settings` table in `state/kurrent.db`) and the response is `#!ipxe` + `reboot`.
 - Repeated `ok` or non-`ok`: empty script; boot continues (no reboot loop on machines locked to vendor keys).
 - Being recorded grants nothing: admission still depends on the TPM AK, `sb=1`, and the registration window.
 

@@ -648,7 +648,7 @@ func deploymentChecks(env HostEnv, root string) []HostCheck {
 		r.Hint = "remove ~/.kurrent/deployment.yaml and re-run kurrent init"
 	case env.Deployment == nil:
 		r.Status = checkWarn
-		r.Detail = "no deployment record (~/.kurrent/deployment.yaml)"
+		r.Detail = "no deployment record (<state>/deployment.yaml)"
 		r.Hint = "run kurrent init (or --adopt-state for a legacy deployment)"
 	default:
 		r.Status = checkOK
@@ -670,11 +670,8 @@ func credentialChecks(env HostEnv, root string) []HostCheck {
 	var checks []HostCheck
 	paths := []string{
 		filepath.Join(stateDir, "pki", "ca"),
-		filepath.Join(stateDir, "users.yml"),
-		filepath.Join(stateDir, "sessions.yml"),
-		filepath.Join(stateDir, "credentials.yml"),
+		filepath.Join(stateDir, "kurrent.db"),
 		filepath.Join(stateDir, "admin.conf"),
-		filepath.Join(stateDir, "audit.jsonl"),
 	}
 	for _, path := range paths {
 		fi, err := env.stat(path)

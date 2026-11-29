@@ -105,6 +105,24 @@ class DnsmasqHosts:
         self._write_lines(new_lines)
         return old_mac
 
+    def rebuild_from(self, devices: dict[str, dict], workers: dict[str, dict]) -> None:
+        """按设备与 Worker 台账全量重写投影：已吊销设备写 ignore，已绑定设备写 hostname 绑定，
+        其余不产生行。启动时调用，dhcp-hosts.conf 丢失或漂移可由台账自愈。"""
+        lines: list[str] = []
+        for mac, dev in sorted(devices.items()):
+            if dev.get("state") == "revoked":
+                lines.append(f"{mac},{IGNORE}")
+                continue
+            worker_id = dev.get("bound_worker_id")
+            if dev.get("state") != "bound" or not worker_id:
+                continue
+            hostname = str((workers.get(worker_id) or {}).get("hostname") or "")
+            if not hostname:
+                continue
+            tag = "full" if dev.get("boot_firmware") == "full" else None
+            lines.append(_format_binding(mac, hostname, tag))
+        self._write_lines(lines)
+
     def _read_lines(self) -> list[str]:
         self.hosts_file.parent.mkdir(parents=True, exist_ok=True)
         if not self.hosts_file.exists():

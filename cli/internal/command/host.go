@@ -67,18 +67,14 @@ func hostCheckCmd(args []string) {
 	env := hostcheck.HostEnvPaths
 	stateDirFlag := p.opt("state-dir", "")
 	q, qerr := deploy.ResolveDeployment(root, stateDirFlag)
-	rec, recErr := deploy.ReadDeploymentRecord()
 	env.DeploymentChecked = true
-	env.Deployment = rec
-	if recErr != nil {
-		env.DeploymentErr = recErr.Error()
-	}
+	env.Deployment = q.Record
 	switch {
 	case qerr != nil:
 		env.DeploymentErr = qerr.Error()
 		env.ControlStateDir = filepath.Join(root, "control_plane", "state")
 		env.StateRoot = root
-	case rec == nil && stateDirFlag == "" && strings.TrimSpace(os.Getenv("KURRENT_STATE_DIR")) == "":
+	case q.Record == nil && stateDirFlag == "" && strings.TrimSpace(os.Getenv("KURRENT_STATE_DIR")) == "":
 		// 旧布局（无记录、未指定状态根）：按仓库内状态检查，并把“状态在仓库内”报为失败
 		env.ControlStateDir = filepath.Join(root, "control_plane", "state")
 		env.StateRoot = root

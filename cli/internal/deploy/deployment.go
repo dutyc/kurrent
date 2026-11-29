@@ -1,9 +1,9 @@
 // deployment.go：部署记录、稳定状态根与 compose 项目身份。
 //
 // 职责分层：仓库只承载声明、代码与可构建资产；运行时状态放在仓库之外的状态根
-// （默认 $XDG_STATE_HOME/kurrent → ~/.local/state/kurrent），因此移动/改名仓库
-// 不会改变部署身份。部署记录（~/.kurrent/deployment.yaml）保存本机的 compose
-// 项目名、仓库根、状态根与角色，是 CLI 解析部署上下文的唯一入口。
+// （系统缺省 /var/lib/kurrent），因此移动/改名仓库不会改变部署身份。部署记录
+// （<state>/deployment.yaml）保存本机的 compose 项目名、仓库根、状态根与角色，
+// 是 CLI 解析部署上下文的唯一入口。
 package deploy
 
 import (
@@ -23,6 +23,10 @@ const (
 
 	DefaultComposeProject = "kurrent"
 	DefaultStorageProject = "kurrent-storage"
+
+	// DefaultStateRoot 系统部署的状态根（root 0700）；配置文件在 SystemConfigDir。
+	DefaultStateRoot = "/var/lib/kurrent"
+	SystemConfigDir  = "/etc/kurrent"
 
 	StatusBootstrapping = "bootstrapping"
 	StatusReady         = "ready"
@@ -47,24 +51,25 @@ type DeploymentRecord struct {
 }
 
 // DeploymentRecordPath 部署记录路径：KURRENT_DEPLOYMENT_FILE 覆盖（测试/多部署预留），
-// 默认 ~/.kurrent/deployment.yaml；主目录不可知时返回 ""。
-func DeploymentRecordPath() string {
+// 否则 <state>/deployment.yaml；状态根未知时返回 ""。
+func DeploymentRecordPath(stateDir string) string {
 	if p := strings.TrimSpace(os.Getenv("KURRENT_DEPLOYMENT_FILE")); p != "" {
 		if abs, err := filepath.Abs(p); err == nil {
 			return abs
 		}
 		return p
 	}
-	if dir := fsx.UserCredentialsDir(); dir != "" {
-		return filepath.Join(dir, "deployment.yaml")
+	if strings.TrimSpace(stateDir) == "" {
+		return ""
 	}
-	return ""
+	return filepath.Join(stateDir, "deployment.yaml")
 }
 
-// ReadDeploymentRecord 读取部署记录；文件不存在返回 (nil, nil)。
-// 记录是部署身份的权威：内容非法直接报错，不静默回退到仓库路径。
-func ReadDeploymentRecord() (*DeploymentRecord, error) {
-	path := DeploymentRecordPath()
+// ReadDeploymentRecord 读取状态根下的部署记录；文件不存在返回 (nil, nil)。
+// 记录是部署身份的权威：内容非法、或记录的 stateDir 与解析出的状态根不一致时
+// 直接报错，不静默回退到仓库路径。
+func ReadDeploymentRecord(stateDir string) (*DeploymentRecord, error) {
+	path := DeploymentRecordPath(stateDir)
 	if path == "" {
 		return nil, nil
 	}
@@ -86,6 +91,11 @@ func ReadDeploymentRecord() (*DeploymentRecord, error) {
 	if !filepath.IsAbs(rec.RepoRoot) || !filepath.IsAbs(rec.StateDir) {
 		return nil, fmt.Errorf("deployment record %s: repoRoot and stateDir must be absolute paths", path)
 	}
+	if stateDir != "" && filepath.Clean(rec.StateDir) != filepath.Clean(stateDir) {
+		return nil, fmt.Errorf("deployment record %s records stateDir %s, but the resolved state root is %s; "+
+			"the record belongs to another deployment (remove it or pass the matching --state-dir)",
+			path, rec.StateDir, stateDir)
+	}
 	if rec.Project == "" {
 		rec.Project = DefaultComposeProject
 	}
@@ -95,11 +105,14 @@ func ReadDeploymentRecord() (*DeploymentRecord, error) {
 	return &rec, nil
 }
 
-// WriteDeploymentRecord 原子写入部署记录（0600；~/.kurrent 目录 0700）。
+// WriteDeploymentRecord 原子写入状态根下的部署记录（0600；状态根 0700）。
 func WriteDeploymentRecord(rec *DeploymentRecord) error {
-	path := DeploymentRecordPath()
+	if !filepath.IsAbs(rec.StateDir) {
+		return fmt.Errorf("deployment record stateDir must be an absolute path: %q", rec.StateDir)
+	}
+	path := DeploymentRecordPath(rec.StateDir)
 	if path == "" {
-		return fmt.Errorf("cannot determine the user home directory (deployment record ~/.kurrent/deployment.yaml)")
+		return fmt.Errorf("cannot determine the deployment record path")
 	}
 	rec.APIVersion = DeploymentAPIVersion
 	rec.Kind = DeploymentKind
@@ -126,24 +139,65 @@ func WriteDeploymentRecord(rec *DeploymentRecord) error {
 	return nil
 }
 
-// defaultStateRoot 状态根缺省值：KURRENT_STATE_DIR ＞ $XDG_STATE_HOME/kurrent ＞ ~/.local/state/kurrent。
-func defaultStateRoot() string {
-	for _, candidate := range []string{
-		strings.TrimSpace(os.Getenv("KURRENT_STATE_DIR")),
-		filepath.Join(strings.TrimSpace(os.Getenv("XDG_STATE_HOME")), "kurrent"),
-	} {
-		if candidate == "" || candidate == "kurrent" {
-			continue
-		}
-		if abs, err := filepath.Abs(candidate); err == nil {
-			return abs
-		}
-		return candidate
+// AdoptLegacyDeploymentRecord 把旧位置 ~/.kurrent/deployment.yaml 的记录迁移到
+// <state>/deployment.yaml：仅当目标记录缺失、旧记录指向同一状态根时执行，
+// 写入目标成功后删除旧文件。返回是否发生迁移。
+func AdoptLegacyDeploymentRecord(stateDir string) (bool, error) {
+	target := DeploymentRecordPath(stateDir)
+	if target == "" || fsx.FileExists(target) {
+		return false, nil
 	}
-	if home := fsx.UserHomeDir(); home != "" {
-		return filepath.Join(home, ".local", "state", "kurrent")
+	legacyDir := fsx.UserCredentialsDir()
+	if legacyDir == "" {
+		return false, nil
 	}
-	return ""
+	legacy := filepath.Join(legacyDir, "deployment.yaml")
+	data, err := os.ReadFile(legacy)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read legacy deployment record %s: %w", legacy, err)
+	}
+	var rec DeploymentRecord
+	if err := yaml.Unmarshal(data, &rec); err != nil {
+		return false, fmt.Errorf("parse legacy deployment record %s: %w (remove it to start over)", legacy, err)
+	}
+	if rec.APIVersion != DeploymentAPIVersion || rec.Kind != DeploymentKind {
+		return false, fmt.Errorf("legacy deployment record %s: apiVersion/kind must be %s/%s (remove it to start over)",
+			legacy, DeploymentAPIVersion, DeploymentKind)
+	}
+	if !filepath.IsAbs(rec.StateDir) || filepath.Clean(rec.StateDir) != filepath.Clean(stateDir) {
+		return false, nil
+	}
+	if err := WriteDeploymentRecord(&rec); err != nil {
+		return false, err
+	}
+	if err := os.Remove(legacy); err != nil {
+		return false, fmt.Errorf("remove legacy deployment record %s: %w", legacy, err)
+	}
+	return true, nil
+}
+
+// ResolveStateRoot 解析状态根：--state-dir ＞ KURRENT_STATE_DIR ＞ /var/lib/kurrent。
+// 系统缺省需要 root；非 root 必须显式给出路径，避免运行时状态悄悄落在用户主目录。
+func ResolveStateRoot(explicit string) (string, error) {
+	state := strings.TrimSpace(explicit)
+	if state == "" {
+		state = strings.TrimSpace(os.Getenv("KURRENT_STATE_DIR"))
+	}
+	if state == "" {
+		if effectiveUID() != 0 {
+			return "", fmt.Errorf("state root is not set: pass --state-dir or set KURRENT_STATE_DIR "+
+				"(the system default %s is root-owned)", DefaultStateRoot)
+		}
+		state = DefaultStateRoot
+	}
+	abs, err := filepath.Abs(state)
+	if err != nil {
+		return "", fmt.Errorf("resolve state directory: %w", err)
+	}
+	return filepath.Clean(abs), nil
 }
 
 // ControlPlanePaths 控制面状态/引导交换/派生配置的宿主路径。
@@ -151,7 +205,6 @@ type ControlPlanePaths struct {
 	Root       string // <state>/control-plane
 	State      string // 容器 /app/state
 	Config     string // 容器 /app/config
-	AgentsFile string // 台账投影
 	Dnsmasq    string // 容器 /app/dnsmasq
 	Bootstrap  string // 容器 /app/bootstrap（一次性引导交换）
 	AdminConf  string // 控制面侧管理凭据（交换源）
@@ -165,7 +218,6 @@ func NewControlPlanePaths(stateRoot string) ControlPlanePaths {
 		Root:       root,
 		State:      state,
 		Config:     filepath.Join(root, "config"),
-		AgentsFile: filepath.Join(root, "config", "agents.yml"),
 		Dnsmasq:    filepath.Join(root, "dnsmasq"),
 		Bootstrap:  filepath.Join(root, "bootstrap"),
 		AdminConf:  filepath.Join(state, "admin.conf"),
@@ -235,47 +287,42 @@ func (q DeployQuery) StorageProject() string {
 	return DefaultStorageProject
 }
 
-// ResolveDeployment 解析仓库根与状态根：
-//   - 仓库根：--dir/显式路径 ＞ 部署记录 ＞ 从 cwd 上溯；
-//   - 状态根：--state-dir ＞ KURRENT_STATE_DIR ＞ 部署记录 ＞ 默认值。
+// ConfigFile 控制面声明路径：KURRENT_CONFIG_FILE 覆盖；系统状态根用 /etc/kurrent，
+// 其他状态根用仓库内 control_plane/kurrent.yaml。
+func (q DeployQuery) ConfigFile() string {
+	if p := strings.TrimSpace(os.Getenv("KURRENT_CONFIG_FILE")); p != "" {
+		if abs, err := filepath.Abs(p); err == nil {
+			return abs
+		}
+		return p
+	}
+	if filepath.Clean(q.StateDir) == filepath.Clean(DefaultStateRoot) {
+		return filepath.Join(SystemConfigDir, "kurrent.yaml")
+	}
+	return filepath.Join(q.RepoRoot, "control_plane", "kurrent.yaml")
+}
+
+// ResolveDeployment 解析状态根、部署记录与仓库根：
+//   - 状态根：--state-dir ＞ KURRENT_STATE_DIR ＞ /var/lib/kurrent（仅 root）；
+//   - 记录：<state>/deployment.yaml（其 stateDir 必须与状态根一致）；
+//   - 仓库根：--dir/显式路径 ＞ 部署记录 ＞ 从 cwd 上溯。
 //
-// 记录存在时其路径是部署身份：状态根缺失不自动重建（由调用方报错），
-// 仓库根改名/移动由 init 显式更新记录。
+// 状态根先于记录解析（记录随状态根存放）；记录存在时其路径是部署身份：
+// 状态根缺失不自动重建（由调用方报错），仓库根改名/移动由 init 显式更新记录。
 func ResolveDeployment(explicitRepo, explicitState string) (DeployQuery, error) {
-	rec, err := ReadDeploymentRecord()
+	state, err := ResolveStateRoot(explicitState)
 	if err != nil {
 		return DeployQuery{}, err
 	}
-	repo := strings.TrimSpace(explicitRepo)
-	if repo == "" && rec != nil {
-		repo = rec.RepoRoot
-	}
-	if repo == "" {
-		repo, err = ResolveRepoRoot("")
-	} else {
-		repo, err = ResolveRepoRoot(repo)
-	}
+	rec, err := ReadDeploymentRecord(state)
 	if err != nil {
 		return DeployQuery{}, err
 	}
-	state := strings.TrimSpace(explicitState)
-	if state == "" {
-		state = strings.TrimSpace(os.Getenv("KURRENT_STATE_DIR"))
-	}
-	if state == "" && rec != nil {
-		state = rec.StateDir
-	}
-	if state == "" {
-		state = defaultStateRoot()
-	}
-	if state == "" {
-		return DeployQuery{}, fmt.Errorf("cannot determine the state directory; pass --state-dir or set KURRENT_STATE_DIR")
-	}
-	abs, err := filepath.Abs(state)
+	repo, err := resolveRepoRoot(explicitRepo, rec)
 	if err != nil {
-		return DeployQuery{}, fmt.Errorf("resolve state directory: %w", err)
+		return DeployQuery{}, err
 	}
-	return DeployQuery{RepoRoot: repo, StateDir: filepath.Clean(abs), Record: rec}, nil
+	return DeployQuery{RepoRoot: repo, StateDir: state, Record: rec}, nil
 }
 
 // NormalizeComposeProject 复刻 docker compose 的项目名归一化：小写，
@@ -301,6 +348,7 @@ func (q DeployQuery) ComposeEnv() []string {
 	}
 	return []string{
 		"KURRENT_STATE_DIR=" + q.StateDir,
+		"KURRENT_CONFIG_FILE=" + q.ConfigFile(),
 		"KURRENT_HTTPS_PORT=" + httpsPort,
 	}
 }
@@ -318,18 +366,31 @@ func (q DeployQuery) NodeComposeEnv(agentID, diskDir, cpCA string) []string {
 
 // ResolveRepoRoot 定位仓库根：--dir 显式；否则部署记录（部署身份优先于 cwd）；
 // 再否则从 cwd 逐级上溯（含 control_plane/ 与 storager/）。--dir 也接受 control_plane/
-// 或 storager/ 本身。
+// 或 storager/ 本身。状态根无法解析时退回 cwd 上溯（声明校验等只读路径不需要状态根）。
 func ResolveRepoRoot(explicit string) (string, error) {
-	start := explicit
-	if start == "" {
-		if rec, err := ReadDeploymentRecord(); err != nil {
+	if strings.TrimSpace(explicit) != "" {
+		return resolveRepoRoot(explicit, nil)
+	}
+	var rec *DeploymentRecord
+	if state, err := ResolveStateRoot(""); err == nil {
+		record, err := ReadDeploymentRecord(state)
+		if err != nil {
 			return "", err
-		} else if rec != nil {
-			if fsx.IsDir(filepath.Join(rec.RepoRoot, "control_plane")) && fsx.IsDir(filepath.Join(rec.RepoRoot, "storager")) {
-				return rec.RepoRoot, nil
-			}
-			return "", fmt.Errorf("the deployment record points at %s, but that checkout no longer exists; pass --dir with its new location (or run kurrent init --dir <new-checkout>)", rec.RepoRoot)
 		}
+		rec = record
+	}
+	return resolveRepoRoot("", rec)
+}
+
+func resolveRepoRoot(explicit string, rec *DeploymentRecord) (string, error) {
+	start := strings.TrimSpace(explicit)
+	if start == "" && rec != nil {
+		if fsx.IsDir(filepath.Join(rec.RepoRoot, "control_plane")) && fsx.IsDir(filepath.Join(rec.RepoRoot, "storager")) {
+			return rec.RepoRoot, nil
+		}
+		return "", fmt.Errorf("the deployment record points at %s, but that checkout no longer exists; pass --dir with its new location (or run kurrent init --dir <new-checkout>)", rec.RepoRoot)
+	}
+	if start == "" {
 		cwd, err := os.Getwd()
 		if err != nil {
 			return "", fmt.Errorf("get current directory: %w", err)

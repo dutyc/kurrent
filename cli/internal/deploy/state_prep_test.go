@@ -17,7 +17,7 @@ func TestPrepareControlPlaneState(t *testing.T) {
 	if err := PrepareControlPlaneState(paths); err != nil {
 		t.Fatal(err)
 	}
-	for _, dir := range []string{paths.Root, paths.State, paths.Config, paths.Bootstrap} {
+	for _, dir := range []string{paths.Root, paths.State, paths.Bootstrap} {
 		fi, err := os.Stat(dir)
 		if err != nil {
 			t.Fatalf("%s: %v", dir, err)
@@ -27,7 +27,6 @@ func TestPrepareControlPlaneState(t *testing.T) {
 		}
 	}
 	for _, file := range []string{
-		paths.AgentsFile,
 		filepath.Join(paths.Dnsmasq, "dnsmasq.conf"),
 		filepath.Join(paths.Dnsmasq, "dhcp-hosts.conf"),
 		filepath.Join(paths.Dnsmasq, "dnsmasq.leases"),
@@ -40,17 +39,6 @@ func TestPrepareControlPlaneState(t *testing.T) {
 		t.Error("nginx/control-plane derived directories should exist before compose up")
 	}
 
-	// 重跑不覆盖已有运行态台账
-	if err := os.WriteFile(paths.AgentsFile, []byte("agents:\n  node-1:\n    base_url: https://x\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := PrepareControlPlaneState(paths); err != nil {
-		t.Fatal(err)
-	}
-	data, _ := os.ReadFile(paths.AgentsFile)
-	if !strings.Contains(string(data), "node-1") {
-		t.Error("seedFile must not overwrite the existing ledger")
-	}
 }
 
 func TestPrepareStoragerState(t *testing.T) {
@@ -231,7 +219,7 @@ func TestRemoveLegacyStateKeepsExamples(t *testing.T) {
 	if err := RemoveLegacyControlPlaneState(repo); err != nil {
 		t.Fatal(err)
 	}
-	if fsx.IsDir(cp.State) || fsx.FileExists(cp.AgentsFile) || fsx.FileExists(filepath.Join(repo, "dnsmasq", "dnsmasq.conf")) {
+	if fsx.IsDir(cp.State) || fsx.FileExists(filepath.Join(repo, "dnsmasq", "dnsmasq.conf")) {
 		t.Error("legacy runtime state should be removed")
 	}
 	if !fsx.FileExists(example) {

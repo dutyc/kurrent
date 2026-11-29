@@ -27,7 +27,7 @@ curl -k https://<控制面IP>/healthz
 - `configHash` 与 `config show` 不一致：运行态没有加载当前声明，重新执行 `kurrent init`。
 - `init` 报状态根或 `~/.kurrent` 属主不符：按提示执行 `sudo chown -R "$(id -u):$(id -g)" <路径>`，不要以 root 重跑。
 - `init` 报仓库内存在旧状态：确认迁移后加 `--adopt-state` 重跑；`bootstrapping` 记录与交换包保留时，修复后重跑从凭据交换继续。
-- `init` 报状态根不存在而部署记录仍在：从备份恢复状态根，或删除 `~/.kurrent/deployment.yaml` 后重新部署；`kurrent deployment show` 可确认记录内容。
+- `init` 报状态根不存在而部署记录仍在：从备份恢复状态根，或删除 `<state>/deployment.yaml` 后重新部署；`kurrent deployment show` 可确认记录内容。
 
 ## Agent 非 ok
 
@@ -131,7 +131,7 @@ kurrent cert list
 | 证据 | 位置 |
 | --- | --- |
 | 控制面启动与派生件 | `docker logs kurrent-control-plane`；`kurrent config status` |
-| 管理面请求决策 | 状态根下 `control-plane/state/audit.jsonl`（`kurrent deployment show` 查看状态根） |
+| 管理面请求决策 | 状态根下 `control-plane/state/kurrent.db 的 auth_audit 表`（`kurrent deployment show` 查看状态根） |
 | 操作轨迹 | WebUI Operations / `kurrent ops list` |
 | Agent 与数据面 | `docker logs storager-agent`、`docker logs kurrent-nvmet-host` |
 | 引导链状态 | WebUI「引导链」/ `GET /boot-assets` |

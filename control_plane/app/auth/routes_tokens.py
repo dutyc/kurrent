@@ -21,7 +21,7 @@ from . import audit
 from ..core import config
 from .. import pki
 from ..auth.auth import authenticate, authorize_request
-from ..core.stores import record
+from ..storage.operations import record
 from ..core.utils import client_host
 
 from .principal import PrincipalRouter

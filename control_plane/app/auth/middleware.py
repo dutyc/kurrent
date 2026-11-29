@@ -83,7 +83,6 @@ def install(app) -> None:
                                 headers={"X-Request-Id": request_id})
 
         response.headers["X-Request-Id"] = request_id
-        audit.check_users_file_change()
         if decision == "deny":
             if cls in COMPONENT_CLASSES and not path.startswith("/enroll"):
                 audit.alarm("component_on_management_route",

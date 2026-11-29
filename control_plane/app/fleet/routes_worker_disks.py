@@ -7,7 +7,10 @@ from fastapi import Depends, HTTPException, Query, Request
 from .client import AgentAPIError
 from ..auth.auth import authenticate, authorize_request
 from ..core.models import BatchCreateWorkerDiskRequest, BatchDeleteWorkerDiskRequest, BatchDiskTarget, BatchSetDefaultBootRequest, CreateWorkerDiskRequest, DiskPlacementRequest, SetWorkerDefaultBootRequest
-from ..core.stores import agents, record, store
+from .registry import registry as agents
+from ..core.ops import record
+from ..storage.tx import tx
+from ..storage import workers as workers_repo
 from ..core.utils import add_worker_disk, build_disk_filename, build_nqn, canonical_id, canonical_os, canonical_os_tag, canonical_os_version, client_host, disk_source, find_disk_by_os_version, find_disk_by_tag, gen_os_tag, nqn_to_iqn, validate_disk, worker_disks
 from .placement import PlacementError, resolve as resolve_placement
 from ..auth.principal import PrincipalRouter
@@ -32,8 +35,8 @@ def create_worker_disk(worker_id: str, req: CreateWorkerDiskRequest, request: Re
     os_version = canonical_os_version(req.os_version)
     validate_disk(req.type, req.name, req.size)
 
-    with store.locked():
-        data = store.load_workers()
+    with tx() as conn:
+        data = {"workers": workers_repo.load(conn)}
         record_ = data["workers"].get(worker_id)
         if not record_:
             raise HTTPException(404, f"worker not found: {worker_id}")
@@ -95,7 +98,7 @@ def create_worker_disk(worker_id: str, req: CreateWorkerDiskRequest, request: Re
             add_worker_disk(record_, disk_record)
             if record_.get("state") == "registered":
                 record_["state"] = "ready"
-            store.save_workers(data)
+            workers_repo.upsert(worker_id, record_, conn)
             record("workers.disk.write", "ok", worker_id=worker_id, iqn=disk_record["iqn"])
 
             record("worker.disk.create", "succeeded", worker_id=worker_id, client=client_ip)
@@ -153,7 +156,7 @@ def _preview_batch_disks(
     warnings: list[dict[str, str]],
 ) -> dict[str, Any]:
     """dry_run 计划：逐项给出将落到哪个节点、以及是建盘还是跳过（与执行同一套判定）。"""
-    data = store.load_workers()
+    data = {"workers": workers_repo.load()}
     label = f"{os_name} {os_version}".strip()
     plan: list[dict[str, Any]] = []
     for target in targets:
@@ -190,8 +193,8 @@ def batch_create_worker_disks(req: BatchCreateWorkerDiskRequest, request: Reques
     skipped: list[dict[str, Any]] = []
     failed: list[dict[str, Any]] = []
 
-    with store.locked():
-        data = store.load_workers()
+    with tx() as conn:
+        data = {"workers": workers_repo.load(conn)}
         for target in targets:
             worker_id = canonical_id(target.worker_id)
             record_ = data["workers"].get(worker_id)
@@ -256,7 +259,7 @@ def batch_create_worker_disks(req: BatchCreateWorkerDiskRequest, request: Reques
                     record_["state"] = "ready"
                 # 批量部署约定：创建成功即设为默认启动盘（单盘接口在首块盘时同样自动设置）
                 record_["default_disk"] = os_tag
-                store.save_workers(data)
+                workers_repo.upsert(worker_id, record_, conn)
                 record("workers.disk.write", "ok", worker_id=worker_id, iqn=disk_record["iqn"])
                 record(
                     "worker.boot.set",
@@ -293,8 +296,8 @@ def delete_worker_disk(
     它成为默认启动盘；无盘时状态回退 registered。"""
     worker_id = canonical_id(worker_id)
     os_tag = canonical_os_tag(os_tag)
-    with store.locked():
-        data = store.load_workers()
+    with tx() as conn:
+        data = {"workers": workers_repo.load(conn)}
         record_ = data["workers"].get(worker_id)
         if not record_:
             raise HTTPException(404, f"worker not found: {worker_id}")
@@ -311,7 +314,7 @@ def delete_worker_disk(
                                     delete_file=delete_file, ignore_missing=ignore_missing_target)
             record("agent.delete_disk", "ok", worker_id=worker_id, agent=info["agent"],
                    iqn=info["iqn"], delete_file=delete_file)
-            store.save_workers(data)
+            workers_repo.upsert(worker_id, record_, conn)
             record("workers.disk.delete", "ok", worker_id=worker_id, os=info["os"], os_tag=os_tag)
             record("worker.disk.delete", "succeeded", worker_id=worker_id, client=client_ip)
             _push_credentials(worker_id)  # 盘已删：同步移除 Agent 侧 hosts 登记
@@ -334,7 +337,7 @@ def batch_delete_worker_disks(req: BatchDeleteWorkerDiskRequest, request: Reques
     if not req.targets and not req.workers:
         raise HTTPException(400, "targets or workers must not be empty")
 
-    data = store.load_workers()
+    data = {"workers": workers_repo.load()}
     items: list[tuple[str, str]] = []
     worker_missing: list[dict[str, Any]] = []
     if req.targets:
@@ -370,8 +373,8 @@ def batch_delete_worker_disks(req: BatchDeleteWorkerDiskRequest, request: Reques
     skipped: list[dict[str, Any]] = list(worker_missing)
     failed: list[dict[str, Any]] = []
     touched: set[str] = set()
-    with store.locked():
-        data = store.load_workers()
+    with tx() as conn:
+        data = {"workers": workers_repo.load(conn)}
         for wid, tag in items:
             try:
                 info = _delete_one_disk(data, wid, tag, delete_file=req.delete_file,
@@ -387,7 +390,7 @@ def batch_delete_worker_disks(req: BatchDeleteWorkerDiskRequest, request: Reques
                 continue
             record("agent.delete_disk", "ok", worker_id=wid, agent=info["agent"],
                    iqn=info["iqn"], delete_file=req.delete_file)
-            store.save_workers(data)
+            workers_repo.upsert(wid, data["workers"][wid], conn)
             record("workers.disk.delete", "ok", worker_id=wid, os=info["os"], os_tag=tag)
             record("worker.disk.delete", "batch", worker_id=wid, os_tag=tag, client=client_ip)
             touched.add(wid)
@@ -409,8 +412,8 @@ def set_worker_default_boot(worker_id: str, req: SetWorkerDefaultBootRequest, re
     if not (fields & {"disk", "menu_default", "menu_timeout"}):
         raise HTTPException(400, "need at least one of disk / menu_default / menu_timeout")
 
-    with store.locked():
-        data = store.load_workers()
+    with tx() as conn:
+        data = {"workers": workers_repo.load(conn)}
         record_ = data["workers"].get(worker_id)
         if not record_:
             raise HTTPException(404, f"worker not found: {worker_id}")
@@ -479,7 +482,7 @@ def set_worker_default_boot(worker_id: str, req: SetWorkerDefaultBootRequest, re
         if not boot:
             record_.pop("boot", None)
 
-        store.save_workers(data)
+        workers_repo.upsert(worker_id, record_, conn)
         record(
             "worker.boot.set",
             "ok",
@@ -502,7 +505,7 @@ def batch_set_default_disk(req: BatchSetDefaultBootRequest, request: Request):
 
     os_name = canonical_os(req.os) if req.workers else ""
     os_version = canonical_os_version(req.os_version) if req.workers else ""
-    data = store.load_workers()
+    data = {"workers": workers_repo.load()}
 
     items: list[dict[str, Any]] = []
     if req.targets:
@@ -534,8 +537,8 @@ def batch_set_default_disk(req: BatchSetDefaultBootRequest, request: Request):
     succeeded: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
     failed: list[dict[str, Any]] = []
-    with store.locked():
-        data = store.load_workers()
+    with tx() as conn:
+        data = {"workers": workers_repo.load(conn)}
         for it in items:
             wid, tag = it["worker_id"], it.get("os_tag")
             action, reason = _batch_default_decision(data, wid, tag, error=it.get("error", ""))
@@ -546,7 +549,7 @@ def batch_set_default_disk(req: BatchSetDefaultBootRequest, request: Request):
                 skipped.append({"worker_id": wid, "os_tag": tag, "reason": reason})
                 continue
             data["workers"][wid]["default_disk"] = tag
-            store.save_workers(data)
+            workers_repo.upsert(wid, data["workers"][wid], conn)
             record("worker.boot.set", "batch", worker_id=wid, client=client_ip,
                    changes=f"default_disk:{tag}")
             succeeded.append({"worker_id": wid, "os_tag": tag})

@@ -248,11 +248,9 @@ def test_renew_accepts_unrevoked_serial(client, tmp_pki, monkeypatch):
     monkeypatch.setattr(pki, "sign_component_certs",
                         lambda *a, **k: {"client.crt": b"NEW", "serving.crt": b"NEW2"})
     monkeypatch.setattr(pki, "ca_cert_pem", lambda d, kind="nodes": b"FAKE-CA")
-    from control_plane.app.core.stores import store as _store
+    from control_plane.app.fleet.registry import registry as agents
 
-    with _store.locked():
-        from control_plane.app.core.stores import agents
-        agents.add("23456789abcd", "", role_disk=True, enabled=True, tags=["auto"])
+    agents.add("23456789abcd", "", role_disk=True, enabled=True, tags=["auto"])
     res = client.post("/enroll/renew", json={
         "agent_id": "23456789abcd", "component": "agent",
         "csr_client": "FAKE", "csr_serving": "FAKE",

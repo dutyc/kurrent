@@ -84,7 +84,7 @@ class ProbeAgentRequest(BaseModel):
 
 
 class CreateAgentRequest(BaseModel):
-    """注册新 Agent 到 agents.yml（id 为机器身份，自动登记场景由 enroll 带入）。
+    """注册新 Agent 到 agents 表（id 为机器身份，自动登记场景由 enroll 带入）。
     tags 自由标签（如 storage/lio/stgt），仅作展示；remark 为备注（人类识别用，可空）。"""
     id: str
     base_url: str

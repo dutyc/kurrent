@@ -27,7 +27,7 @@ kurrent cert keygen alice --out ./certs
 kurrent cert issue alice --csr ./certs/alice.csr
 ```
 
-控制面只接收 CSR，不接触私钥。签发前要求该 CN 已在 `state/users.yml` 登记；组也来自该文件。
+控制面只接收 CSR，不接触私钥。签发前要求该 CN 已在 `state/kurrent.db 的 users 表` 登记；组也来自该文件。
 
 吊销可以精确到一张证书（序列号）或该用户的全部证书；重签 CRL（证书吊销列表）后 nginx reload，下一次 TLS 握手即拒绝。吊销同时删除该用户的相关会话。
 

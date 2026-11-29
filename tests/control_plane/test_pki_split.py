@@ -47,7 +47,7 @@ def test_legacy_ca_promoted_to_nodes(tmp_path):
 
 
 def test_component_csr_with_o_rejected(tmp_path):
-    """组件 CSR 自报 O → 拒绝（组只能来自 users.yml）。"""
+    """组件 CSR 自报 O → 拒绝（组只能来自 SQLite users 表）。"""
     ca_set = pki.ensure_ca_set(tmp_path)
     csr = pki._build_csr(_key(), "agent-abcdef012345", orgs=["admin"])
     with pytest.raises(ValueError, match="subject attribute not allowed"):

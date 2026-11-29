@@ -170,7 +170,7 @@ class NvmetCredentialCache:
     """按 Worker 跟盘的凭据缓存（控制面推送驱动）。
 
     期望状态 {worker_id: {secret, tls_psk, sub_nqns, host_nqns}} 由控制面推送（POST /credential），
-    本缓存先落盘（0600 JSON，明文 DHHC-1 + TLS-PSK——与控制面 credentials.yml 同等密级）再转调宿主服务；
+    本缓存先落盘（0600 JSON，明文 DHHC-1 + TLS-PSK——与控制面 credentials 表同等密级）再转调宿主服务；
     宿主服务不可达时同步失败但缓存已更新，reconcile() 周期重放补上。
     reconcile 遇子系统 404（盘已删且未收到清理推送）→ 移除过期条目，避免死重试。
     目标端 TLS-PSK（宿主服务写入内核 .nvme keyring）与 hosts 矩阵同批同步；宿主服务无 TLS

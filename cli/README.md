@@ -23,9 +23,10 @@ sudo install -m 0755 ../bin/kurrent /usr/local/bin/kurrent
 
 运行时状态不在仓库内：台账、PKI、引导凭据与日志位于本机状态根，`kurrent init` 建立并维护。移动或改名 checkout 只改变代码位置，部署身份由部署记录维持。
 
-- 状态根优先级：`--state-dir` ＞ `KURRENT_STATE_DIR` ＞ 部署记录 ＞ `$XDG_STATE_HOME/kurrent`（未设置时为 `~/.local/state/kurrent`）。
-- 部署记录：`~/.kurrent/deployment.yaml`（`KURRENT_DEPLOYMENT_FILE` 可覆盖，测试用）——固定项目名 `kurrent` / `kurrent-storage`、仓库根、状态根、角色与状态。
-- `kurrent deployment show` 输出记录；`-o env` 输出 `KURRENT_STATE_DIR`、`KURRENT_NODE_STATE_DIR`、`KURRENT_CP_CA_FILE` 等插值变量，供手工执行 `docker compose`。
+- 状态根优先级：`--state-dir` ＞ `KURRENT_STATE_DIR` ＞ `/var/lib/kurrent`（仅 root）；非 root 必须显式给出路径。
+- 部署记录：`<state>/deployment.yaml`（`KURRENT_DEPLOYMENT_FILE` 可覆盖，测试用）——固定项目名 `kurrent` / `kurrent-storage`、仓库根、状态根、角色与状态。
+- 控制面声明：系统部署由 `kurrent init --system` 安装到 `/etc/kurrent/kurrent.yaml`（容器只读挂载）；实验部署使用仓库内 `control_plane/kurrent.yaml`。
+- `kurrent deployment show` 输出记录；`-o env` 输出 `KURRENT_STATE_DIR`、`KURRENT_CONFIG_FILE`、`KURRENT_NODE_STATE_DIR`、`KURRENT_CP_CA_FILE` 等插值变量，供手工执行 `docker compose`。
 
 ```bash
 kurrent deployment show                # 记录、仓库根、状态根
@@ -110,7 +111,7 @@ kurrent [--credentials PATH] [--server URL] [--token T] <group> <verb> [args]
                                               私钥永不上送（默认 DIR=.）
   cert issue <cn> --csr FILE [--days N] [--out DIR] [--force]
                                               把本地 CSR 交给 users CA 签发（用户须先在
-                                              users.yml 登记），写 <DIR>/<cn>.crt
+                                              控制面用户目录登记），写 <DIR>/<cn>.crt
   cert list [-o table|json]                   列出 users CA 签发的证书（含吊销/过期）
   cert revoke <cn> [--serial HEX] [--reason REASON]
                                               吊销证书（--serial 只废一张，只踢绑定该
@@ -194,13 +195,13 @@ kurrent [--credentials PATH] [--server URL] [--token T] <group> <verb> [args]
 $EDITOR control_plane/kurrent.yaml
 
 # 2) 写盘前全量校验（组件镜像内与运行时同一 schema；未知字段/跨字段语义/策略上限）
-./kurrent config validate
-./kurrent config show        # 可选：查看注入默认值后的生效声明
+sudo ./kurrent config validate
+sudo ./kurrent config show   # 可选：查看注入默认值后的生效声明
 
 # 3) 一条命令完成首次部署：预检 → 构建校验镜像 → 全量校验 → 状态根准备 →
 #    固定项目启动/重启 → 等待 /healthz → 一次性凭据交换 → 安装 ~/.kurrent 并 mTLS 自检
 #    → 重启 dnsmasq 并核验其保持运行
-./kurrent init
+sudo ./kurrent init --system
 #    → 幂等可重跑：改声明后重跑即生效；--config 指向其他路径 = 应用该声明为控制面配置
 #    → 校验失败不写盘；启动失败自动回滚上一份声明并恢复运行，退出码非零
 #    → 凭据交换或自检失败保留交换包与 bootstrapping 记录，修复后重跑从该步继续
@@ -211,7 +212,7 @@ $EDITOR control_plane/kurrent.yaml
 ./kurrent deployment show
 ```
 
-首次部署后管理凭据在 `~/.kurrent/admin.conf`（0600），实时服务端副本在 `<state>/control-plane/state/admin.conf`，状态根默认 `~/.local/state/kurrent`。仓库内旧布局（`control_plane/state`、`storager/state` 等）会拒绝继续，确认后加 `--adopt-state` 迁移。
+首次部署后管理凭据在 `~/.kurrent/admin.conf`（0600），实时服务端副本在 `<state>/control-plane/state/admin.conf`，系统状态根为 `/var/lib/kurrent`（root 0700）。仓库内旧布局（`control_plane/state`、`storager/state` 等）会拒绝继续，确认后加 `--adopt-state` 迁移。
 
 **更新声明**：编辑 `control_plane/kurrent.yaml` → `config validate` → `init`。`serverCert` 的 SAN/天数变化默认只报告漂移（`config status`），设 `rotateOnChange: true` 才重签（TOFU 指纹变化，已入池设备需重新信任）。
 
@@ -288,11 +289,11 @@ kurrent workers credential revoke worker-01     # 吊销（轮换 = 再 set 一�
 ```
 
 - 密钥明文只存在于控制面密钥库与推送链路（Agent 缓存 → configfs），CLI/WebUI 不保存、不打印
-- 推送结果落状态台账（`state/credential-push.yml`），控制面对账线程（默认 60s）重放未送达项：
+- 推送结果落状态台账（`state/kurrent.db` 的 credential_pushes 表），控制面对账线程（默认 60s）重放未送达项：
   轮换失败不会出现「boot-vars 新钥、configfs 旧钥」的引导失配，吊销失败不会旧钥滞留
 - 凭据 opt-in 已随「建盘即签发」收窄：nvmet 建盘必已签发密钥，无密钥不推送的分支实际只剩
   非 nvmet 后端的盘（DHHC-1 不适用，推送只会得 `n/a`）——Agent 离线时不出现虚假「同步失败」
-- 静态存储口径（2026-10-05 裁定）：四处明文（控制面 `credentials.yml`、Agent 缓存（含派生的 TLS PSK，均 0600）、
+- 静态存储口径（2026-10-05 裁定）：四处明文（控制面 `credentials` 表、Agent 缓存（含派生的 TLS PSK，均 0600）、
   存储节点 configfs `dhchap_key`、存储节点内核 `.nvme` keyring）不引入应用层加密，边界责任在部署方
   （磁盘/宿主持久化加密、root 访问边界）
 - 数据面加密默认开启（NVMe/TCP TLS 1.3，存储节点单口 `4421`）：PSK 由认证密钥派生、随 `/boot-vars`

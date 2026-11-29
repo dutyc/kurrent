@@ -8,7 +8,7 @@ storager/kurrent.yaml        → data directory, backend and NQN namespace
 <state>/storager/state/agent.id → node identity (written by join, read-only in the container)
 ```
 
-`<state>` is the state root outside the repository (default `~/.local/state/kurrent`), fixed by the deployment record `~/.kurrent/deployment.yaml`; declarations move with the repository, runtime state does not.
+`<state>` is the state root outside the repository (`/var/lib/kurrent` for system deployments, root 0700), fixed by the deployment record `<state>/deployment.yaml`; declarations move with the repository, runtime state does not.
 
 ## Layers
 
