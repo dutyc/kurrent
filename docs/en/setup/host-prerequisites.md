@@ -77,7 +77,7 @@ The control plane should expose only 22, 53/67/69 and 80/443; storage nodes addi
 
 - The control-plane management plane has no TCP listener; nvmet-host uses a shared-volume UDS.
 - Control-plane containers do not mount `docker.sock`.
-- CA private keys, `the users table in kurrent.db`, `the sessions table in kurrent.db`, `admin.conf` and `the auth_audit table in kurrent.db` are 600.
+- CA private keys, the `users` table in `state/kurrent.db`, the `sessions` table in `state/kurrent.db`, `admin.conf` and the `auth_audit` table in `state/kurrent.db` are 600.
 - ufw does not filter Docker-published ports; restrict inbound traffic in the `DOCKER-USER` chain.
 
 `sudo kurrent host check` (`--role control|storage` when split, `all` when co-located); `--strict` counts SKIP as failure. The full checklist is in the [Security Checklist](../setup/deployment.md#security-checklist) and [Operations](../tasks/operations.md#security-baseline).

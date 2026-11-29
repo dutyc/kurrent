@@ -4,8 +4,8 @@ Kurrent splits the compute side into three independent entities: devices, Worker
 
 | Entity | Identifier | Authority | Question |
 | --- | --- | --- | --- |
-| Device | MAC | Device ledger `the devices table in state/kurrent.db` | Which physical machine |
-| Worker | `worker_id` (hostname) | Worker ledger `the workers table in state/kurrent.db` | Under which identity to run |
+| Device | MAC | Device ledger (`devices` table in `state/kurrent.db`) | Which physical machine |
+| Worker | `worker_id` (hostname) | Worker ledger (`workers` table in `state/kurrent.db`) | Under which identity to run |
 | System Disk | NQN | Disk file on the storage node + Worker ledger | Which system to boot |
 
 ![Entity model: identifiers, authority and binding for devices, Workers and system disks](/diagrams/en/entities.svg)

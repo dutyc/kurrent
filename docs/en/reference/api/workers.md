@@ -18,8 +18,8 @@ Registers a Worker’s **identity**: hostname binding. **Storage and identity ar
 The Control Plane will:
 
 1. Validate `worker_id`, `hostname`; validate `mac` if provided
-2. Write to `the workers table in state/kurrent.db` (`disks` as empty array, `state=registered`)
-3. If `mac` is provided: bind the device (write `the devices table in state/kurrent.db` `bound_worker_id` + write to `dnsmasq/dhcp-hosts.conf`; dnsmasq watches that file, no HUP needed)
+2. Write to the `workers` table in `state/kurrent.db` (`disks` as empty array, `state=registered`)
+3. If `mac` is provided: bind the device (`bound_worker_id` in the `devices` table in `state/kurrent.db` + write to `dnsmasq/dhcp-hosts.conf`; dnsmasq watches that file, no HUP needed)
 
 ### Request Body Fields
 
@@ -91,7 +91,7 @@ To default to the iPXE configuration screen:
 
 ### Description
 
-Changes the Worker’s MAC binding (hostname unchanged), mapped internally to a **device rebind**. Bindings are authoritative in the device inventory (`the devices table in state/kurrent.db`); `dnsmasq/dhcp-hosts.conf` is only a derived projection. The Control Plane:
+Changes the Worker’s MAC binding (hostname unchanged), mapped internally to a **device rebind**. Bindings are authoritative in the device inventory (the `devices` table in `state/kurrent.db`); `dnsmasq/dhcp-hosts.conf` is only a derived projection. The Control Plane:
 
 1. Verifies the Worker exists (`404`) and the new MAC format (`400`).
 2. Requires the new MAC to be registered and either in the pool (`pooled`) or already bound to this Worker (idempotent, `changed=false`); unregistered, revoked or bound to another Worker yields `409`.
@@ -203,7 +203,7 @@ curl -s -X POST "$BASE_URL/workers/batch" \
 
 ### Description
 
-Lists the inventory of all current Workers. The `mac` field in the response comes from the device inventory (`the devices table in state/kurrent.db`, the device bound to that Worker); `dnsmasq/dhcp-hosts.conf` is a derived projection.
+Lists the inventory of all current Workers. The `mac` field in the response comes from the device inventory (the `devices` table in `state/kurrent.db`, the device bound to that Worker); `dnsmasq/dhcp-hosts.conf` is a derived projection.
 
 ### curl
 
@@ -413,13 +413,13 @@ curl -s "$BASE_URL/workers/worker-01/disks/status" \
 
 Deletes a Worker. The Control Plane will:
 
-1. Look up the Worker’s disk and CD inventory from `the workers table in kurrent.db`.
+1. Look up the Worker’s disk and CD inventory from the `workers` table in `state/kurrent.db`.
 2. **Push credential revocation**: revoke to the registered Agents holding its disks (the Agent drops the hosts entry and clears its cache) — the only credential push during deletion.
 3. **Cascade-unbind devices**: every device whose `bound_worker_id` is this Worker is released back to the pool (`state=pooled`, `bound_worker_id=null`; the devices are **not** revoked) — the unbind is persisted first, and if it fails the deletion is aborted.
 4. If a CD target exists, delete it first.
 5. Then delete the disk target(s).
-6. Remove the Worker from `the workers table in kurrent.db`.
-7. **Forget the Worker’s credential traces**: drop its key entry from `the credentials table in state/kurrent.db` and its push-state records (audit `credential.forget`) — the Worker no longer exists, and an orphaned entry is neither visible (`GET /credential` returns 404 for a nonexistent Worker) nor removable, while a later Worker re-created with the same id would **silently inherit the old key** and have it pushed to the new machine’s disks.
+6. Remove the Worker from the `workers` table in `state/kurrent.db`.
+7. **Forget the Worker’s credential traces**: drop its key entry from the `credentials` table in `state/kurrent.db` and its push-state records (audit `credential.forget`) — the Worker no longer exists, and an orphaned entry is neither visible (`GET /credential` returns 404 for a nonexistent Worker) nor removable, while a later Worker re-created with the same id would **silently inherit the old key** and have it pushed to the new machine’s disks.
 8. Remove the `mac,hostname` line from `dnsmasq/dhcp-hosts.conf` (dnsmasq watches the file, no HUP needed).
 
 The same cascade-unbind and credential cleanup apply to `POST /workers/delete/batch`.

@@ -207,6 +207,20 @@ nvmet 后端建盘时自动签发，上述命令用于显式轮换与吊销。�
 | `/etc/kurrent/kurrent.yaml` | 系统部署生效声明（由 `kurrent init --system` 安装） | 644 |
 | `~/.kurrent/admin.conf` 与 `pki/` | 管理凭据快照（可由 `kurrent init` 重建） | 600 |
 
+SQLite 库不能直接复制运行中的文件，使用在线备份：
+
+```bash
+sudo install -d -m 0700 /var/backups/kurrent
+sudo python3 - <<'PY'
+import os, sqlite3
+os.umask(0o077)
+src = sqlite3.connect("/var/lib/kurrent/control-plane/state/kurrent.db")
+dst = sqlite3.connect("/var/backups/kurrent/kurrent.db")
+src.backup(dst)
+dst.close(); src.close()
+PY
+```
+
 状态根含私钥与凭据明文，备份必须加密并限制访问。`control-plane/dnsmasq/` 与 `~/.kurrent/` 中的凭据可以再生产，完整备份以 `control-plane/state/` 与节点状态根为主。恢复流程：
 
 1. 停止控制面与存储节点组件。

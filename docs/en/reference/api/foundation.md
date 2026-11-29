@@ -60,7 +60,7 @@ The Control Plane keeps its ledgers in one SQLite database (`state/kurrent.db`, 
 Notes:
 
 - The deployment record `<state>/deployment.yaml` (0600) pins the project names, repository root and state root; it lives outside the container and is read-only through `kurrent deployment show`;
-- `the workers table in kurrent.db` does **not** store MAC addresses — MAC addresses and bindings live in the device ledger, and the Worker side only holds a projection.
+- the `workers` table in `state/kurrent.db` does **not** store MAC addresses — MAC addresses and bindings live in the device ledger, and the Worker side only holds a projection.
 - The Compose file mounts the whole `dnsmasq/` directory into the control-plane container (which also writes `dnsmasq.conf` there).
 - `dhcp-hosts.conf` is written by **truncating in place** (preserving the inode) rather than via an atomic replace: the file is bind-mounted into the dnsmasq container at file level, so replacing the inode would leave the container reading the old file.
 - `dnsmasq/dhcp-hosts.conf` contains one binding per line, with a fixed format:

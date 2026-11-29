@@ -120,7 +120,7 @@ Returns `{"revoked": "a1b2c3"}` on success; `404` when the token does not exist.
 
 ### enroll auto-registration (POST /enroll, nginx entry /api/cp/enroll)
 
-First-report auto-registration: when an `agent` component enrolls (`POST /enroll`, Bearer = bootstrap token bound to that node identity) and the id is absent from `the agents table in kurrent.db`, the control plane **auto-creates the entry** (role_disk=True, role_cd=False, enabled=True, tags=`("auto", "storage")`; `("auto",)` only for legacy agents that report no capabilities — the **backend type is not written into tags**, it is resolved by `/boot-vars` querying `/capabilities` in real time) and persists the request’s `base_url` field (agent side `spec.agent.advertiseUrl`, control-plane-reachable address) into the registry; the nickname is not written during bootstrap and is set by an administrator in the WebUI or via `PUT /agents/{agent_id}` after registration. The response carries two certificates (client / serving, issued by the nodes CA, subject = CN only) and **two trust anchors**: `ca_nodes_crt` (validate peer components) and `ca_control_crt` (validate control-plane clients). Rules:
+First-report auto-registration: when an `agent` component enrolls (`POST /enroll`, Bearer = bootstrap token bound to that node identity) and the id is absent from the `agents` table in `state/kurrent.db`, the control plane **auto-creates the entry** (role_disk=True, role_cd=False, enabled=True, tags=`("auto", "storage")`; `("auto",)` only for legacy agents that report no capabilities — the **backend type is not written into tags**, it is resolved by `/boot-vars` querying `/capabilities` in real time) and persists the request’s `base_url` field (agent side `spec.agent.advertiseUrl`, control-plane-reachable address) into the registry; the nickname is not written during bootstrap and is set by an administrator in the WebUI or via `PUT /agents/{agent_id}` after registration. The response carries two certificates (client / serving, issued by the nodes CA, subject = CN only) and **two trust anchors**: `ca_nodes_crt` (validate peer components) and `ca_control_crt` (validate control-plane clients). Rules:
 
 - Token validation: format / registry entry / component match / binding match (`agent_id` equals the ledger entry) / not expired; on success an allowance is **reserved atomically** and released if certificate issuance fails; single-use by default (`max_uses` can raise it)
 - `/enroll/renew` uses the component’s existing client cert (nginx forces mTLS on that path; the issuer must be the nodes CA → class=component; human certs get `403`), and re-signs only when CN == `<prefix>-<agent_id>`
@@ -181,7 +181,7 @@ does not change the existing chain checks (the self-check is additive). Set
 
 `POST /session` exchanges the current credential (admin certificate / management token)
 for a session cookie; the cookie carries only `{jti, exp, epoch}`, and identity/groups
-come from `the sessions table in state/kurrent.db`. The default TTL is 12 hours with sliding renewal only in
+come from the `sessions` table in `state/kurrent.db`. The default TTL is 12 hours with sliding renewal only in
 the second half; cookie-authenticated writes require `Origin` to match `Host`.
 
 | Method | Path | Description |
@@ -191,16 +191,16 @@ the second half; cookie-authenticated writes require `Origin` to match `Host`.
 | `DELETE` | `/sessions` | Sign out all: clear the registry and bump `epoch`, invalidating every existing cookie |
 
 `session_id` is 64 hex characters; pass it to DELETE verbatim (`kurrent sessions list`
-prints the full value). Removing a user from `the users table in state/kurrent.db` makes that user's session
+prints the full value). Removing a user from the `users` table in `state/kurrent.db` makes that user's session
 fail with `401` on its next request and cleans it up automatically.
 
 ### Certificate issuance, listing and revocation (users CA + CRL)
 
 `POST /pki/users/{cn}` signs a **CSR** for a user **already registered** in
-`the users table in state/kurrent.db` (admin only). The private key is generated locally by the requester and
+the `users` table in `state/kurrent.db` (admin only). The private key is generated locally by the requester and
 **never uploaded**; the control plane only signs.
 
-- The CN must exist in `the users table in state/kurrent.db` first (the certificate carries only the CN;
+- The CN must exist in the `users` table in `state/kurrent.db` first (the certificate carries only the CN;
   groups come from that file); unknown users get `400`
 - `csr` is required (PEM): its CN must equal the `cn` in the path, and it may not carry
   any subject attribute other than CN (self-reported O/OU are rejected); missing/invalid
@@ -240,9 +240,9 @@ metadata plus `certificate` (PEM).
 ]
 ```
 
-`groups` comes from `the users table in state/kurrent.db` (the certificate carries only the CN; a user removed
+`groups` comes from the `users` table in `state/kurrent.db` (the certificate carries only the CN; a user removed
 from the directory returns an empty array) and is provided for the management UI; actual
-authorization still re-reads `the users table in kurrent.db` on every request.
+authorization still re-reads the `users` table in `state/kurrent.db` on every request.
 
 `DELETE /pki/users/{cn}?reason=key_compromise` revokes a CN's certificates; add
 `&serial=<hex>` to revoke exactly one (a user may hold an old and a new certificate):

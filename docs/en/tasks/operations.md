@@ -81,7 +81,7 @@ Rotating the management certificate: note the current serial (`kurrent cert list
 
 ```bash
 kurrent cert keygen alice --out ./certs            # generate the private key and CSR locally
-kurrent cert issue alice --csr ./certs/alice.csr   # the user must exist in the users table in state/kurrent.db
+kurrent cert issue alice --csr ./certs/alice.csr   # the user must exist in the `users` table in `state/kurrent.db`
 kurrent cert list
 kurrent cert revoke alice [--serial HEX]           # re-sign CRL + reload nginx + revoke sessions
 ```
@@ -191,6 +191,20 @@ Back up:
 | `/etc/kurrent/kurrent.yaml` | Effective system declaration (installed by `kurrent init --system`) | 644 |
 | `~/.kurrent/admin.conf` and `pki/` | Management credential snapshot (rebuildable with `kurrent init`) | 600 |
 
+Do not copy a live SQLite file directly; use the online backup API:
+
+```bash
+sudo install -d -m 0700 /var/backups/kurrent
+sudo python3 - <<'PY'
+import os, sqlite3
+os.umask(0o077)
+src = sqlite3.connect("/var/lib/kurrent/control-plane/state/kurrent.db")
+dst = sqlite3.connect("/var/backups/kurrent/kurrent.db")
+src.backup(dst)
+dst.close(); src.close()
+PY
+```
+
 The state root contains private keys and credential plaintext; backups must be encrypted and access-controlled. `control-plane/dnsmasq/` and the credentials in `~/.kurrent/` are reproducible, so a complete backup centers on `control-plane/state/` and the node state root. Recovery:
 
 1. Stop the control plane and storage-node components.
@@ -206,7 +220,7 @@ The state root contains private keys and credential plaintext; backups must be e
 - **Agent health** — `kurrent agents list` / WebUI Agents; control-plane to Agent connectivity.
 - **Boot-chain status** — WebUI **Boot Chain** / `GET /boot-assets`; firmware capabilities, script chain and menu completeness.
 - **Operation audit** — WebUI Operations / `kurrent ops list`; registration, binding, disk and credential history.
-- **Request audit** — `$STATE/control-plane/the auth_audit table in state/kurrent.db`; principal, issuer, serial, route, decision and alarms.
+- **Request audit** — the `auth_audit` table in `$STATE/control-plane/state/kurrent.db`; principal, issuer, serial, route, decision and alarms.
 - **Alarm delivery** — `KURRENT_CP_ALARM_WEBHOOK`; POSTs `event=alarm` events to an external endpoint.
 
 When the audit write fails the request returns 503 (fail-closed). Alarm delivery uses a background queue and stays outside the request path.
@@ -221,6 +235,6 @@ sudo kurrent host check --role all    # co-located hosts; use control / storage 
 - Output is `ok` / `warn` / `fail` / `skip`; exit 0 passes, 1 has a FAIL, 2 is a usage error. Firewall checks report `skip` without root, and `--strict` counts `skip` as failure.
 - The nvmet-host management plane uses a shared-volume UDS with no TCP listener.
 - The control-plane container does not mount `docker.sock`.
-- CA private keys, `the users table in kurrent.db`, `the sessions table in kurrent.db`, `admin.conf` and `the auth_audit table in kurrent.db` should be 600.
+- CA private keys, the `users` table in `state/kurrent.db`, the `sessions` table in `state/kurrent.db`, `admin.conf` and the `auth_audit` table in `state/kurrent.db` should be 600.
 - Docker-published ports bypass ufw; enforce inbound restrictions in the `DOCKER-USER` chain.
 - Isolate the PXE network as described in [Deployment](../setup/deployment.md), with DHCP snooping, Dynamic ARP Inspection and port security enabled.

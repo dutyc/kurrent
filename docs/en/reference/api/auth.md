@@ -17,9 +17,9 @@ are tried in order (serial short-circuit: first success wins; an invalid credent
 
 | Credential | Carrier | Notes |
 |---|---|---|
-| mTLS client certificate | 443 mutual TLS | admin certificate issued and installed by `kurrent init` (CN=admin, no O); the CLI resolves credentials in the order `--credentials` > `KURRENT_CREDENTIALS` > the deployment record's `<state>/control-plane/state/admin.conf` > legacy discovery > `~/.kurrent/admin.conf` (`kurrent init` installs that snapshot through the one-shot exchange and verifies it with mTLS). nginx validates the chain (users CA + nodes CA bundle) and, only on `SUCCESS`, injects DN / issuer / serial / fingerprint / class; the control plane resolves groups from `the users table in state/kurrent.db` by CN. Identity headers are empty by default on every other proxied location |
+| mTLS client certificate | 443 mutual TLS | admin certificate issued and installed by `kurrent init` (CN=admin, no O); the CLI resolves credentials in the order `--credentials` > `KURRENT_CREDENTIALS` > the deployment record's `<state>/control-plane/state/admin.conf` > legacy discovery > `~/.kurrent/admin.conf` (`kurrent init` installs that snapshot through the one-shot exchange and verifies it with mTLS). nginx validates the chain (users CA + nodes CA bundle) and, only on `SUCCESS`, injects DN / issuer / serial / fingerprint / class; the control plane resolves groups from the `users` table in `state/kurrent.db` by CN. Identity headers are empty by default on every other proxied location |
 | Management token | `Authorization: Bearer <token>` | issued by `kurrent token create --usage admin` (only a sha256 digest is stored); scopes are `admin` / `readonly` / `enroll`; TTL defaults to 24 hours, max 30 days; for scripts and WebUI sign-in |
-| Session cookie | `__Host-kurrent_session` | obtained via `POST /session` with a certificate or a management token; the cookie carries only `{jti, exp, epoch}`, and identity/groups come from the server-side `the sessions table in state/kurrent.db` registry (12-hour TTL, sliding renewal only in the second half); deleting the registry entry invalidates the next request |
+| Session cookie | `__Host-kurrent_session` | obtained via `POST /session` with a certificate or a management token; the cookie carries only `{jti, exp, epoch}`, and identity/groups come from the `sessions` table in `state/kurrent.db` (12-hour TTL, sliding renewal only in the second half); deleting the registry entry invalidates the next request |
 
 **Principal classes**: `human` (client certs issued by the users CA), `component` (agent /
 nvmet-host certs issued by the nodes CA), `automation` (Bearer management token), and
@@ -39,7 +39,7 @@ also require `Origin` to match `Host`. Boot-chain endpoints (`/boot-vars`,
 `anonymous` (Bearer bootstrap token) and `automation`; `POST /enroll/renew` accepts
 `component` only.
 
-**Audit**: every request appends one `the auth_audit table in state/kurrent.db` event (`event` /
+**Audit**: every request appends one event to the `auth_audit` table in `state/kurrent.db` (`event` /
 `principal_class` / `principal` / `issuer` / `serial` / `fingerprint_sha256` / `route` /
 `decision` / `reason` / `request_id` / `client_ip`), and the response carries
 `X-Request-Id`; secrets, token plaintext, private keys and PSKs are never recorded. If the
@@ -49,7 +49,7 @@ boot endpoint rate limiting, component/control on a management route, unknown is
 CRL hit (nginx rejects a CRL hit at the handshake layer; the app-side alarm covers
 unknown-issuer evidence that reaches it), an authentication-failure burst from one
 source, bootstrap identity/CSR CN mismatch, user/admin certificate issuance / CRL update
-/ CRL refresh failure / CA generation, `the users table in kurrent.db` change, and audit write failure.
+/ CRL refresh failure / CA generation, a change to the `users` table in `state/kurrent.db`, and audit write failure.
 
 **Alarm webhook (optional)**: with `KURRENT_CP_ALARM_WEBHOOK=<url>` set, every
 `event=alarm` audit entry is POSTed as JSON to that URL (same fields as the audit entry plus

@@ -10,7 +10,7 @@ The operation log endpoint is listed below, followed by a call sequence from hea
 
 ### Description
 
-Reads the Control Plane operation audit log. This file is an incremental query interface over `the operations table in state/kurrent.db`.
+Reads the Control Plane operation audit log. This endpoint provides an incremental query interface over the `operations` table in `state/kurrent.db`.
 
 ### Query Parameters
 
@@ -101,7 +101,7 @@ curl -s "$BASE_URL/boot-vars?mac=000c29b98b2d&hostname=worker-01&format=json"
 
 ### Check Agent Configuration and Capabilities
 
-Note: `the agents table in state/kurrent.db` is read from inside the Control Plane container. If an Agent is on the same host as the Control Plane, you cannot use `http://localhost:4840` because `localhost` inside the container points to the Control Plane container itself.
+Note: the `agents` table in `state/kurrent.db` is read from inside the Control Plane container. If an Agent is on the same host as the Control Plane, you cannot use `http://localhost:4840` because `localhost` inside the container points to the Control Plane container itself.
 
 The default Compose file already configures:
 

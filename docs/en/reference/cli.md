@@ -163,7 +163,7 @@ kurrent cert components
 kurrent cert revoke-component 3f2a9c1d8b7e
 ```
 
-The private key is generated locally and never uploaded; only the CSR is submitted. `issue` requires the CN to be registered in `<state>/control-plane/the users table in state/kurrent.db`. Revocation re-signs the CRL, reloads nginx, and invalidates sessions bound to that certificate. Revoking a component also deletes that node's bootstrap tokens; recovery means issuing a new token and rerunning `join`.
+The private key is generated locally and never uploaded; only the CSR is submitted. `issue` requires the CN to be registered in the `users` table in `<state>/control-plane/state/kurrent.db`. Revocation re-signs the CRL, reloads nginx, and invalidates sessions bound to that certificate. Revoking a component also deletes that node's bootstrap tokens; recovery means issuing a new token and rerunning `join`.
 
 ## NVMe-oF credentials
 

@@ -131,7 +131,7 @@ Device identity is a TPM 2.0 AK, and attestation is submitted with `/boot-vars`.
 | Evidence | Location |
 | --- | --- |
 | Control plane startup and derived artifacts | `docker logs kurrent-control-plane`; `kurrent config status` |
-| Management request decisions | `control-plane/the auth_audit table in state/kurrent.db` under the state root (`kurrent deployment show` prints the state root) |
+| Management request decisions | the `auth_audit` table in `<state>/control-plane/state/kurrent.db` (`kurrent deployment show` prints the state root) |
 | Operation history | WebUI Operations / `kurrent ops list` |
 | Agent and data plane | `docker logs storager-agent`, `docker logs kurrent-nvmet-host` |
 | Boot chain status | WebUI "Boot chain" / `GET /boot-assets` |
