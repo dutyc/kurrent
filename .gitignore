@@ -36,9 +36,6 @@ tftp/secureboot/
 # local config
 /AGENTS.md
 .qoderignore
-.env.local
-.env.*.local
-webui/app/.env
 
 # editor and sync
 .DS_Store
