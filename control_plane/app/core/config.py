@@ -7,7 +7,7 @@
 分层职责：kurrent.yaml 只声明控制面业务策略（PXE 部署网络/组件 PKI 策略/
 服务器证书/引导行为/管理面与会话策略/注册窗口/凭据轮换/数据面参数），容器内文件
 路径与容器名属部署清单 docker-compose.yml 职责，此处以模块常量固化；运行时状态
-（注册窗口/强制设备认证等）在 state/settings.json，不属声明配置。
+（注册窗口/强制设备认证等）在 state/kv_settings 表，不属声明配置。
 
 schema 在 config_schema.py（pydantic v2，单一权威）：未知字段拒绝（extra="forbid"）、
 必填缺失报错、默认值注入、apiVersion/kind 锁定、networking 跨字段语义校验——
@@ -23,26 +23,16 @@ from .config_schema import ControlPlaneConfiguration, config_hash, effective_con
 DEFAULT_CONFIG_FILE = "/etc/kurrent/kurrent.yaml"
 
 # ── 容器内路径/拓扑常量（部署清单 docker-compose.yml 职责，不在 yml 声明）──
-DEFAULT_AGENTS_FILE = "/app/config/agents.yml"
-DEFAULT_WORKERS_FILE = "/app/state/workers.yml"
-DEFAULT_DEVICES_FILE = "/app/state/devices.yml"
-DEFAULT_OPERATIONS_FILE = "/app/state/operations.jsonl"
-DEFAULT_SETTINGS_FILE = "/app/state/settings.json"
 DEFAULT_DNSMASQ_HOSTS_FILE = "/app/dnsmasq/dhcp-hosts.conf"
 DEFAULT_DNSMASQ_CONF = "/app/dnsmasq/dnsmasq.conf"      # 由控制面启动时按 spec.networking 生成（yml 权威）
 DEFAULT_TFTP_DIR = "/var/tftp"                          # 与 dnsmasq 容器 tftp-root 同一宿主目录（只读）
 DEFAULT_CERT_DIR = "/app/state/certs"                   # TOFU 自签服务器证书（nginx 只读挂载）
-DEFAULT_CREDENTIALS_FILE = "/app/state/credentials.yml"
 DEFAULT_PKI_DIR = "/app/state/pki"                      # 三分根 PKI（nginx 只读挂载 nginx/ 信任包）
-DEFAULT_USERS_FILE = "/app/state/users.yml"             # 管理用户目录：CN → 组（证书只证明 CN）
-DEFAULT_SESSIONS_FILE = "/app/state/sessions.yml"       # 会话登记：sha256(jti) → 身份/组/到期（删即失效）
-DEFAULT_AUDIT_FILE = "/app/state/audit.jsonl"           # 认证/授权审计（与操作审计分离）
 DEFAULT_CONTROL_PLANE_COMPONENT = "control-plane"       # 控制面自身 client cert 别名（CN=control-plane）
-DEFAULT_MASTERS_FILE = "/app/state/masters.yml"
-DEFAULT_CREDENTIAL_PUSH_FILE = "/app/state/credential-push.yml"  # 凭据推送状态台账（对账/投影用）
 DEFAULT_ADMIN_CONF = "/app/state/admin.conf"               # 管理凭据文件（kurrent 原生扁平 YAML，CLI 自动发现；证书路径为相对引用）
 DEFAULT_BOOTSTRAP_DIR = "/app/bootstrap"                    # 一次性管理凭据交换目录（kurrent init 写 request，控制面发布副本）
 DEFAULT_SESSION_KEY_FILE = "/app/state/session.key"        # 会话签名密钥（运行时秘密，0600）
+DEFAULT_DB_FILE = "/app/state/kurrent.db"                  # 控制面状态库（台账/会话/审计；0600）
 
 # ── 协议契约/安全边界（代码层常量，不收敛 yml）──
 # 注册窗口 TTL 下限（分钟）：窗口只在部署期短开，不可配置为永久
@@ -55,7 +45,7 @@ CLIENT_CERT_DN_HEADER = "x-client-cert-dn"
 CLIENT_CERT_SERIAL_HEADER = "x-client-cert-serial"
 # issuer → 主体类（仅 mTLS SUCCESS 时由 nginx 注入；见 nginx.conf 的 $valid_client_class）
 CLIENT_CLASS_HEADER = "x-client-class"
-# ── 管理面身份常量：证书 CN=用户名（组来自 state/users.yml）；admin 为自举身份 ──
+# ── 管理面身份常量：证书 CN=用户名（组来自 state/users 表）；admin 为自举身份 ──
 ADMIN_CN = "admin"
 ADMIN_GROUP = "admin"
 VIEWER_GROUP = "viewer"
@@ -68,30 +58,20 @@ def load_config(path: str | None = None) -> ControlPlaneConfiguration:
     return load_config_file(path or os.environ.get("KURRENT_CONFIG_FILE") or DEFAULT_CONFIG_FILE)
 
 
-# 模块级单例：import app.config 即加载（main.py / stores.py / routers 共同消费）
+# 模块级单例：import app.config 即加载（main.py / routers 共同消费）
 CONFIG = load_config()
 
 # ── Settings 字段 → 取值来源映射（属性访问即解析，不缓存）──
 _PATH_FIELDS = {
-    "agents_file": "DEFAULT_AGENTS_FILE",
-    "workers_file": "DEFAULT_WORKERS_FILE",
-    "devices_file": "DEFAULT_DEVICES_FILE",
-    "operations_file": "DEFAULT_OPERATIONS_FILE",
-    "settings_file": "DEFAULT_SETTINGS_FILE",
     "dnsmasq_hosts_file": "DEFAULT_DNSMASQ_HOSTS_FILE",
     "dnsmasq_conf": "DEFAULT_DNSMASQ_CONF",
     "tftp_dir": "DEFAULT_TFTP_DIR",
     "cert_dir": "DEFAULT_CERT_DIR",
-    "credentials_file": "DEFAULT_CREDENTIALS_FILE",
-    "credential_push_file": "DEFAULT_CREDENTIAL_PUSH_FILE",
     "pki_dir": "DEFAULT_PKI_DIR",
-    "users_file": "DEFAULT_USERS_FILE",
-    "sessions_file": "DEFAULT_SESSIONS_FILE",
-    "audit_file": "DEFAULT_AUDIT_FILE",
-    "masters_file": "DEFAULT_MASTERS_FILE",
     "admin_conf": "DEFAULT_ADMIN_CONF",
     "bootstrap_dir": "DEFAULT_BOOTSTRAP_DIR",
     "session_key_file": "DEFAULT_SESSION_KEY_FILE",
+    "db_file": "DEFAULT_DB_FILE",
 }
 _STR_FIELDS = {
     "control_plane_component": "DEFAULT_CONTROL_PLANE_COMPONENT",

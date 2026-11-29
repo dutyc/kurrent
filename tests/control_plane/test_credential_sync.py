@@ -3,6 +3,7 @@
 
 import base64
 import hashlib
+import json
 import zlib
 
 import yaml
@@ -10,6 +11,7 @@ import yaml
 from control_plane.app.fleet.client import AgentAPIError
 from control_plane.app.core.config import settings
 from control_plane.app.fleet.credentials import reconcile_credentials_once
+from db_helpers import operations_text, credentials_save, pushes_doc, credentials_doc
 
 
 def make_secret(key: bytes = b"0123456789abcdef0123456789abcdef") -> str:
@@ -36,7 +38,7 @@ def _setup_agent_and_disk(client, auth_headers, worker_id: str = "worker-01") ->
 
 def _push_count() -> int:
     """凭据推送审计条数（去噪断言用）。"""
-    return settings.operations_file.read_text(encoding="utf-8").count('"credential.push"')
+    return operations_text().count('"credential.push"')
 
 
 def _fail_push(w, s, subs, hosts, tls_psk=None, generation=0):
@@ -68,8 +70,8 @@ def test_push_state_recorded_and_projected(client, auth_headers, mock_agent_clie
     assert body["push"] == push
     assert secret not in client.get("/workers/worker-01/credential", headers=auth_headers).text
 
-    raw = settings.credential_push_file.read_text(encoding="utf-8")
-    assert "sha256:" in raw and secret not in raw
+    raw = pushes_doc()
+    assert "sha256:" in json.dumps(raw) and secret not in json.dumps(raw)
 
 
 def test_push_degraded_when_host_tls_disabled(client, auth_headers, mock_agent_client):
@@ -154,7 +156,7 @@ def test_reconcile_key_check_uses_agent_config(client, auth_headers, mock_agent_
                      json={"secret": make_secret()}, headers=auth_headers)
     assert res.json()["push"]["result"] == "ok"
 
-    from control_plane.app.core.stores import agents
+    from control_plane.app.fleet.registry import registry as agents
 
     seen = []
 
@@ -187,18 +189,17 @@ def test_generation_advances_and_stale_result_ignored(client, auth_headers, mock
                json={"secret": make_secret()}, headers=auth_headers)
     client.put("/workers/worker-01/credential",
                json={"secret": make_secret()}, headers=auth_headers)
-    data = yaml.safe_load(settings.credentials_file.read_text(encoding="utf-8"))
+    data = credentials_doc()
     assert data["generations"]["worker-01"] >= 2
     assert seen[0] < seen[1]
 
     from control_plane.app.fleet import credentials as wmod
+    from control_plane.app.storage import pushes as pushes_repo
     # 迟到的旧结果：不应把台账覆盖回 ok/旧 generation
-    with wmod.credential_pushes.locked():
-        before = wmod.credential_pushes.load()["pushes"]["worker-01/a1b2c3d4e5f6"]
+    before = pushes_repo.get("worker-01", "a1b2c3d4e5f6")
     assert wmod._set_push_state("worker-01", "a1b2c3d4e5f6", "failed", None,
                                 before["generation"] - 1, "stale") is False
-    with wmod.credential_pushes.locked():
-        after = wmod.credential_pushes.load()["pushes"]["worker-01/a1b2c3d4e5f6"]
+    after = pushes_repo.get("worker-01", "a1b2c3d4e5f6")
     assert after["generation"] == before["generation"] and after["result"] == "ok"
 
 
@@ -254,13 +255,13 @@ def test_reconcile_covers_crash_gap(client, auth_headers, mock_agent_client):
     """崩溃缝隙：台账已写入、推送未发生（无状态记录）→ 投影 pending，对账补推。"""
     _setup_agent_and_disk(client, auth_headers)
     secret = make_secret()
-    settings.credentials_file.write_text(yaml.safe_dump({"credentials": {"worker-01": {
-        "worker_id": "worker-01",
+    credentials_save({"credentials": {"worker-01": {
         "secret": secret,
         "secret_hash": "sha256:" + hashlib.sha256(secret.encode()).hexdigest(),
         "created_at": "t",
         "updated_at": "t",
-    }}}, sort_keys=True), encoding="utf-8")
+        "generation": 0,
+    }}, "generations": {}})
 
     body = client.get("/workers/worker-01/credential", headers=auth_headers).json()
     assert body["exists"] is True and body["push"]["result"] == "pending"
@@ -279,13 +280,13 @@ def test_reconcile_prunes_stale_records_and_repushes_after_reregister(
     _setup_agent_and_disk(client, auth_headers)
     client.put("/workers/worker-01/credential",
                json={"secret": make_secret()}, headers=auth_headers)
-    assert "worker-01/a1b2c3d4e5f6" in settings.credential_push_file.read_text(encoding="utf-8")
+    assert "worker-01/a1b2c3d4e5f6" in pushes_doc()["pushes"]
 
     res = client.delete("/agents/a1b2c3d4e5f6", headers=auth_headers)
     assert res.status_code in (200, 204), res.text
     summary = reconcile_credentials_once()
     assert summary["targets"] == 0
-    assert "worker-01/a1b2c3d4e5f6" not in settings.credential_push_file.read_text(encoding="utf-8")
+    assert "worker-01/a1b2c3d4e5f6" not in pushes_doc()["pushes"]
     # 登记已删 → 无从投递，投影不得谎报「待推送」（对账永不消费该对）
     body = client.get("/workers/worker-01/credential", headers=auth_headers).json()
     assert body["exists"] is True
@@ -314,7 +315,7 @@ def test_non_nvmet_target_marked_na(client, auth_headers, mock_agent_client):
 
     summary = reconcile_credentials_once()
     assert summary == {"targets": 1, "pushed": 0, "skipped": 1, "failed": 0}
-    ops = settings.operations_file.read_text(encoding="utf-8")
+    ops = operations_text()
     assert '"reason": "backend not nvmet"' in ops
 
 
@@ -328,7 +329,7 @@ def test_credential_less_worker_not_pushed(client, auth_headers, mock_agent_clie
     pushes = []
     mock_agent_client.set_credential = lambda w, s, subs, hosts, tls_psk=None, generation=0: pushes.append(s) or _ok_push(w, s, subs, hosts, tls_psk)
 
-    assert not settings.credential_push_file.exists()  # 建盘未触发无意义推送
+    assert not pushes_doc()["pushes"]  # 建盘未触发无意义推送
     summary = reconcile_credentials_once()
     assert summary == {"targets": 1, "pushed": 0, "skipped": 1, "failed": 0}
     assert pushes == []
@@ -356,12 +357,12 @@ def test_revoke_still_retried_after_history_exists(client, auth_headers, mock_ag
 
 
 def _credential_keys() -> list[str]:
-    data = yaml.safe_load(settings.credentials_file.read_text(encoding="utf-8")) or {}
+    data = credentials_doc()
     return list((data.get("credentials") or {}).keys())
 
 
 def _push_keys() -> list[str]:
-    data = yaml.safe_load(settings.credential_push_file.read_text(encoding="utf-8")) or {}
+    data = pushes_doc()
     return list((data.get("pushes") or {}).keys())
 
 
@@ -376,7 +377,7 @@ def test_worker_delete_forgets_credential(client, auth_headers, mock_agent_clien
     assert res.status_code == 200, res.text
 
     assert _credential_keys() == [] and _push_keys() == []
-    assert '"credential.forget"' in settings.operations_file.read_text(encoding="utf-8")
+    assert '"credential.forget"' in operations_text()
 
     # 同 id 重建：不带旧钥（否则会静默继承并推给新机器的盘）
     client.post("/workers", json={"worker_id": "worker-01"}, headers=auth_headers)

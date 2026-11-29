@@ -2,7 +2,7 @@
 
 Kurrent 有两份权威声明：控制面配置与节点配置。二者都使用 `kurrent.io/v1`，由组件内的 Pydantic 模型校验；CLI 调用的校验镜像与运行时加载的是同一份 schema。
 
-- 控制面：`control_plane/kurrent.yaml`，`kind: ControlPlaneConfiguration`
+- 控制面：仓库内 `control_plane/kurrent.yaml` 是源声明；`kurrent init --system` 把它安装到 `/etc/kurrent/kurrent.yaml`，容器只读挂载该文件。`kind: ControlPlaneConfiguration`
 - 节点：`storager/kurrent.yaml`，`kind: NodeConfiguration`
 
 模板由 `kurrent config print init-defaults` 与 `kurrent config print node-defaults` 生成，与仓库中的 `.example` 文件同源。运行时文件不入库。
@@ -201,21 +201,21 @@ spec:
 ```bash
 kurrent config print init-defaults > control_plane/kurrent.yaml
 $EDITOR control_plane/kurrent.yaml
-kurrent config validate
-kurrent config show          # 注入默认值后的生效形态
-kurrent init                 # 校验、应用、启动、等待健康检查
-kurrent config status        # configHash、派生文件与证书漂移
+sudo kurrent config validate
+sudo kurrent config show     # 注入默认值后的生效形态
+sudo kurrent init --system   # 安装到 /etc/kurrent、启动并等待健康检查
+sudo kurrent config status   # configHash、派生文件与证书漂移
 ```
 
-`init` 是幂等的：修改声明后重跑即生效。校验失败不写盘；启动失败会回滚上一份声明并恢复运行，退出码非零。
+`init` 是幂等的：修改仓库内声明后重跑即生效，系统部署会同步更新 `/etc/kurrent/kurrent.yaml`。校验失败不写盘；启动失败会回滚上一份声明并恢复运行，退出码非零。
 
 ### 节点
 
 ```bash
 kurrent config print node-defaults > storager/kurrent.yaml
 $EDITOR storager/kurrent.yaml
-kurrent config validate --node
-kurrent join https://<control-plane> --token <token> --agent-id <agent_id>
+sudo kurrent config validate --node
+sudo kurrent join https://<control-plane> --token <token> --agent-id <agent_id>
 ```
 
 `join` 在声明缺失时按模板生成，已存在时读入并同步控制面地址；首次执行写入节点身份 `storager/state/agent.id`（`--agent-id` 必须提供，之后重跑须与状态文件一致）。节点声明错误在写盘前失败，不会等到容器启动才暴露。
@@ -232,13 +232,13 @@ kurrent join https://<control-plane> --token <token> --agent-id <agent_id>
 | 服务器证书 | `spec.serverCert` | 默认只报告；`rotateOnChange` 开启后重签 |
 | 组件 PKI | `spec.pki` | 启动时校验；缺失或损坏导致健康检查失败 |
 
-注册窗口、TPM 证明强制开关等运行时设置存放于 `state/settings.json`，不进入声明，也不参与 `configHash`。
+注册窗口、TPM 证明强制开关等运行时设置存放于 `state/kurrent.db 的 kv_settings 表`，不进入声明，也不参与 `configHash`。
 
 ## 环境变量
 
 | 变量 | 作用 | 范围 |
 | --- | --- | --- |
-| `KURRENT_CONFIG_FILE` | 覆盖进程读取的声明路径 | 控制面与节点；测试注入用 |
+| `KURRENT_CONFIG_FILE` | 声明文件的宿主路径；CLI 注入 compose，容器内覆盖进程读取路径 | 控制面与节点；测试注入用 |
 | `KURRENT_CP_INSECURE` | 开发模式放行所有请求 | 仅本地开发，生产禁用 |
 | `KURRENT_CP_OPENAPI` | 开启 OpenAPI 文档端点 | 默认关闭 |
 | `KURRENT_CP_ALARM_WEBHOOK` | 告警外投 URL | 可选 |

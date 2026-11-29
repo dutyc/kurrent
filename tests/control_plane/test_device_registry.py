@@ -178,12 +178,11 @@ class TestRegistrationWindowExpiry:
 
         client.post("/settings/registration-window", json={"ttl_minutes": 30}, headers=auth_headers)
         # 直接改写 settings.json：opened_at 改为 1 小时前 → TTL 已过
-        from control_plane.app.core.stores import runtime_settings
-        with runtime_settings.locked():
-            runtime_settings.set("registration_window", {
-                "opened_at": (_dt.datetime.now().astimezone() - _dt.timedelta(hours=1)).isoformat(),
-                "ttl_minutes": 30,
-            })
+        from control_plane.app.storage import settings as runtime_settings
+        runtime_settings.set("registration_window", {
+            "opened_at": (_dt.datetime.now().astimezone() - _dt.timedelta(hours=1)).isoformat(),
+            "ttl_minutes": 30,
+        })
         body = client.get("/settings/registration-window", headers=auth_headers).json()
         assert body["open"] is False
         assert body["remaining_seconds"] == 0
@@ -194,12 +193,11 @@ class TestRegistrationWindowExpiry:
     def test_expired_window_reopen_overwrites(self, client, auth_headers):
         import datetime as _dt
 
-        from control_plane.app.core.stores import runtime_settings
-        with runtime_settings.locked():
-            runtime_settings.set("registration_window", {
-                "opened_at": (_dt.datetime.now().astimezone() - _dt.timedelta(hours=1)).isoformat(),
-                "ttl_minutes": 30,
-            })
+        from control_plane.app.storage import settings as runtime_settings
+        runtime_settings.set("registration_window", {
+            "opened_at": (_dt.datetime.now().astimezone() - _dt.timedelta(hours=1)).isoformat(),
+            "ttl_minutes": 30,
+        })
         res = client.post("/settings/registration-window", json={"ttl_minutes": 15}, headers=auth_headers)
         assert res.status_code == 201
         assert res.json()["open"] is True

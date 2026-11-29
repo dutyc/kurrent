@@ -9,6 +9,7 @@ import yaml
 
 from control_plane.app.core.config import settings
 from control_plane.app.fleet.credentials import reconcile_credentials_once, rotate_due_credentials
+from db_helpers import operations_text, credentials_doc, credentials_save
 
 AGENT_BODY = {
     "id": "a1b2c3d4e5f6", "base_url": "http://a1b2c3d4e5f6:8000",
@@ -43,17 +44,17 @@ def _setup(client, auth_headers, worker_id: str = "worker-01", secret: str | Non
 
 
 def _backdate(worker_id: str, age_hours: float) -> None:
-    data = yaml.safe_load(settings.credentials_file.read_text(encoding="utf-8"))
+    data = credentials_doc()
     stamp = (dt.datetime.now().astimezone() - dt.timedelta(hours=age_hours)).isoformat()
     entry = data["credentials"][worker_id]
     entry["created_at"] = stamp
     entry["updated_at"] = stamp
     entry["rotated_at"] = stamp
-    settings.credentials_file.write_text(yaml.safe_dump(data, sort_keys=True), encoding="utf-8")
+    credentials_save(data)
 
 
 def _entry(worker_id: str = "worker-01") -> dict:
-    data = yaml.safe_load(settings.credentials_file.read_text(encoding="utf-8"))
+    data = credentials_doc()
     return data["credentials"][worker_id]
 
 
@@ -97,7 +98,7 @@ def test_rotation_push_failure_keeps_old_secret(client, auth_headers, mock_agent
     assert summary == {"rotated": 0, "failed": 1, "skipped": 0}
     assert attempted and attempted[0] != old
     assert _entry()["secret"] == old
-    assert '"credential.rotate"' in settings.operations_file.read_text(encoding="utf-8")
+    assert '"credential.rotate"' in operations_text()
 
 
 def test_rotation_partial_failure_rolls_back_delivered(client, auth_headers, mock_agent_client):

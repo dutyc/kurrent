@@ -17,8 +17,11 @@ import (
 )
 
 var deploymentShowSpec = cmdSpec{
-	usage:  deploymentShowUsage,
-	flags:  []flagSpec{{name: "output", aliases: []string{"o"}, kind: flagString}},
+	usage: deploymentShowUsage,
+	flags: []flagSpec{
+		{name: "output", aliases: []string{"o"}, kind: flagString},
+		{name: "state-dir", kind: flagString},
+	},
 	maxPos: 0,
 }
 
@@ -43,7 +46,7 @@ func deploymentShow(args []string) {
 	if format != "yaml" && format != "env" {
 		cli.UsageError(deploymentShowUsage, fmt.Errorf("--output must be yaml or env: %s", format))
 	}
-	q, err := deploy.ResolveDeployment("", "")
+	q, err := deploy.ResolveDeployment("", p.opt("state-dir", ""))
 	if err != nil {
 		cli.Fatal("%v", err)
 	}
@@ -75,7 +78,7 @@ func deploymentShow(args []string) {
 		env = append(env,
 			"KURRENT_NODE_STATE_DIR="+node.Root,
 			"KURRENT_CP_CA_FILE="+node.CPCA,
-			"KURRENT_DEPLOYMENT_FILE="+deploy.DeploymentRecordPath(),
+			"KURRENT_DEPLOYMENT_FILE="+deploy.DeploymentRecordPath(q.StateDir),
 		)
 		if id, ok, err := readNodeID(filepath.Join(node.State, "agent.id")); err == nil && ok {
 			env = append(env, "KURRENT_AGENT_ID="+id)

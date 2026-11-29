@@ -81,7 +81,7 @@ It does not configure storage backends directly or host boot static files: `menu
 | `DELETE` | `/settings/platform-enrollment` | Close the platform enrollment window (see [Boot chain](./boot.md)) |
 | `GET` | `/config` | Runtime declaration configuration and derived-artifact consistency (see [Basics](./foundation.md)) |
 | `GET` | `/agents` | List Agents and their capabilities (see [Agents and Storage](./agents.md)) |
-| `POST` | `/agents` | Register a new Agent (writes agents.yml; 409 if id exists, see [Agents and Storage](./agents.md)) |
+| `POST` | `/agents` | Register a new Agent (writes the agents table in kurrent.db; 409 if id exists, see [Agents and Storage](./agents.md)) |
 | `POST` | `/agents/probe` | Probe an Agent and auto-derive registration parameters (preview, no file writes, see [Agents and Storage](./agents.md)) |
 | `PUT` | `/agents/{agent_id}` | Update an Agent’s configuration (id cannot be changed, see [Agents and Storage](./agents.md)) |
 | `POST` | `/pki/tokens` | Issue a node-bound bootstrap token (default single-use, 60 minutes) or a management token (scope/TTL, see [Identity and PKI](./identity.md)) |

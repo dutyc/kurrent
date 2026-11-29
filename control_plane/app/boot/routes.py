@@ -12,14 +12,22 @@ from ..core import ratelimit
 from ..core import runtime_status
 from ..auth.principal import PrincipalRouter, principal
 
+from ..boot.dnsmasq import DnsmasqHosts
 from ..core.config import settings
-from ..core.stores import agents, credentials, devices, dnsmasq, record, runtime_settings, store
-from ..trust.trust import PLATFORM_ENROLLED_KEY, admission_allowed, device_for_boot, issue_nonce, parse_ak_name, parse_ak_public, platform_enrolled, platform_window_open, verify_attestation, window_open
+from ..core.ops import record
+from ..fleet.registry import registry as agents
+from ..storage import credentials as credentials_repo
+from ..storage.tx import tx
+from ..storage import devices as devices_repo
+from ..storage import settings as settings_repo
+from ..storage import workers as workers_repo
+from ..trust.trust import PLATFORM_ENROLLED_KEY, admission_allowed, device_for_boot, issue_nonce, parse_ak_name, parse_ak_public, platform_window_open, verify_attestation, window_open
 from ..core.utils import canonical_hostname, clean_str, client_host, client_source, default_disk_for, normalize_boot_mac, now_iso, parse_uint
 from ..fleet.credentials import _base_nqn_from_target, _host_nqn_for
 
 router = PrincipalRouter()
 log = logging.getLogger("control-plane")
+dnsmasq = DnsmasqHosts(settings.dnsmasq_hosts_file)
 
 
 @router.get("/healthz")
@@ -142,9 +150,8 @@ def device_report(
     window_open_ = window_open()  # AK 认领条件：只看窗口期，不看额度
     updated = False
     claimed = False
-    with devices.locked():
-        data = devices.load()
-        devs = data["devices"]
+    with tx() as conn:
+        devs = devices_repo.load(conn)
         existing = devs.get(normalized)
         if existing:
             if existing.get("state") == "revoked":
@@ -167,7 +174,7 @@ def device_report(
                         "state": "unproven", "last_at": None, "last_reason": None,
                     }
                     claimed = True
-            devices.save(data)
+            devices_repo.upsert(existing, conn)
             updated = True
         else:
             # 入池放行：窗口期 + 额度未用尽 + 有效 AK + Secure Boot 开启。额度在锁内以本次加载的
@@ -178,7 +185,7 @@ def device_report(
                 record("device.register", "rejected", mac=normalized, reason=reason,
                        client=client_host(request))
                 return Response("#!ipxe\n", media_type="text/plain", status_code=200)
-            devs[normalized] = {
+            devices_repo.upsert({
                 "mac": normalized,
                 "uuid": clean_str(uuid),
                 "state": "pooled",
@@ -191,13 +198,13 @@ def device_report(
                 "fingerprint": fingerprint,
                 "first_seen": now,
                 "last_seen": now,
-            }
-            devices.save(data)
-            try:
-                dnsmasq.unblock(normalized)  # 清除历史遗留的 DHCP 封禁（清退后重新登记）
-            except Exception:
-                record("device.dhcp_unblock", "error", mac=normalized)
+            }, conn)
             updated = False
+    if not updated:
+        try:
+            dnsmasq.unblock(normalized)  # 清除历史遗留的 DHCP 封禁（清退后重新登记）
+        except Exception:
+            record("device.dhcp_unblock", "error", mac=normalized)
     if updated:
         record("device.report", "ok", mac=normalized, client=client_host(request), updated=True)
         if claimed:
@@ -227,11 +234,12 @@ def device_enroll_report(request: Request, mac: str, result: str):
     if result != "ok":
         return Response("#!ipxe\n", media_type="text/plain")
     reboot = False
-    with runtime_settings.locked():
-        enrolled = platform_enrolled()
+    with tx() as conn:
+        enrolled = settings_repo.get(PLATFORM_ENROLLED_KEY, conn=conn)
+        enrolled = enrolled if isinstance(enrolled, dict) else {}
         if normalized not in enrolled:
             enrolled[normalized] = {"at": now_iso()}
-            runtime_settings.set(PLATFORM_ENROLLED_KEY, enrolled)
+            settings_repo.set(PLATFORM_ENROLLED_KEY, enrolled, conn=conn)
             reboot = True
     return Response("#!ipxe\nreboot\n" if reboot else "#!ipxe\n", media_type="text/plain")
 
@@ -383,7 +391,7 @@ def _backend_for(agent_id: str) -> str | None:
     """返回 Agent 的存储后端类型（stgt | lio | nvmet）；查询失败返回 None。
 
     一律实时查询 Agent `/capabilities` 的 `backend` 字段（节点自报，能力即真相）：
-    后端类型是节点的运行事实，不由控制面登记信息推导——`agents.yml` 的 `tags` 只作人工
+    后端类型是节点的运行事实，不由控制面登记信息推导——`agents 表` 的 `tags` 只作人工
     标签，不参与本判定（标签与实况漂移时会拼出错误的 iSCSI 连接符，且标签优先会盖掉实况）。
 
     未登记、查询异常或取值非法时返回 None 并记 warning，不按 stgt 回退——查询失败
@@ -502,9 +510,7 @@ def _base_iqn_from_target(iqn: str | None) -> str:
 
 def _credential_secret_for(worker_id: str) -> str | None:
     """按 Worker 跟盘：返回该 worker 的 DHHC-1 密钥（无条目 → None，不注入）。"""
-    with credentials.locked():
-        creds = credentials.load()
-        entry = creds["credentials"].get(worker_id)
+    entry = credentials_repo.get(worker_id)
     return entry.get("secret") if entry else None
 
 
@@ -514,8 +520,7 @@ def _find_worker_for_boot(mac: str | None, hostname: str | None) -> tuple[str, d
     dnsmasq 的 MAC → hostname 只是绑定操作的投影（写文件 + HUP），更新可能滞后：
     若先按 hostname 识别，陈旧投影会把请求导向旧 Worker 或触发「未绑定」拒绝。
     故顺序为：mac → 设备台账 → hostname → dnsmasq 投影（仅用于存量/无台账场景）。"""
-    data = store.load_workers()
-    workers = data["workers"]
+    workers = workers_repo.load()
     normalized_mac = normalize_boot_mac(mac) if mac else None
     if normalized_mac:
         device = device_for_boot(normalized_mac)

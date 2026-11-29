@@ -1,6 +1,6 @@
 # 审计与告警
 
-**审计**记录管理面的每一次操作，用于事后回答谁在什么时候做了什么。每个管理请求写一条 `state/audit.jsonl`，包含主体类、主体、issuer、serial、fingerprint、路由、决策、原因与 request_id，不记录 secret 与 token 明文。
+**审计**记录管理面的每一次操作，用于事后回答谁在什么时候做了什么。每个管理请求写一条 `state/kurrent.db 的 auth_audit 表`，包含主体类、主体、issuer、serial、fingerprint、路由、决策、原因与 request_id，不记录 secret 与 token 明文。
 
 写入失败时请求返回 503（fail-closed）：审计未写入，请求不放行。
 
@@ -14,7 +14,6 @@
 - 同源认证失败风暴；
 - bootstrap 身份或 CN 不符；
 - 用户/管理员证书签发、CRL 更新、CA 生成；
-- `users.yml` 变更；
 - 审计写入失败。
 
 ## 外投

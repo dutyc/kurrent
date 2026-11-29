@@ -3,13 +3,14 @@
 import time
 
 import pytest
-import yaml
+import sqlite3
 
 from control_plane.app.auth import auth as auth_mod
 from control_plane.app.core import config as cp_config
 from control_plane.app import pki
 from control_plane.app.auth import sessions
 from control_plane.app.core.config import settings
+from control_plane.app.storage import users as users_store
 
 ADMIN_DN = "/CN=admin/O=admin"
 
@@ -19,10 +20,9 @@ def _cert() -> dict:
 
 
 @pytest.fixture(autouse=True)
-def users_file():
-    settings.users_file.write_text(yaml.safe_dump({
-        "users": {"admin": {"groups": ["admin"]}, "alice": {"groups": ["viewer"]}}
-    }, sort_keys=True), encoding="utf-8")
+def users_file(client):
+    users_store.upsert("admin", ["admin"])
+    users_store.upsert("alice", ["viewer"])
 
 
 @pytest.fixture()
@@ -49,18 +49,34 @@ def _login(client, token=None) -> dict:
     return _cookie_from(client.post("/session", headers=headers))
 
 
+def _session_rows() -> list[dict]:
+    conn = sqlite3.connect(settings.db_file)
+    conn.row_factory = sqlite3.Row
+    try:
+        import json
+        rows = []
+        for row in conn.execute("SELECT * FROM sessions"):
+            entry = dict(row)
+            entry["groups"] = json.loads(entry["groups"])
+            entry["scopes"] = json.loads(entry["scopes"])
+            rows.append(entry)
+        return rows
+    finally:
+        conn.close()
+
+
 class TestSessionRegistry:
     def test_cookie_attributes_and_hash_only(self, client, secure):
         headers = _login(client)
-        doc = yaml.safe_load(settings.sessions_file.read_text(encoding="utf-8"))
-        assert set(doc) == {"epoch", "sessions"}
-        (key, entry), = doc["sessions"].items()
-        assert len(key) == 64 and "token:" not in key
+        rows = _session_rows()
+        assert len(rows) == 1
+        entry = rows[0]
+        assert len(entry["key"]) == 64 and "token:" not in entry["key"]
         assert entry["user"].startswith("token:")
         assert entry["scopes"] == ["admin"]
         # 登记里没有 Cookie 明文 jti
         cookie_value = headers["Cookie"].split("=", 1)[1]
-        assert cookie_value.split(".")[0] not in settings.sessions_file.read_text(encoding="utf-8")
+        assert cookie_value.split(".")[0] not in str(rows)
 
     def test_individual_revoke_kills_only_that_session(self, client, secure):
         first = _login(client)
@@ -94,7 +110,8 @@ class TestSessionRegistry:
         # 人类会话：用证书登录
         human = _cookie_from(client.post("/session", headers=_cert()))
         token_session = _login(client)  # 自动化会话，确认只删人类
-        settings.users_file.write_text(yaml.safe_dump({"users": {}}), encoding="utf-8")
+        users_store.delete("admin")
+        users_store.delete("alice")
         assert client.get("/whoami", headers=human).status_code == 401
         assert [s for s in sessions.list_sessions() if not s["user"].startswith("token:")] == []
         assert client.get("/whoami", headers=token_session).status_code == 200

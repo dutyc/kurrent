@@ -306,7 +306,7 @@ func TestCredentialChecks(t *testing.T) {
 	if err := os.MkdirAll(caDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(state, "users.yml"), []byte("{}"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(state, "kurrent.db"), []byte("db"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(caDir, "ca.key"), []byte("k"), 0o644); err != nil {
@@ -319,8 +319,8 @@ func TestCredentialChecks(t *testing.T) {
 		uid:             func() int { return 1000 },
 	}
 	report := RunHostChecks(env, root, RoleControl)
-	if got := statusOf(report, "control.credentials.users.yml"); got != checkOK {
-		t.Errorf("users.yml = %s, want ok", got)
+	if got := statusOf(report, "control.credentials.kurrent.db"); got != checkOK {
+		t.Errorf("kurrent.db = %s, want ok", got)
 	}
 	if got := statusOf(report, "control.credentials.ca-key.nodes"); got != checkFail {
 		t.Errorf("ca.key = %s, want fail (private keys must be 0600)", got)

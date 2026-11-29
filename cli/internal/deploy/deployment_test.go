@@ -38,7 +38,7 @@ func TestDeploymentRecordRoundTrip(t *testing.T) {
 	if err := WriteDeploymentRecord(rec); err != nil {
 		t.Fatal(err)
 	}
-	got, err := ReadDeploymentRecord()
+	got, err := ReadDeploymentRecord(rec.StateDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestDeploymentRecordRejectsRelativePaths(t *testing.T) {
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ReadDeploymentRecord(); err == nil || !strings.Contains(err.Error(), "absolute") {
+	if _, err := ReadDeploymentRecord("/abs/state"); err == nil || !strings.Contains(err.Error(), "absolute") {
 		t.Fatalf("err = %v, want absolute path rejection", err)
 	}
 }
@@ -80,9 +80,9 @@ func TestResolveDeploymentPrecedence(t *testing.T) {
 		t.Fatalf("state = %q, want explicit %q", q.StateDir, explicit)
 	}
 
-	// 记录次之：清掉环境变量后读记录
-	t.Setenv("KURRENT_STATE_DIR", "")
+	// 环境变量给出的状态根下读取记录
 	recorded := t.TempDir()
+	t.Setenv("KURRENT_STATE_DIR", recorded)
 	rec := &DeploymentRecord{
 		RepoRoot: repo, StateDir: recorded,
 		Roles: DeploymentRoles{ControlPlane: true}, Status: StatusReady,
@@ -98,20 +98,105 @@ func TestResolveDeploymentPrecedence(t *testing.T) {
 		t.Fatalf("state = %q record=%v, want recorded %q", q.StateDir, q.Record, recorded)
 	}
 
-	// 无记录无环境变量：XDG_STATE_HOME/kurrent
+	// 无记录无环境变量：root 使用系统缺省 /var/lib/kurrent
 	if err := os.Remove(recordFile); err != nil {
 		t.Fatal(err)
 	}
-	xdg := t.TempDir()
-	t.Setenv("XDG_STATE_HOME", xdg)
+	oldUID := effectiveUID
+	effectiveUID = func() int { return 0 }
+	t.Cleanup(func() { effectiveUID = oldUID })
+	t.Setenv("KURRENT_STATE_DIR", "")
 	q, err = ResolveDeployment(repo, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if q.StateDir != filepath.Join(xdg, "kurrent") {
-		t.Fatalf("state = %q, want XDG default", q.StateDir)
+	if q.StateDir != DefaultStateRoot {
+		t.Fatalf("state = %q, want system default %q", q.StateDir, DefaultStateRoot)
 	}
 	t.Setenv("KURRENT_STATE_DIR", stateFromEnv)
+}
+
+func TestConfigFileFollowsStateRoot(t *testing.T) {
+	repo := t.TempDir()
+	system := DeployQuery{RepoRoot: repo, StateDir: DefaultStateRoot}
+	if got, want := system.ConfigFile(), filepath.Join(SystemConfigDir, "kurrent.yaml"); got != want {
+		t.Fatalf("system config = %q, want %q", got, want)
+	}
+	lab := DeployQuery{RepoRoot: repo, StateDir: t.TempDir()}
+	if got, want := lab.ConfigFile(), filepath.Join(repo, "control_plane", "kurrent.yaml"); got != want {
+		t.Fatalf("lab config = %q, want %q", got, want)
+	}
+	override := filepath.Join(t.TempDir(), "custom.yaml")
+	t.Setenv("KURRENT_CONFIG_FILE", override)
+	if got := lab.ConfigFile(); got != override {
+		t.Fatalf("config override = %q, want %q", got, override)
+	}
+}
+
+func TestAdoptLegacyDeploymentRecord(t *testing.T) {
+	home := t.TempDir()
+	oldHome := fsx.UserHomeDir
+	fsx.UserHomeDir = func() string { return home }
+	t.Cleanup(func() { fsx.UserHomeDir = oldHome })
+	t.Setenv("KURRENT_DEPLOYMENT_FILE", "")
+	state := t.TempDir()
+	legacyDir := filepath.Join(home, ".kurrent")
+	if err := os.MkdirAll(legacyDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	body := "apiVersion: kurrent.io/v1\nkind: DeploymentRecord\nrepoRoot: /srv/kurrent\nstateDir: " + state + "\n"
+	if err := os.WriteFile(filepath.Join(legacyDir, "deployment.yaml"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	adopted, err := AdoptLegacyDeploymentRecord(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !adopted {
+		t.Fatal("expected the legacy record to be adopted")
+	}
+	if _, err := os.Stat(filepath.Join(state, "deployment.yaml")); err != nil {
+		t.Fatalf("target record missing: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(legacyDir, "deployment.yaml")); !os.IsNotExist(err) {
+		t.Fatalf("legacy record still present: %v", err)
+	}
+}
+
+func TestAssertStateRootPlacementRejectsHome(t *testing.T) {
+	home := t.TempDir()
+	oldHome := fsx.UserHomeDir
+	fsx.UserHomeDir = func() string { return home }
+	t.Cleanup(func() { fsx.UserHomeDir = oldHome })
+	state := filepath.Join(home, ".local", "state", "kurrent")
+	if err := AssertStateRootPlacement(state, false); err == nil || !strings.Contains(err.Error(), "home directory") {
+		t.Fatalf("err = %v, want a home-directory rejection", err)
+	}
+	if err := AssertStateRootPlacement(state, true); err != nil {
+		t.Fatalf("allowHome = %v", err)
+	}
+}
+
+func TestResolveStateRootRequiresExplicitPathForNonRoot(t *testing.T) {
+	oldUID := effectiveUID
+	effectiveUID = func() int { return 1000 }
+	t.Cleanup(func() { effectiveUID = oldUID })
+	t.Setenv("KURRENT_STATE_DIR", "")
+	if _, err := ResolveStateRoot(""); err == nil || !strings.Contains(err.Error(), DefaultStateRoot) {
+		t.Fatalf("err = %v, want a default-root explanation", err)
+	}
+}
+
+func TestReadDeploymentRecordRejectsStateMismatch(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "deployment.yaml")
+	t.Setenv("KURRENT_DEPLOYMENT_FILE", path)
+	body := "apiVersion: kurrent.io/v1\nkind: DeploymentRecord\nrepoRoot: /srv/kurrent\nstateDir: /var/lib/kurrent\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadDeploymentRecord("/srv/other"); err == nil || !strings.Contains(err.Error(), "stateDir") {
+		t.Fatalf("err = %v, want a stateDir mismatch error", err)
+	}
 }
 
 func TestResolveRepoRootUsesRecordBeforeCwd(t *testing.T) {
@@ -149,7 +234,6 @@ func TestResolveDeploymentRelocation(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	t.Setenv("KURRENT_STATE_DIR", "")
 	q, err := ResolveDeployment(newRepo, "")
 	if err != nil {
 		t.Fatal(err)
@@ -188,7 +272,8 @@ func TestComposeEnvDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := q.ComposeEnv()
-	if !containsKV(env, "KURRENT_STATE_DIR=/srv/state") || !containsKV(env, "KURRENT_HTTPS_PORT=443") {
+	if !containsKV(env, "KURRENT_STATE_DIR=/srv/state") || !containsKV(env, "KURRENT_HTTPS_PORT=443") ||
+		!containsKV(env, "KURRENT_CONFIG_FILE="+filepath.Join(repo, "control_plane", "kurrent.yaml")) {
 		t.Fatalf("env = %v", env)
 	}
 }

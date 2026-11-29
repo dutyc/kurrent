@@ -139,7 +139,7 @@ curl -s -X DELETE "$BASE_URL/pki/tokens/a1b2c3" \
 
 ### enroll 自动登记（POST /enroll，nginx 入口 /api/cp/enroll）
 
-agent 组件引导（`POST /enroll`，Bearer = 绑定该节点身份的 bootstrap token）时，若 `agents.yml` 无该 id，**自动创建条目**：role_disk=True、role_cd=False、enabled=True、tags=`("auto", "storage")`。旧 agent 不上报能力时仅 `("auto",)`。**后端类型不进 tags**，它由 `/boot-vars` 实时查 `/capabilities` 判定。
+agent 组件引导（`POST /enroll`，Bearer = 绑定该节点身份的 bootstrap token）时，若 `kurrent.db 的 agents 表` 无该 id，**自动创建条目**：role_disk=True、role_cd=False、enabled=True、tags=`("auto", "storage")`。旧 agent 不上报能力时仅 `("auto",)`。**后端类型不进 tags**，它由 `/boot-vars` 实时查 `/capabilities` 判定。
 
 请求体 `base_url` 字段（agent 侧 `spec.agent.advertiseUrl`，控制面可达地址）写入台账。昵称不随引导写入，注册后由管理员在 WebUI 或通过「更新 Agent」设置。
 
@@ -200,7 +200,7 @@ kurrent join https://<cp-host> --token a1b2c3.0123456789abcdef --agent-id <agent
 
 ### 会话（服务端登记）
 
-`POST /session` 用当前凭据（admin 证书 / 管理 token）换会话 Cookie。Cookie 只携带 `{jti, exp, epoch}`，身份与组以 `state/sessions.yml` 为准。
+`POST /session` 用当前凭据（admin 证书 / 管理 token）换会话 Cookie。Cookie 只携带 `{jti, exp, epoch}`，身份与组以 `state/kurrent.db 的 sessions 表` 为准。
 
 默认 TTL 12 小时，剩余不足一半才滑动续期。Cookie 写请求要求 `Origin` 与 `Host` 同源。
 
@@ -210,14 +210,14 @@ kurrent join https://<cp-host> --token a1b2c3.0123456789abcdef --agent-id <agent
 | `DELETE` | `/sessions/{session_id}` | 逐个吊销：删登记，下一请求 `401`；不存在 `404` |
 | `DELETE` | `/sessions` | 全部下线：清空登记并递增 `epoch`，所有既有 Cookie 失效 |
 
-`session_id` 含 64 位 hex，原样传给 DELETE（`kurrent sessions list` 输出完整值）。用户从 `state/users.yml` 删除时，其会话下一次请求即 `401` 并自动清理。
+`session_id` 含 64 位 hex，原样传给 DELETE（`kurrent sessions list` 输出完整值）。用户从 `state/kurrent.db 的 users 表` 删除时，其会话下一次请求即 `401` 并自动清理。
 
 ### 证书签发、列表与吊销（users CA + CRL）
 
-`POST /pki/users/{cn}` 按 CSR 为 `state/users.yml` 中**已登记**的用户签发证书（管理员）。
+`POST /pki/users/{cn}` 按 CSR 为 `state/kurrent.db 的 users 表` 中**已登记**的用户签发证书（管理员）。
 私钥由申请者本地生成、**永不上送**；控制面只签 CSR。
 
-- CN 必须先在 `state/users.yml` 中登记（证书只承载 CN，组来自该文件），未知用户 `400`
+- CN 必须先在 `state/kurrent.db 的 users 表` 中登记（证书只承载 CN，组来自该文件），未知用户 `400`
 - `csr` 必填（PEM）：其 CN 必须等于路径里的 `cn`，且除 CN 外不得携带 subject 属性（自报 O/OU 一律拒绝）；缺失/非法 `400`
 - `days` 可选：默认 365，上限 3650
 - 响应只含 `certificate`（PEM），不含私钥；证书文件留在 `state/pki/users/<cn>/issued/<serial>.crt` 供审计；签发写告警事件 `user_cert_issued`
@@ -250,7 +250,7 @@ kurrent cert issue alice --csr ./alice/alice.csr --out ./alice --days 365
 ]
 ```
 
-`groups` 来自 `state/users.yml`（证书只承载 CN；已从目录移除的用户返回空数组），供管理面展示权限组。实际授权仍在每次请求时按 `users.yml` 重新解析。
+`groups` 来自 `state/kurrent.db 的 users 表`（证书只承载 CN；已从目录移除的用户返回空数组），供管理面展示权限组。实际授权仍在每次请求时按 `kurrent.db 的 users 表` 重新解析。
 
 `DELETE /pki/users/{cn}?reason=key_compromise` 吊销某 CN 的证书。加 `&serial=<hex>` 只吊销指定序列号（同一个人可能同时持有新旧两张）：
 

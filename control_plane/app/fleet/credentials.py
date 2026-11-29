@@ -19,9 +19,14 @@ from typing import Any
 
 
 from .client import AgentAPIError
+from .registry import registry as agents
 from ..core.config import settings
-from ..core.stores import agents, credential_pushes, credentials, record, store
+from ..core.ops import record
 from ..core.utils import now_iso, worker_disks
+from ..storage import credentials as credentials_repo
+from ..storage.tx import tx
+from ..storage import pushes as pushes_repo
+from ..storage import workers as workers_repo
 
 
 log = logging.getLogger("control-plane")
@@ -85,20 +90,12 @@ def _forget_worker_credentials(worker_id: str) -> None:
 
     不清理会留孤儿——条目对已不存在的 worker 既不可见（`GET /credential` 404）也删不掉；
     同 id 的 worker 若日后被建出来，还会静默继承旧密钥并被推给新机器的盘。"""
-    with credentials.locked():
-        creds = credentials.load()
-        if creds["credentials"].pop(worker_id, None) is not None:
-            credentials.save(creds)
+    with tx() as conn:
+        if credentials_repo.get(worker_id, conn) is not None:
+            credentials_repo.delete(worker_id, conn)
             record("credential.forget", "ok", worker_id=worker_id, reason="worker.delete")
     _next_generation(worker_id)  # 保留单调墓碑，防止迟到 push 复活已删 worker 的 key
-    prefix = f"{worker_id}/"  # 推送台账键 = "<worker_id>/<agent_id>"（worker_id 不含 "/"）
-    with credential_pushes.locked():
-        data = credential_pushes.load()
-        stale = [key for key in data["pushes"] if key.startswith(prefix)]
-        if stale:
-            for key in stale:
-                data["pushes"].pop(key)
-            credential_pushes.save(data)
+    pushes_repo.delete_worker(worker_id)
 
 
 def _push_state_key(worker_id: str, agent_id: str) -> str:
@@ -120,13 +117,10 @@ def _set_push_state(worker_id: str, agent_id: str, result: str,
     }
     if error:
         entry["error"] = error
-    with credential_pushes.locked():
-        data = credential_pushes.load()
-        prev = data["pushes"].get(_push_state_key(worker_id, agent_id), {})
-        if generation < int(prev.get("generation", 0)):
-            return False
-        data["pushes"][_push_state_key(worker_id, agent_id)] = entry
-        credential_pushes.save(data)
+    prev = pushes_repo.get(worker_id, agent_id) or {}
+    if generation < int(prev.get("generation", 0)):
+        return False
+    pushes_repo.record(worker_id, agent_id, entry)
     return True
 
 
@@ -181,8 +175,7 @@ def _push_one(worker_id: str, agent_id: str, sub_nqns: list[str], secret: str | 
         record("credential.push", "skipped", worker_id=worker_id, agent=agent_id,
                reason="agent not registered")
         return "skipped"
-    with credential_pushes.locked():
-        prev = credential_pushes.load()["pushes"].get(_push_state_key(worker_id, agent_id), {})
+    prev = pushes_repo.get(worker_id, agent_id) or {}
     # Host NQN base：盘 NQN 前缀（与 base_nqn 投影同机制）——同一 worker 持多盘
     # 时各盘同 agent 同域，base 一致；缺 nqn 的盘已跳过，此处恒有值
     host_nqns = [_host_nqn_for(_base_nqn_from_target(sub_nqns[0]), worker_id)]
@@ -220,8 +213,7 @@ def _push_one(worker_id: str, agent_id: str, sub_nqns: list[str], secret: str | 
 
 
 def _push_state(worker_id: str, agent_id: str) -> dict:
-    with credential_pushes.locked():
-        return credential_pushes.load()["pushes"].get(_push_state_key(worker_id, agent_id), {})
+    return pushes_repo.get(worker_id, agent_id) or {}
 
 
 def _no_sync_needed(prev: dict, secret: str | None) -> bool:
@@ -243,19 +235,18 @@ def _issue_credential(worker_id: str, backend: str) -> bool:
     if backend != "nvmet":
         return False
     now = now_iso()
-    with credentials.locked():
-        creds = credentials.load()
-        if worker_id in creds["credentials"]:
+    with tx() as conn:
+        if credentials_repo.get(worker_id, conn) is not None:
             return False
         secret = _generate_dhhc1()
-        creds["credentials"][worker_id] = {
-            "worker_id": worker_id,
+        credentials_repo.upsert(worker_id, {
             "secret": secret,
             "secret_hash": _secret_hash(secret),
             "created_at": now,
             "updated_at": now,
-        }
-        credentials.save(creds)
+            "rotated_at": None,
+            "generation": credentials_repo.generation(worker_id, conn) or 0,
+        }, conn)
     record("credential.issue", "ok", worker_id=worker_id, backend=backend)
     return True
 
@@ -264,11 +255,9 @@ def _push_credentials(worker_id: str, secret: object = _UNSET) -> None:
     """把 worker 的 NVMe-oF 凭据期望状态推送给持有其盘的 Agent（失败仅审计与记录，不阻断主流程）。
     secret 缺省取密钥库当前条目（无条目 → None 吊销推送）；审计不记密钥本体。"""
     if secret is _UNSET:
-        with credentials.locked():
-            entry = credentials.load()["credentials"].get(worker_id)
+        entry = credentials_repo.get(worker_id)
         secret = entry.get("secret") if entry else None
-    with store.locked():
-        record_ = store.load_workers()["workers"].get(worker_id)
+    record_ = workers_repo.get(worker_id)
     if not record_:
         return
     pending = [(agent_id, sub_nqns) for agent_id, sub_nqns in _sync_targets(record_).items()
@@ -308,10 +297,8 @@ def rotate_due_credentials(now: dt.datetime | None = None) -> dict[str, int]:
     轮换；轮换周期 <=0 时整体关闭。
     """
     now = now or dt.datetime.now().astimezone()
-    with credentials.locked():
-        entries = copy.deepcopy(credentials.load()["credentials"])
-    with store.locked():
-        workers = store.load_workers()["workers"]
+    entries = copy.deepcopy(credentials_repo.load()["credentials"])
+    workers = workers_repo.load()
     registered = _registered_agent_ids()
     rotated = failed = skipped = 0
     for worker_id, entry in entries.items():
@@ -340,9 +327,8 @@ def rotate_due_credentials(now: dt.datetime | None = None) -> dict[str, int]:
                    delivered=len(delivered), targets=len(targets))
             failed += 1
             continue
-        with credentials.locked():
-            creds = credentials.load()
-            current = creds["credentials"].get(worker_id) or {}
+        with tx() as conn:
+            current = credentials_repo.get(worker_id, conn) or {}
             if current.get("secret") != old_secret:
                 skipped += 1  # 推送期间被手工改写：以台账为准，下个周期再判
                 continue
@@ -350,8 +336,7 @@ def rotate_due_credentials(now: dt.datetime | None = None) -> dict[str, int]:
             current["secret_hash"] = _secret_hash(new_secret)
             current["updated_at"] = now.isoformat()
             current["rotated_at"] = now.isoformat()
-            creds["credentials"][worker_id] = current
-            credentials.save(creds)
+            credentials_repo.upsert(worker_id, current, conn)
         record("credential.rotate", "ok", worker_id=worker_id, targets=len(targets))
         rotated += 1
     return {"rotated": rotated, "failed": failed, "skipped": skipped}
@@ -360,31 +345,26 @@ def rotate_due_credentials(now: dt.datetime | None = None) -> dict[str, int]:
 def reconcile_credentials_once() -> dict[str, int]:
     """对账全量重放（周期线程调用；可测核心）。
 
-    期望（credentials.yml）× 目标（workers.yml 的盘 NQN 分组）逐对比较推送记录，
+    期望（credentials 表）× 目标（workers 表 的盘 NQN 分组）逐对比较推送记录，
     密钥哈希一致且已送达（ok/n-a）才跳过——覆盖三类静默缺口：推送失败未重试、
     崩溃缝隙（台账已改、进程未推）、吊销未送达（期望吊销 = 无条目）。未被任何当前
     目标引用的记录剪除：Agent 注销后重新登记 / 盘迁移后无记录，会自然触发重推。"""
-    with credentials.locked():
-        creds = credentials.load()["credentials"]
-    with store.locked():
-        workers = store.load_workers()["workers"]
+    creds = credentials_repo.load()["credentials"]
+    workers = workers_repo.load()
     targets: dict[str, tuple[str, str, list[str], str | None]] = {}
     registered = _registered_agent_ids()
     for worker_id, record_ in workers.items():
         secret = (creds.get(worker_id) or {}).get("secret")
         for agent_id, sub_nqns in _sync_targets(record_, registered).items():
             targets[_push_state_key(worker_id, agent_id)] = (worker_id, agent_id, sub_nqns, secret)
-    with credential_pushes.locked():
-        data = credential_pushes.load()
-        stale = [key for key in data["pushes"] if key not in targets]
-        if stale:
-            for key in stale:
-                data["pushes"].pop(key)
-            credential_pushes.save(data)
+    with tx() as conn:
+        for key in list(pushes_repo.load(conn)["pushes"]):
+            if key not in targets:
+                worker_id, agent_id = key.split("/", 1)
+                pushes_repo.delete_pair(worker_id, agent_id, conn)
     pushed = skipped = failed = 0
     for key, (worker_id, agent_id, sub_nqns, secret) in targets.items():
-        with credential_pushes.locked():
-            prev = credential_pushes.load()["pushes"].get(key, {})
+        prev = pushes_repo.get(worker_id, agent_id) or {}
         desired_hash = _secret_hash(secret) if secret else ""
         if _no_sync_needed(prev, secret):
             skipped += 1
@@ -485,25 +465,20 @@ def _secret_hash(secret: str) -> str:
 def _next_generation(worker_id: str) -> int:
     """分配并持久化下一次推送的 generation（每次推送单调递增）。
 
-    generation 存在 credentials.yml 顶层 generations（吊销后条目删除仍保留墓碑），
+    generation 记在 credentials.generation，墓碑保存在 credential_generations（吊销后仍存活），
     Agent 据此拒绝迟到的旧 push；台账按 (worker, agent) 记录并只接受更新的值。"""
-    with credentials.locked():
-        data = credentials.load()
-        gens = data.get("generations")
-        if not isinstance(gens, dict):
-            gens = {}
-            data["generations"] = gens
-        entry = data["credentials"].get(worker_id)
+    with tx() as conn:
+        entry = credentials_repo.get(worker_id, conn)
         try:
-            current = max(int(gens.get(worker_id, 0)),
+            current = max(int(credentials_repo.generation(worker_id, conn) or 0),
                           int((entry or {}).get("generation", 0)))
         except (TypeError, ValueError):
             current = 0
         generation = current + 1
-        gens[worker_id] = generation
+        credentials_repo.set_generation(worker_id, generation, conn)
         if entry is not None:
             entry["generation"] = generation
-        credentials.save(data)
+            credentials_repo.upsert(worker_id, entry, conn)
         return generation
 
 
@@ -540,8 +515,7 @@ def _credential_push_view(worker_id: str, record_: dict, *, desired: str | None)
     if not targets:
         return {"result": "none", "updated_at": None, "agents": []}
     desired_hash = _secret_hash(desired) if desired else ""
-    with credential_pushes.locked():
-        pushes = credential_pushes.load()["pushes"]
+    pushes = pushes_repo.load()["pushes"]
     items: list[dict[str, Any]] = []
     for agent_id in targets:
         prev = pushes.get(_push_state_key(worker_id, agent_id)) or {}

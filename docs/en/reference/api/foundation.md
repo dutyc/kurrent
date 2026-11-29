@@ -17,7 +17,7 @@ container to reach that socket.
 
 > The entry point uses a self-signed server certificate (`control-plane/state/certs/server.crt`
 > under the state root, generated automatically at startup; the state root defaults to
-> `~/.local/state/kurrent` and `kurrent deployment show` prints it), so curl needs `-k`, or
+> `/var/lib/kurrent` and `kurrent deployment show` prints it), so curl needs `-k`, or
 > `--cacert <state>/control-plane/state/certs/server.crt` to pin that exact certificate.
 
 Replace with the actual address if you expose it on a different port or domain.
@@ -32,20 +32,20 @@ variables via `os.getenv(...)`. The root `docker-compose.yml` injects
 
 ## State and Configuration Files
 
-The current Control Plane state and configuration are divided as follows (container paths; the host counterparts are `control-plane/{state,config,dnsmasq,bootstrap}/` under the state root, which defaults to `~/.local/state/kurrent` and can be overridden with `KURRENT_STATE_DIR`):
+The Control Plane keeps its ledgers in one SQLite database (`state/kurrent.db`, 0600); key material and derived files stay on disk (container paths; host counterparts are `control-plane/{state,dnsmasq,bootstrap}/` under the state root, which is `/var/lib/kurrent` and can be overridden with `KURRENT_STATE_DIR`):
 
-| File | Meaning |
+| Storage | Meaning |
 |---|---|
-| `config/agents.yml` | Agent node inventory and scheduling roles |
-| `state/devices.yml` | Device ledger (pool / bindings / fingerprint / TPM AK and PCR baseline) — the **single authority for bindings** (`bound_worker_id`) |
-| `state/workers.yml` | Worker ledger (compute identity / system disks / default boot) |
-| `state/credentials.yml` | NVMe-oF key store (DHHC-1, key follows the Worker) |
-| `state/credential-push.yml` | Credential push-state ledger (per-Agent delivery results, for reconciliation and projection, see [System disks](./disks.md)) |
-| `state/masters.yml` | Master tag ledger (os / os_version annotations, see [Agents and storage](./agents.md)) |
-| `state/settings.json` | Runtime settings (registration window, enforcement switch) |
-| `state/users.yml` | Management-plane user→group map (CN → groups; admin entry bootstrapped on first start, then groups resolve by cert CN) |
-| `state/sessions.yml` | Server-side session registry (key = `sha256(jti)`; deleting an entry invalidates it, `epoch` invalidates all) |
-| `state/audit.jsonl` | Authentication/authorization/credential audit and alarms (see [Authentication](./auth.md); separate from `operations.jsonl`) |
+| `state/kurrent.db` → `agents` | Agent node inventory and scheduling roles |
+| `state/kurrent.db` → `devices` | Device ledger (pool / bindings / fingerprint / TPM AK and PCR baseline) — the **single authority for bindings** (`bound_worker_id`) |
+| `state/kurrent.db` → `workers` | Worker ledger (compute identity / system disks / default boot) |
+| `state/kurrent.db` → `credentials` | NVMe-oF key store (DHHC-1, key follows the Worker) |
+| `state/kurrent.db` → `credential_pushes` | Credential push-state ledger (per-Agent delivery results, for reconciliation and projection, see [System disks](./disks.md)) |
+| `state/kurrent.db` → `masters` | Master tag ledger (os / os_version annotations, see [Agents and storage](./agents.md)) |
+| `state/kurrent.db` → `kv_settings` | Runtime settings (registration window, enforcement switch) |
+| `state/kurrent.db` → `users` | Management-plane user→group map (CN → groups; admin entry bootstrapped on first start, then groups resolve by cert CN) |
+| `state/kurrent.db` → `sessions` | Server-side session registry (key = `sha256(jti)`; deleting an entry invalidates it, `epoch` invalidates all) |
+| `state/kurrent.db` → `auth_audit` | Authentication/authorization/credential audit and alarms (see [Authentication](./auth.md); separate from the `operations` table) |
 | `state/pki/ca/{users,nodes,control}/` | Three separate root CAs (users=humans, nodes=node components, control=control-plane clients) |
 | `state/pki/users/issued.yml` | users-domain certificate registry (by serial; includes revocation time and reason) |
 | `state/pki/components/issued.yml` | nodes-domain component certificate registry (agent / nvmet-host, written at issuance; includes revocation time and reason) |
@@ -53,14 +53,14 @@ The current Control Plane state and configuration are divided as follows (contai
 | `state/pki/nginx/ca-bundle.pem` | nginx trust bundle (users + nodes public certs only; no private keys) |
 | `state/pki/nginx/clients.crl` | nginx client-certificate CRL (users + nodes tables concatenated) |
 | `state/pki/nginx/nodes.crl` / `control.crl` | Component-face CRLs (signed by the nodes / control CA; distributed via `/enroll/crl`, `nextUpdate` 30 days) |
-| `state/operations.jsonl` | Control Plane operation audit trail (with actor) |
+| `state/kurrent.db` → `operations` | Control Plane operation audit trail (with actor) |
 | `dnsmasq/dhcp-hosts.conf` | `MAC -> hostname` bindings (**derived view**; the device ledger is authoritative) |
 | `bootstrap/` | One-shot management credential exchange for first deployment (`request` → `ready` → `consumed`; deleted after consumption) |
 
 Notes:
 
-- The deployment record `~/.kurrent/deployment.yaml` (0600) pins the project names, repository root and state root; it lives outside the container and is read-only through `kurrent deployment show`;
-- `workers.yml` does **not** store MAC addresses — MAC addresses and bindings live in the device ledger, and the Worker side only holds a projection.
+- The deployment record `<state>/deployment.yaml` (0600) pins the project names, repository root and state root; it lives outside the container and is read-only through `kurrent deployment show`;
+- `the workers table in kurrent.db` does **not** store MAC addresses — MAC addresses and bindings live in the device ledger, and the Worker side only holds a projection.
 - The Compose file mounts the whole `dnsmasq/` directory into the control-plane container (which also writes `dnsmasq.conf` there).
 - `dhcp-hosts.conf` is written by **truncating in place** (preserving the inode) rather than via an atomic replace: the file is bind-mounted into the dnsmasq container at file level, so replacing the inode would leave the container reading the old file.
 - `dnsmasq/dhcp-hosts.conf` contains one binding per line, with a fixed format:

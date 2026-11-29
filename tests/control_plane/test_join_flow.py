@@ -13,7 +13,8 @@ import yaml
 
 from control_plane.app import pki as pki_mod
 from control_plane.app.core.config import settings
-from control_plane.app.core.stores import agents
+from control_plane.app.fleet.registry import registry as agents
+from db_helpers import operations_text
 
 _FAKE_CERTS = {"client.crt": b"FAKE-CLIENT", "serving.crt": b"FAKE-SERVING"}
 
@@ -321,7 +322,7 @@ class TestTokenManagement:
         assert res.status_code == 200 and res.json() == {"revoked": token_id}
         assert all(i["token_id"] != token_id
                    for i in client.get("/pki/tokens", headers=auth_headers).json())
-        ops = [json.loads(l) for l in settings.operations_file.read_text(encoding="utf-8").splitlines() if l.strip()]
+        ops = [json.loads(l) for l in operations_text().splitlines() if l.strip()]
         revokes = [e for e in ops if e.get("op") == "pki.token.revoke"]
         assert revokes and revokes[-1]["token_id"] == token_id
         assert revokes[-1]["status"] == "ok"

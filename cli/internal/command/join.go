@@ -63,7 +63,7 @@ func cmdJoin(args []string) {
 	if agentID != "" && !validate.ValidAgentID(agentID) {
 		cli.UsageError(joinUsage, fmt.Errorf("--agent-id must be 12 lowercase hex characters (printed by `kurrent token create`): %q", agentID))
 	}
-	dir, err := resolveStoragerDir(p.opt("dir", ""))
+	dir, err := resolveStoragerDir(p.opt("dir", ""), p.opt("state-dir", ""))
 	if err != nil {
 		cli.Fatal("%v", err)
 	}
@@ -89,7 +89,7 @@ type joinOpts struct {
 	cpURL      string // 控制面 HTTPS 入口（必填）
 	token      string // 引导凭据（可选：给则写入 agent.token；不给要求文件已就位）
 	agentID    string // 节点身份（首跑必填；重跑可省略，从状态文件读取并校验一致）
-	stateDir   string // 状态根（缺省：KURRENT_STATE_DIR → 部署记录 → ~/.local/state/kurrent）
+	stateDir   string // 状态根（缺省：KURRENT_STATE_DIR ＞ /var/lib/kurrent；非 root 必须显式给出）
 	cpCA       string // 控制面信任锚（缺省：同机控制面 state/certs/server.crt → 已有节点副本）
 	adoptState bool   // 迁移仓库内旧节点状态
 }
@@ -118,7 +118,7 @@ func waitForTokenFile(path string, timeout, interval time.Duration) error {
 
 // resolveStoragerDir 定位 storager 目录：--dir 优先（也接受仓库根）；否则部署记录
 // 指向的仓库；否则 cwd 下 storager/；cwd 已是 storager 时用 cwd。
-func resolveStoragerDir(explicit string) (string, error) {
+func resolveStoragerDir(explicit, stateDir string) (string, error) {
 	if explicit != "" {
 		abs, err := filepath.Abs(explicit)
 		if err != nil {
@@ -139,9 +139,11 @@ func resolveStoragerDir(explicit string) (string, error) {
 	if _, err := os.Stat(filepath.Join(cwd, "nvmeof")); err == nil {
 		return cwd, nil // 已位于 storager 内
 	}
-	if rec, err := deploy.ReadDeploymentRecord(); err == nil && rec != nil {
-		if fsx.IsDir(filepath.Join(rec.RepoRoot, "storager")) {
-			return filepath.Join(rec.RepoRoot, "storager"), nil
+	if state, err := deploy.ResolveStateRoot(stateDir); err == nil {
+		if rec, err := deploy.ReadDeploymentRecord(state); err == nil && rec != nil {
+			if fsx.IsDir(filepath.Join(rec.RepoRoot, "storager")) {
+				return filepath.Join(rec.RepoRoot, "storager"), nil
+			}
 		}
 	}
 	return "", fmt.Errorf("storager directory not found (run from the repository root or pass --dir)")
@@ -189,6 +191,13 @@ func joinRun(o joinOpts) error {
 	q, err := deploy.ResolveDeployment(o.dir, o.stateDir)
 	if err != nil {
 		return err
+	}
+	if adopted, err := deploy.AdoptLegacyDeploymentRecord(q.StateDir); err != nil {
+		return err
+	} else if adopted {
+		if q, err = deploy.ResolveDeployment(o.dir, o.stateDir); err != nil {
+			return err
+		}
 	}
 	if o.agentID != "" && !validate.ValidAgentID(o.agentID) {
 		return fmt.Errorf("--agent-id must be 12 lowercase hex characters (printed by `kurrent token create`): %s", o.agentID)

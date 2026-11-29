@@ -11,7 +11,11 @@ from fastapi import Depends, HTTPException, Query, Request
 from .client import AgentAPIError, AgentClient, AgentConfig
 from ..auth.auth import authenticate, authorize_request
 from ..core.models import CreateAgentRequest, CreateCdLunRequest, CreateDiskLunRequest, MasterTagRequest, ProbeAgentRequest, UpdateAgentRequest
-from ..core.stores import agents, master_tags, record, store
+from .registry import registry as agents
+from ..core.ops import record
+from ..storage.tx import tx
+from ..storage import masters as master_tags
+from ..storage import workers as workers_repo
 from ..core.utils import canonical_agent_id, canonical_os, canonical_os_version, client_host, worker_disks
 
 from ..auth.principal import PrincipalRouter
@@ -29,7 +33,7 @@ def list_agents(live: bool = True):
 
 @router.post("/agents", status_code=201)
 def create_agent(req: CreateAgentRequest, request: Request):
-    """注册新 Agent：写入 agents.yml（重复 id 返回 409）。
+    """注册新 Agent：写入 agents 表（重复 id 返回 409）。
     id 为机器身份：12 位小写 hex，人类可读名称写 remark；
     base_url 须 http(s):// 开头；
     role 决定磁盘/光驱角色；storager_ip 为数据面地址（缺省用 base_url 主机名）。"""
@@ -44,24 +48,23 @@ def create_agent(req: CreateAgentRequest, request: Request):
     except KeyError:
         pass
 
-    with store.locked():
-        agents.add(
-            agent_id,
-            base_url,
-            role_disk=req.role.disk,
-            role_cd=req.role.cd,
-            storager_ip=storager_ip,
-            enabled=req.enabled,
-            tags=tuple(t.strip() for t in req.tags if t.strip()),
-            remark=req.remark.strip(),
-        )
+    agents.add(
+        agent_id,
+        base_url,
+        role_disk=req.role.disk,
+        role_cd=req.role.cd,
+        storager_ip=storager_ip,
+        enabled=req.enabled,
+        tags=tuple(t.strip() for t in req.tags if t.strip()),
+        remark=req.remark.strip(),
+    )
     record("agent.register", "ok", agent=agent_id, client=client_host(request))
     return agents.get(agent_id).public_dict()
 
 
 @router.put("/agents/{agent_id}")
 def update_agent(agent_id: str, req: UpdateAgentRequest, request: Request):
-    """更新已有 Agent：覆盖 agents.yml 中对应条目（id 不可改，走路径参数）。
+    """更新已有 Agent：覆盖 agents 表 中对应条目（id 不可改，走路径参数）。
     enabled=false 停用（排空语义：不接新增盘，存量盘照常服务）。
     base_url 归属：自动登记（tags 含 auto）的节点其地址由节点声明管理——
     控制面侧改动会在下次 renew 被声明值冲掉，故拒绝并指路；手工登记节点仍可改。"""
@@ -82,24 +85,23 @@ def update_agent(agent_id: str, req: UpdateAgentRequest, request: Request):
             f"'kurrent join'; renew will sync it (current: {current.base_url})",
         )
 
-    with store.locked():
-        agents.update(
-            agent_id,
-            base_url,
-            role_disk=req.role.disk,
-            role_cd=req.role.cd,
-            storager_ip=storager_ip,
-            enabled=req.enabled,
-            tags=tuple(t.strip() for t in req.tags if t.strip()),
-            remark=req.remark.strip(),
-        )
+    agents.update(
+        agent_id,
+        base_url,
+        role_disk=req.role.disk,
+        role_cd=req.role.cd,
+        storager_ip=storager_ip,
+        enabled=req.enabled,
+        tags=tuple(t.strip() for t in req.tags if t.strip()),
+        remark=req.remark.strip(),
+    )
     record("agent.update", "ok", agent=agent_id, client=client_host(request))
     return agents.get(agent_id).public_dict()
 
 
 @router.delete("/agents/{agent_id}")
 def delete_agent(agent_id: str, request: Request):
-    """删除 Agent 台账：移除 agents.yml 条目 + 清理其母盘标签（控制面台账）。
+    """删除 Agent 台账：移除 agents 表 条目 + 清理其母盘标签（控制面台账）。
     仅台账删除：不触碰节点上的证书/盘文件。
     语义（A2 裁定推论）：删除是**软删除**——节点仍带声明在跑，下次 renew 会按声明
     自动重新登记；真正下线一台节点须在节点侧操作（停容器/撤声明）。
@@ -107,14 +109,11 @@ def delete_agent(agent_id: str, request: Request):
     挂在该节点上的盘在节点重新登记前无法投影引导地址（登记即认知）。"""
     agent_id = agent_id.strip().lower()
     _agent_or_404(agent_id)
-    with store.locked():
+    affected_workers, disks_hosted = _workers_hosted_by(agent_id)
+    with tx() as conn:
         agents.delete(agent_id)
-        affected_workers, disks_hosted = _workers_hosted_by(agent_id)
-    with master_tags.locked():
-        data = master_tags.load()
-        removed = bool(data.get("masters", {}).pop(agent_id, None))
-        if removed:
-            master_tags.save(data)
+        removed = bool(master_tags.load(conn).pop(agent_id, None))
+        master_tags.delete_agent(agent_id, conn)
     record("agent.delete", "ok", agent=agent_id, client=client_host(request),
            disks_hosted=disks_hosted, affected_workers=affected_workers)
     return {"deleted": agent_id, "master_tags_removed": removed,
@@ -122,12 +121,11 @@ def delete_agent(agent_id: str, request: Request):
 
 
 def _workers_hosted_by(agent_id: str) -> tuple[list[str], int]:
-    """扫描 workers.yml：仍把系统盘/光驱挂在该 Agent 上的 Worker 列表与盘数
+    """扫描 workers 表：仍把系统盘/光驱挂在该 Agent 上的 Worker 列表与盘数
     （删除响应告知用，派生自台账，不另存状态）。"""
-    data = store.load_workers()
     affected: list[str] = []
     count = 0
-    for worker_id, record_ in data["workers"].items():
+    for worker_id, record_ in workers_repo.load().items():
         hosted = [d for d in worker_disks(record_) if d.get("agent") == agent_id]
         cd = record_.get("cd")
         if cd and cd.get("agent") == agent_id:
@@ -322,12 +320,10 @@ def set_master_tag(agent_id: str, master_name: str, req: MasterTagRequest, reque
     os_name = canonical_os(req.os)
     os_version = canonical_os_version(req.os_version)
     remark = req.remark.strip()
-    with master_tags.locked():
-        data = master_tags.load()
-        agent_tags = data["masters"].setdefault(agent_id, {})
-        agent_tags[master_name] = {"os": os_name, "os_version": os_version,
-                                    "remark": remark}
-        master_tags.save(data)
+    with tx() as conn:
+        tags = master_tags.load(conn).setdefault(agent_id, {})
+        tags[master_name] = {"os": os_name, "os_version": os_version, "remark": remark}
+        master_tags.set_tags(agent_id, tags, conn)
     record("master.tag", "ok", agent=agent_id, name=master_name, os=os_name,
            os_version=os_version, remark=remark, client=client_host(request))
     return {"agent": agent_id, "name": master_name, "os": os_name,
@@ -342,15 +338,16 @@ def clear_master_tag(agent_id: str, master_name: str, request: Request):
     if not master_name:
         raise HTTPException(400, "invalid master name")
     _agent_or_404(agent_id)
-    with master_tags.locked():
-        data = master_tags.load()
-        agent_tags = data["masters"].get(agent_id)
+    with tx() as conn:
+        data = master_tags.load(conn)
+        agent_tags = data.get(agent_id)
         removed = bool(agent_tags and master_name in agent_tags)
         if removed:
             del agent_tags[master_name]
-            if not agent_tags:
-                del data["masters"][agent_id]
-            master_tags.save(data)
+            if agent_tags:
+                master_tags.set_tags(agent_id, agent_tags, conn)
+            else:
+                master_tags.delete_agent(agent_id, conn)
     record("master.tag.clear", "ok", agent=agent_id, name=master_name,
            removed=removed, client=client_host(request))
     return {"agent": agent_id, "name": master_name, "removed": removed}
@@ -366,8 +363,7 @@ def _agent_or_404(agent_id: str):
 def _merge_master_tags(agent_id: str, masters: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """合并控制面登记的母盘标签（备注性质）：有登记的条目附加 os/os_version/remark；
     未登记不附加。"""
-    with master_tags.locked():
-        agent_tags = master_tags.load()["masters"].get(agent_id, {})
+    agent_tags = master_tags.load().get(agent_id, {})
     merged = []
     for m in masters:
         tag = agent_tags.get(m.get("name", ""))

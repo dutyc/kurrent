@@ -3,9 +3,9 @@
 声明在生效前必须通过**校验**：拼错的字段、越界的取值与互相矛盾的网络参数，都在写盘之前被拦下。CLI 在组件镜像内运行同一份 schema，不在本地维护字段白名单，因此校验标准与运行时完全一致。校验在写盘前完成，失败时不修改任何文件，也不启动容器。
 
 ```bash
-kurrent config validate              # 控制面声明
-kurrent config validate --node       # 节点声明
-kurrent config show                  # 输出注入默认值后的生效声明
+sudo kurrent config validate              # 控制面声明
+sudo kurrent config validate --node       # 节点声明
+sudo kurrent config show                  # 输出注入默认值后的生效声明
 ```
 
 ## 校验规则
@@ -21,14 +21,14 @@ kurrent config show                  # 输出注入默认值后的生效声明
 ## 控制面生效
 
 ```bash
-kurrent init
+sudo kurrent init --system
 ```
 
 `kurrent init` 把声明收敛为运行态，依次执行：
 
 1. 构建校验镜像（内部步骤）；
 2. 在镜像内按运行时 schema 校验声明；
-3. 应用声明到 `control_plane/kurrent.yaml`；
+3. 应用声明到 `control_plane/kurrent.yaml`，系统部署再安装到 `/etc/kurrent/kurrent.yaml`；
 4. 启动/重建容器，重启控制面；
 5. 等待 `/healthz`；启动期派生件失败会返回 503；
 6. 确认 dnsmasq 保持运行。
@@ -38,7 +38,7 @@ kurrent init
 ## 存储节点生效
 
 ```bash
-kurrent join <cp-url> [--token <token>]
+sudo kurrent join <cp-url> [--token <token>]
 ```
 
 `kurrent join` 把节点接入控制面，依次执行：

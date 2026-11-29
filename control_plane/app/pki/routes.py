@@ -1,6 +1,6 @@
 """users 域证书端点：签发、列表与吊销（CRL）。
 
-签发只允许 users.yml 中已登记的用户（组来自该文件，证书只承载 CN）；私钥由申请者
+签发只允许 users 表 中已登记的用户（组来自该文件，证书只承载 CN）；私钥由申请者
 本地生成并以 CSR 提交，控制面只签不存——丢失即用同一私钥重签或换钥重发，旧证书
 可用序列号单独吊销。
 吊销是写操作（admin 组）：登记标记 → 重签 clients.crl → reload nginx → 联动删除
@@ -22,7 +22,7 @@ from ..auth.auth import Identity, authenticate, authorize_request
 from ..core.config import settings
 from ..boot.nginx_reload import reload_nginx
 from ..auth.principal import PrincipalRouter
-from ..core.stores import record
+from ..core.ops import record
 from ..core.utils import client_host
 
 router = PrincipalRouter(
@@ -55,14 +55,14 @@ def _serial_value(raw: str) -> int | None:
 def issue_user_cert(cn: str, request: Request, req: IssueUserCertRequest | None = None) -> dict:
     """按 CSR 为已登记用户签发证书（私钥不经过控制面）。
 
-    CN 必须先存在于 users.yml（否则签出来也无法通过管理面认证），未知用户 400；
+    CN 必须先存在于 users 表（否则签出来也无法通过管理面认证），未知用户 400；
     CSR 的 CN 必须与路径一致，且除 CN 外不得携带 subject 属性。控制面只回传证书。
     """
     cn = cn.strip()
-    if users.user_groups(settings.users_file, cn) is None:
+    if users.user_groups(cn) is None:
         raise HTTPException(
             status_code=400,
-            detail=f"unknown user {cn}: add it to users.yml before issuing a certificate",
+            detail=f"unknown user {cn}: add it to the users table before issuing a certificate",
         )
     if not req or not req.csr.strip():
         raise HTTPException(
@@ -83,10 +83,10 @@ def issue_user_cert(cn: str, request: Request, req: IssueUserCertRequest | None 
 def list_user_certs() -> list[dict]:
     """列出 users 域证书（含已吊销/已过期）：serial 为 hex，fingerprint 为 sha256。
 
-    groups 来自 users.yml（证书本身只承载 CN）；已从目录移除的用户返回空组。
+    groups 来自 users 表（证书本身只承载 CN）；已从目录移除的用户返回空组。
     """
     items = pki.list_user_certs(settings.pki_dir)
-    groups = {cn: users.user_groups(settings.users_file, cn) or []
+    groups = {cn: users.user_groups(cn) or []
               for cn in {item["cn"] for item in items}}
     for item in items:
         item["groups"] = groups.get(item["cn"], [])

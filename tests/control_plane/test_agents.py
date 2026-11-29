@@ -289,7 +289,7 @@ class TestMasters:
     def test_masters_aggregate(self, client, auth_headers, monkeypatch):
         from types import SimpleNamespace
 
-        from control_plane.app.core.stores import agents
+        from control_plane.app.fleet.registry import registry as agents
 
         def fake_client(agent):
             return SimpleNamespace(list_masters=lambda: {
@@ -314,7 +314,7 @@ class TestMasters:
         from types import SimpleNamespace
 
         from control_plane.app.fleet.client import AgentAPIError
-        from control_plane.app.core.stores import agents
+        from control_plane.app.fleet.registry import registry as agents
 
         def flaky(agent):
             if agent.id == "b2c3d4e5f601":
@@ -402,7 +402,7 @@ class TestMasterTags:
         """/masters 聚合：已登记的母盘条目附加 os/os_version；未登记的不附加。"""
         from types import SimpleNamespace
 
-        from control_plane.app.core.stores import agents
+        from control_plane.app.fleet.registry import registry as agents
 
         def fake_client(agent):
             return SimpleNamespace(list_masters=lambda: {

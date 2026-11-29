@@ -13,6 +13,13 @@
 
 ---
 
+## 2026-11-29
+
+### 变更
+
+- **控制面状态存储改为 SQLite**：台账（worker / 设备 / Agent / 母盘标签 / 凭据与推送状态）、会话、用户目录与两类审计统一写入 `state/kurrent.db`（WAL、`synchronous=FULL`、外键开启、库文件 0600）；跨领域写使用显式事务，删除 Worker 由外键解绑设备并级联清理凭据。`agents.yml`、`state/*.yml|json|jsonl` 文件路径与旧迁移函数移除，部署不再挂载 `agents.yml`；`dhcp-hosts.conf` 仍是台账的派生投影，启动时按设备与 Worker 全量重建。备份改用 `sqlite3 /app/state/kurrent.db ".backup ..."`。
+- **部署状态根改为系统布局**：系统部署的状态根固定为 `/var/lib/kurrent`（root 0700），部署记录从 `~/.kurrent/deployment.yaml` 移到 `<state>/deployment.yaml`；`kurrent init --system` 把仓库内控制面声明安装到 `/etc/kurrent/kurrent.yaml`，compose 经 `KURRENT_CONFIG_FILE` 只读挂载。非 root 必须显式给出 `--state-dir`（家目录内还需 `--allow-home-state`）；状态根位于 NFS/CIFS 或与部署记录的 `stateDir` 不一致时拒绝启动。`kurrent init` / `kurrent join` 自动把旧位置的记录迁入新状态根。
+
 ## 2026-11-22
 
 ### 新增

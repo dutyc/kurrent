@@ -29,7 +29,7 @@ def align_owner(path: Path, ref: Path | None = None) -> None:
     """把文件属主对齐参考目录（缺省为所在目录）。
 
     容器以 root 写入宿主挂载的状态根时，目录属于操作员、新文件却归 root；
-    不对齐会让宿主侧的备份/迁移无法读取。bind mount 的单文件（agents.yml）父目录
+    不对齐会让宿主侧的备份/迁移无法读取。bind mount 的单文件（session.key 等）父目录
     是镜像内的 root 目录，必须显式传状态根作参考。同属主时不做任何事。
     """
     path = Path(path)

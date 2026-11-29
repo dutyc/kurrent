@@ -2,7 +2,7 @@
 
 Kurrent has two authoritative declarations: control-plane configuration and node configuration. Both use `kurrent.io/v1` and are validated by Pydantic models inside the components; the validation image the CLI invokes uses the same schema as runtime loading.
 
-- Control plane: `control_plane/kurrent.yaml`, `kind: ControlPlaneConfiguration`
+- Control plane: the in-repository `control_plane/kurrent.yaml` is the source declaration; `kurrent init --system` installs it at `/etc/kurrent/kurrent.yaml`, which the container mounts read-only. `kind: ControlPlaneConfiguration`
 - Node: `storager/kurrent.yaml`, `kind: NodeConfiguration`
 
 Templates come from `kurrent config print init-defaults` and `kurrent config print node-defaults`, generated from the same source as the `.example` files in the repository. Runtime files are not committed.
@@ -199,21 +199,21 @@ spec:
 ```bash
 kurrent config print init-defaults > control_plane/kurrent.yaml
 $EDITOR control_plane/kurrent.yaml
-kurrent config validate
-kurrent config show          # effective form with defaults injected
-kurrent init                 # validate, apply, start, wait for health
-kurrent config status        # configHash, derived files, certificate drift
+sudo kurrent config validate
+sudo kurrent config show     # effective form with defaults injected
+sudo kurrent init --system   # install at /etc/kurrent, start, wait for health
+sudo kurrent config status   # configHash, derived files, certificate drift
 ```
 
-`init` is idempotent: rerun it after editing the declaration. A validation failure writes nothing; a startup failure rolls back to the previous declaration and restores service with a non-zero exit.
+`init` is idempotent: rerun it after editing the in-repository declaration; a system deployment also updates `/etc/kurrent/kurrent.yaml`. A validation failure writes nothing; a startup failure rolls back to the previous declaration and restores service with a non-zero exit.
 
 ### Node
 
 ```bash
 kurrent config print node-defaults > storager/kurrent.yaml
 $EDITOR storager/kurrent.yaml
-kurrent config validate --node
-kurrent join https://<control-plane> --token <token> --agent-id <agent_id>
+sudo kurrent config validate --node
+sudo kurrent join https://<control-plane> --token <token> --agent-id <agent_id>
 ```
 
 `join` generates the declaration from the template when missing and merges the control-plane address when it exists; the first run writes the node identity to `storager/state/agent.id` (`--agent-id` is required then and must match the state file on reruns). Node declaration errors fail before writing, not at container startup.
@@ -230,13 +230,13 @@ Derived objects and drift:
 | Server certificate | `spec.serverCert` | Report-only by default; re-signed when `rotateOnChange` is on |
 | Component PKI | `spec.pki` | Checked at startup; missing or damaged material fails health |
 
-Runtime settings such as the registration window and TPM attestation enforcement live in `state/settings.json`; they are not part of the declaration or `configHash`.
+Runtime settings such as the registration window and TPM attestation enforcement live in `the kv_settings table in state/kurrent.db`; they are not part of the declaration or `configHash`.
 
 ## Environment variables
 
 | Variable | Effect | Scope |
 | --- | --- | --- |
-| `KURRENT_CONFIG_FILE` | Overrides the declaration path the process reads | Control plane and node; for test injection |
+| `KURRENT_CONFIG_FILE` | Host path of the declaration; the CLI injects it into compose, and in the container it overrides the process read path | Control plane and node; for test injection |
 | `KURRENT_CP_INSECURE` | Development mode allowing all requests | Local development only, never production |
 | `KURRENT_CP_OPENAPI` | Enables the OpenAPI document endpoints | Off by default |
 | `KURRENT_CP_ALARM_WEBHOOK` | Alarm delivery URL | Optional |

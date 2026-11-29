@@ -13,6 +13,7 @@ from control_plane.app.auth import auth as auth_mod
 from control_plane.app.core import config as cp_config
 from control_plane.app import pki
 from control_plane.app.core.config import settings
+from control_plane.app.storage import users as users_store
 
 ADMIN_DN = "/CN=admin/O=admin"
 VIEWER_DN = "/CN=alice/O=viewer"
@@ -25,14 +26,10 @@ def cert_headers(dn: str) -> dict:
 
 
 @pytest.fixture(autouse=True)
-def users_file():
-    """管理用户目录：证书只证明 CN，组来自 users.yml。"""
-    settings.users_file.write_text(yaml.safe_dump({
-        "users": {
-            "admin": {"groups": ["admin"]},
-            "alice": {"groups": ["viewer"]},
-        }
-    }, sort_keys=True), encoding="utf-8")
+def users_file(client):
+    """管理用户目录：证书只证明 CN，组来自用户表。"""
+    users_store.upsert("admin", ["admin"])
+    users_store.upsert("alice", ["viewer"])
 
 
 @pytest.fixture()
@@ -182,7 +179,7 @@ class TestRBAC:
 
 
 class TestPrincipalMatrix:
-    """主体类矩阵：越类 403；组来自 users.yml 且改动立即生效；路由必须声明。"""
+    """主体类矩阵：越类 403；组来自 SQLite users 表且改动立即生效；路由必须声明。"""
 
     def test_component_cannot_use_management(self, client, secure):
         """component 类（nodes CA）冒用 DN 也不能进管理面。"""
@@ -195,7 +192,7 @@ class TestPrincipalMatrix:
         assert res.status_code == 403
 
     def test_unknown_user_forbidden(self, client, secure):
-        """证书 CN 不在 users.yml → 403（默认拒绝，不再按 CN 回退 admin）。"""
+        """证书 CN 不在 SQLite users 表 → 403（默认拒绝，不再按 CN 回退 admin）。"""
         headers = {"X-Client-Cert-DN": "/CN=mallory", "X-Client-Class": "human"}
         assert client.get("/whoami", headers=headers).status_code == 403
 
@@ -203,9 +200,7 @@ class TestPrincipalMatrix:
         """改组不需要重签证书：alice 从 viewer 提为 admin 后写请求立即放行。"""
         headers = cert_headers(VIEWER_DN)
         assert client.post("/devices", json={"mac": TEST_MAC}, headers=headers).status_code == 403
-        settings.users_file.write_text(yaml.safe_dump({
-            "users": {"admin": {"groups": ["admin"]}, "alice": {"groups": ["admin"]}}
-        }), encoding="utf-8")
+        users_store.upsert("alice", ["admin"])
         assert client.post("/devices", json={"mac": TEST_MAC}, headers=headers).status_code == 201
 
     def test_every_route_declares_principal(self):
@@ -238,7 +233,7 @@ class TestCredentialBootstrap:
         cn = cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME)[0].value
         orgs = [a.value for a in cert.subject.get_attributes_for_oid(NameOID.ORGANIZATION_NAME)]
         assert cn == "admin"
-        assert orgs == []  # 组只来自 users.yml，证书不再承载 O
+        assert orgs == []  # 组只来自 SQLite users 表，证书不再承载 O
         issuer_cn = cert.issuer.get_attributes_for_oid(NameOID.COMMON_NAME)[0].value
         assert issuer_cn == "kurrent-ca-users"
         assert (settings.pki_dir / "users" / "admin" / "client.key").exists()

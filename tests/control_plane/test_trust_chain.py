@@ -7,6 +7,7 @@ boot-vars 携带 quote 验签放行。强制开关开启后未登记 AK 的设�
 import pytest
 
 from control_plane.app.core.config import settings
+from db_helpers import operations_text
 
 MAC_A = "00:11:22:33:44:55"
 MAC_B = "00:11:22:33:44:66"
@@ -435,7 +436,7 @@ class TestBaselineApproval:
         assert dev["attestation"]["last_reason"] == "pcr_mismatch"
         assert dev["attestation"]["pending_digest"] == changed
         assert dev["pcr_baseline"]["digest_sha256"] == tpm_identity["digest"]  # 基线不动
-        ops = settings.operations_file.read_text(encoding="utf-8")
+        ops = operations_text()
         assert '"device.attest", "status": "ok"' in ops
         assert '"device.attest", "status": "failed"' in ops and '"pcr_mismatch"' in ops
 
@@ -444,7 +445,7 @@ class TestBaselineApproval:
         approved = res.json()
         assert approved["pcr_baseline"]["digest_sha256"] == changed
         assert "pending_digest" not in approved["attestation"]
-        ops = settings.operations_file.read_text(encoding="utf-8")
+        ops = operations_text()
         assert '"device.pcr_baseline.approve"' in ops and changed in ops
 
         res = self._prove(client, tpm_identity, hostname, digest=changed)

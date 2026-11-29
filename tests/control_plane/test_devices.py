@@ -4,6 +4,8 @@ import pytest
 import yaml
 
 from control_plane.app.core.config import settings
+from control_plane.app.storage import devices as devices_repo
+from db_helpers import operations_text
 
 MAC_A = "00:11:22:33:44:55"
 MAC_B = "00:11:22:33:44:66"
@@ -289,7 +291,7 @@ class TestDeviceRevoke:
         assert res.json() == {"purged": [MAC_A], "count": 1, "dry_run": False}
         assert client.get(f"/devices/{MAC_A}", headers=auth_headers).status_code == 404
         assert client.get(f"/devices/{MAC_B}", headers=auth_headers).status_code == 200
-        assert '"device.purge"' in settings.operations_file.read_text(encoding="utf-8")
+        assert '"device.purge"' in operations_text()
 
         assert client.delete("/devices/revoked", headers=auth_headers).json()["count"] == 0
 
@@ -402,28 +404,12 @@ class TestDeviceBootFirmware:
     def test_legacy_record_projects_default_firmware(self, client, auth_headers):
         """存量台账记录没有 boot_firmware 字段：列表与详情都按默认 snponly 投影。"""
         client.post("/devices", json={"mac": MAC_A}, headers=auth_headers)
-        raw = yaml.safe_load(settings.devices_file.read_text(encoding="utf-8"))
-        raw["devices"][MAC_A].pop("boot_firmware")
-        settings.devices_file.write_text(yaml.safe_dump(raw, sort_keys=True), encoding="utf-8")
+        stored = devices_repo.get(MAC_A)
+        stored.pop("boot_firmware", None)
+        devices_repo.upsert(stored)
 
         listed = {d["mac"]: d for d in client.get("/devices", headers=auth_headers).json()}
         assert listed[MAC_A]["boot_firmware"] == "snponly"
-        detail = client.get(f"/devices/{MAC_A}", headers=auth_headers).json()
-        assert detail["boot_firmware"] == "snponly"
-
-    def test_switch_bound_unknown_worker_409(self, client, auth_headers, worker):
-        """绑定指向已不存在的 Worker 时拒绝切换，台账保持原值（不返回假成功）。"""
-        client.post("/devices", json={"mac": MAC_A}, headers=auth_headers)
-        worker("worker-01")
-        client.post(f"/devices/{MAC_A}/bind", params={"worker_id": "worker-01"}, headers=auth_headers)
-        raw = yaml.safe_load(settings.workers_file.read_text(encoding="utf-8"))
-        raw["workers"].pop("worker-01")
-        settings.workers_file.write_text(yaml.safe_dump(raw, sort_keys=True), encoding="utf-8")
-
-        res = client.put(f"/devices/{MAC_A}/boot-firmware", json={"boot_firmware": "full"},
-                         headers=auth_headers)
-        assert res.status_code == 409
-        assert "unknown worker" in res.json()["detail"]
         detail = client.get(f"/devices/{MAC_A}", headers=auth_headers).json()
         assert detail["boot_firmware"] == "snponly"
 
@@ -453,3 +439,22 @@ class TestDeviceBootFirmware:
         hosts = settings.dnsmasq_hosts_file.read_text(encoding="utf-8")
         assert f"{MAC_A},set:full,worker-01" in hosts
         assert f"{MAC_B},set:full,worker-02" in hosts
+
+
+def test_projection_rebuilds_from_ledger(client, auth_headers, worker):
+    """dhcp-hosts.conf 丢失后由台账重建：绑定与 full 标签恢复，已吊销设备写 ignore。"""
+    from control_plane.app.boot.dnsmasq import DnsmasqHosts
+    from control_plane.app.storage import devices as device_rows, workers as worker_rows
+
+    worker("worker-01")
+    client.post("/devices", json={"mac": MAC_A, "boot_firmware": "full"}, headers=auth_headers)
+    client.post("/devices", json={"mac": MAC_B}, headers=auth_headers)
+    client.post(f"/devices/{MAC_A}/bind", params={"worker_id": "worker-01"}, headers=auth_headers)
+    client.delete(f"/devices/{MAC_B}", headers=auth_headers)
+
+    settings.dnsmasq_hosts_file.unlink()
+    DnsmasqHosts(settings.dnsmasq_hosts_file).rebuild_from(device_rows.load(), worker_rows.load())
+
+    hosts = settings.dnsmasq_hosts_file.read_text(encoding="utf-8")
+    assert f"{MAC_A},set:full,worker-01" in hosts
+    assert f"{MAC_B},ignore" in hosts

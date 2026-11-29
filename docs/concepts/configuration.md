@@ -10,7 +10,7 @@ storager/kurrent.yaml           → 数据目录、后端与 NQN 命名域
 
 节点身份不在声明里。它由控制面在签发引导 token 时分配，单独存为节点状态文件。两者的性质不同：声明是人能选择的参数，随仓库移动；身份是系统分配的事实，属于这台机器，不随仓库移动。
 
-`<state>` 是仓库外的状态根（默认 `~/.local/state/kurrent`），由部署记录 `~/.kurrent/deployment.yaml` 固定。声明随仓库移动，运行时状态不随仓库移动。
+`<state>` 是仓库外的状态根（系统部署为 `/var/lib/kurrent`，root 0700），由部署记录 `<state>/deployment.yaml` 固定。声明随仓库移动，运行时状态不随仓库移动。
 
 ## 一份声明长什么样
 

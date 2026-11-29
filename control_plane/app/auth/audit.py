@@ -1,6 +1,6 @@
-"""结构化认证审计与告警（state/audit.jsonl）。
+"""结构化认证审计与告警（storage.auth_audit）。
 
-与 operations.jsonl（业务操作）分离：这里只记认证/授权/凭据生命周期事件，字段固定，
+与 operations 表（业务操作）分离：这里只记认证/授权/凭据生命周期事件，字段固定，
 便于机器检测。审计写入失败时调用方必须拒绝请求（fail-closed）——日志缺失意味着
 无法追责的放行，宁可中断也不静默通过。
 
@@ -11,7 +11,6 @@
 4. 同一来源短时间大量 401/403
 5. bootstrap token 的 CN 与登记不符
 6. 管理员证书签发 / CRL 更新 / CA 轮换
-7. users.yml 变更
 8. 审计写入失败
 """
 
@@ -24,7 +23,6 @@ import threading
 import time
 import urllib.request
 from collections import deque
-from pathlib import Path
 
 from ..core.config import settings
 
@@ -44,10 +42,6 @@ _BURST_LOCK = threading.Lock()
 _BURST: dict[str, deque] = {}
 _BURST_ALARMED: dict[str, float] = {}
 
-_USERS_WATCH_LOCK = threading.Lock()
-_USERS_SIGNATURE: tuple[int, int] | None = None
-
-_WRITE_LOCK = threading.Lock()
 _ALARM_QUEUE_LOCK = threading.Lock()
 _ALARM_QUEUE: queue.Queue | None = None
 
@@ -56,44 +50,18 @@ def _now() -> _dt.datetime:
     return _dt.datetime.now(_dt.timezone.utc)
 
 
-def _write(doc: dict) -> None:
-    path = Path(settings.audit_file)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    line = json.dumps(doc, ensure_ascii=False, sort_keys=True) + "\n"
-    with _WRITE_LOCK:
-        new = not path.exists()
-        with path.open("a", encoding="utf-8", newline="\n") as fh:
-            fh.write(line)
-            fh.flush()
-            os.fsync(fh.fileno())
-        if new:
-            os.chmod(path, 0o600)
-
-
 def emit(event: str, *, principal_class: str = "", principal: str = "",
          issuer: str = "", serial: str = "", fingerprint_sha256: str = "",
          route: str = "", decision: str = "allow", reason: str = "",
          request_id: str = "", client_ip: str = "", **extra) -> dict:
-    """追加一条审计事件并返回该事件；写失败抛 OSError（调用方转 503，fail-closed）。"""
-    doc = {
-        "ts": _now().isoformat(),
-        "event": event,
-        "principal_class": principal_class,
-        "principal": principal,
-        "issuer": issuer,
-        "serial": serial,
-        "fingerprint_sha256": fingerprint_sha256,
-        "route": route,
-        "decision": decision,
-        "reason": reason,
-        "request_id": request_id,
-        "client_ip": client_ip,
-    }
-    for key, value in extra.items():
-        if value not in (None, ""):
-            doc[key] = value
-    _write(doc)
-    return doc
+    """追加一条审计事件并返回该事件；写失败抛 sqlite3.Error（调用方转 503，fail-closed）。"""
+    from ..storage import audit as audit_store
+    return audit_store.emit(
+        event, principal_class=principal_class, principal=principal, issuer=issuer,
+        serial=serial, fingerprint_sha256=fingerprint_sha256, route=route,
+        decision=decision, reason=reason, request_id=request_id, client_ip=client_ip,
+        **extra,
+    )
 
 
 def _post_alarm(url: str, body: dict) -> None:
@@ -180,7 +148,7 @@ def alarm(name: str, *, severity: str = "high", detail: str = "",
 def _alarm_write_failure(name: str) -> None:
     """审计不可写时把第 8 条告警降级到进程日志（已在上方记录）与操作审计。"""
     try:
-        from ..core.stores import record
+        from ..storage.operations import record
         record("audit.write_failure", "failed", scope=name)
     except Exception:
         pass
@@ -193,25 +161,6 @@ def issuer_name(raw: str) -> str:
         if f"CN=kurrent-ca-{kind}" in raw:
             return f"ca-{kind}"
     return raw
-
-
-def check_users_file_change() -> None:
-    """users.yml 变更检测：启动后首次调用建基线，之后 mtime/size 变化即告警。"""
-    global _USERS_SIGNATURE
-    try:
-        st = Path(settings.users_file).stat()
-    except OSError:
-        return
-    signature = (st.st_mtime_ns, st.st_size)
-    with _USERS_WATCH_LOCK:
-        if _USERS_SIGNATURE is None:
-            _USERS_SIGNATURE = signature
-            return
-        if signature == _USERS_SIGNATURE:
-            return
-        _USERS_SIGNATURE = signature
-    alarm("users_file_changed", detail=str(settings.users_file),
-          route="users.yml")
 
 
 def note_auth_failure(client_ip: str, *, route: str, reason: str,

@@ -58,9 +58,9 @@ curl --cert client.crt --key client.key https://<host>/api/cp/boot-assets
 
 控制面按以下顺序识别设备并投影启动变量：
 
-1. `mac` → `state/devices.yml`（设备台账）→ `bound_worker_id` → `state/workers.yml`
-2. `hostname` → `state/workers.yml`（hostname 或 worker_id；未传 MAC 或台账未命中时的回退）
-3. `config/agents.yml`（默认启动盘的 Agent 数据面地址）
+1. `mac` → `state/kurrent.db 的 devices 表`（设备台账）→ `bound_worker_id` → `state/kurrent.db 的 workers 表`
+2. `hostname` → `state/kurrent.db 的 workers 表`（hostname 或 worker_id；未传 MAC 或台账未命中时的回退）
+3. `state/kurrent.db 的 agents 表`（默认启动盘的 Agent 数据面地址）
 
 然后返回该 Worker 的数据面地址、启动盘 NQN、默认菜单项和菜单超时。
 
@@ -74,23 +74,23 @@ curl --cert client.crt --key client.key https://<host>/api/cp/boot-assets
 |---|---|
 | `worker_id` | 识别到的 Worker 标识（绑定权威优先；池中未绑定设备与空脚本不返回） |
 | `disk_nqn` | 默认启动盘（同选盘规则）的完整盘 NQN（盘记录 `nqn`，数据面唯一标识，控制面权威值）——固件原样拼进 `sanboot nvme://<ip>:<数据面端口>/${disk-nqn}`，不再用 hostname/os/os-tag 重拼；盘记录缺 `nqn` 或 Worker 无系统盘时不返回 |
-| `base_iqn` | `workers.yml` 中该 Worker 默认启动盘（`default_disk` 对应的盘，未设时取第一块）的 `iqn` 去掉最后一个 `:` 后的前缀——盘标识权威 = NQN，IQN 由盘 NQN 派生；Worker 无系统盘时**不返回**（iPXE 沿用 `boot.ipxe.cfg` 静态默认值） |
-| `storager_ip` | 默认启动盘（同上选盘规则）的 `agent` -> `agents.yml` 中该 Agent 的 `storager_ip`（数据面地址，供 NVMe-oF 引导使用）；无系统盘时不返回 |
-| `iscsi_sep` | iSCSI root **连接符**（`${storager-ip}` 与 `${base-iqn}` 之间的分隔字段）。**仅 stgt / LIO 后端返回**：stgt 后端为 `:::1:`（lun 占位 1），LIO 后端为 `::::`（空占位）；后端类型**实时查询 Agent `/capabilities` 的 `backend` 字段**（节点自报，能力即真相），未登记 / 查询失败 / 取值非法时后端视为未知并记录 warning，不返回该字段（不按 stgt 回退）；**不由 `agents.yml` 的 `tags` 推导**（tags 只作人工标签，否则标签与实况漂移时会按过期值拼出错连接符）；**nvmet 后端不下发**；无系统盘时不返回。当前引导脚本不消费该字段，保留给 iSCSI 兼容后端的 API 客户端 |
-| `nbft_secret` | 该 Worker 的 NVMe-oF 认证密钥（DHHC-1，`state/credentials.yml` 按 worker_id 索引，见[系统盘](./disks.md)）；**已绑定 Worker、密钥库有条目且 TPM 证明通过时注入**，无密钥 / 未绑定 / 未证明 / 请求被拒时不返回。固件侧消费：menu 拼 `nvme://...?secret=${nbft-secret}`（nvmet 后端下无密钥即 `/boot-vars` 整体不下发，menu 因缺变量而拒绝引导） |
+| `base_iqn` | `kurrent.db 的 workers 表` 中该 Worker 默认启动盘（`default_disk` 对应的盘，未设时取第一块）的 `iqn` 去掉最后一个 `:` 后的前缀——盘标识权威 = NQN，IQN 由盘 NQN 派生；Worker 无系统盘时**不返回**（iPXE 沿用 `boot.ipxe.cfg` 静态默认值） |
+| `storager_ip` | 默认启动盘（同上选盘规则）的 `agent` -> `kurrent.db 的 agents 表` 中该 Agent 的 `storager_ip`（数据面地址，供 NVMe-oF 引导使用）；无系统盘时不返回 |
+| `iscsi_sep` | iSCSI root **连接符**（`${storager-ip}` 与 `${base-iqn}` 之间的分隔字段）。**仅 stgt / LIO 后端返回**：stgt 后端为 `:::1:`（lun 占位 1），LIO 后端为 `::::`（空占位）；后端类型**实时查询 Agent `/capabilities` 的 `backend` 字段**（节点自报，能力即真相），未登记 / 查询失败 / 取值非法时后端视为未知并记录 warning，不返回该字段（不按 stgt 回退）；**不由 `kurrent.db 的 agents 表` 的 `tags` 推导**（tags 只作人工标签，否则标签与实况漂移时会按过期值拼出错连接符）；**nvmet 后端不下发**；无系统盘时不返回。当前引导脚本不消费该字段，保留给 iSCSI 兼容后端的 API 客户端 |
+| `nbft_secret` | 该 Worker 的 NVMe-oF 认证密钥（DHHC-1，`state/kurrent.db 的 credentials 表` 按 worker_id 索引，见[系统盘](./disks.md)）；**已绑定 Worker、密钥库有条目且 TPM 证明通过时注入**，无密钥 / 未绑定 / 未证明 / 请求被拒时不返回。固件侧消费：menu 拼 `nvme://...?secret=${nbft-secret}`（nvmet 后端下无密钥即 `/boot-vars` 整体不下发，menu 因缺变量而拒绝引导） |
 | `nbft_tls_psk` | NVMe/TCP TLS 的预共享密钥：**认证密钥的纯函数**（`HMAC-SHA256(raw_key, b"kurrent-nvme-tls-psk-v1")` → 64 hex，见[系统盘](./disks.md)，无独立存储字段——轮换/吊销认证密钥即原子轮换/吊销 PSK）。**须同时满足「已绑定且有密钥」「TPM 证明通过」「后端为 nvmet」「该 Agent 上报的数据面端口就绪」才下发**，任一不满足即整个引导变量不下发（拒绝引导并记审计）——加密是默认行为，无明文回退。固件用它在该端口完成自身握手，并随 NBCT 表交给 initramfs，由其在同一端口以 `--tls` 重连 |
 | `nbft_tls_port` | 数据面端口（固件段与内核段共用；实时取 Agent `/capabilities.port.trsvcid`——能力即真相，同 `iscsi_sep`/`backend` 的实时判定口径）；与 `nbft_tls_psk` 同条件下发。menu 在 sanboot URI 上拼 `&tls_psk=${nbft-tls-psk}&tls_trsvcid=${nbft-tls-port}` |
 | `hostnqn` | 该 Worker 的发起端 Host NQN（盘 NQN 前缀 + `:host.<worker_id>`，与盘 NQN 同域、与 nvmet-host 登记的 host 条目一致）；**默认盘带 NQN 时注入**。固件侧消费：iPXE nvmetcp 默认 hostnqn 为 `nqn.2014-08.org.ipxe:<uuid>`（无 UUID 回退 `:ipxe`），与登记值不匹配时严格模式认证必败，须以本字段覆盖（固件补丁 `0005` 支持 `hostnqn` 设置） |
 | `os` | 默认启动盘（`default_disk` 对应的盘，未设时取第一块）的 os 名（盘记录权威）——菜单只保留一个通用 OS 项（`boot-os`），本变量仅用于菜单标签展示；数据面路径由 `disk_nqn` 决定。Worker 无系统盘时不返回（reboot 循环等待建盘） |
 | `os_version` | 默认启动盘的版本备注（盘记录 `os_version`，`''` = 无版本）——空值不下发，menu.ipxe 的 `os-label` 拼接自适应（有版本显示 `os version`）。Worker 无系统盘时不返回 |
-| `menu_default` | 推导链：`boot.menu_default`（显式覆盖，优先）> `workers.yml` 的 `default_disk`（首块盘自动设为默认；多盘用[设置默认盘](./disks.md)指定，os_tag 引用具体盘）> `reboot`（未配置时循环重启等待）。设了 `boot.menu_default`（`config` / `shell` / `reboot` / `exit`）即覆盖默认盘，自动选中该项；未设时回到 `default_disk` 的 `boot-os`（唯一 OS 项）；都未配置时为 `reboot` |
+| `menu_default` | 推导链：`boot.menu_default`（显式覆盖，优先）> `kurrent.db 的 workers 表` 的 `default_disk`（首块盘自动设为默认；多盘用[设置默认盘](./disks.md)指定，os_tag 引用具体盘）> `reboot`（未配置时循环重启等待）。设了 `boot.menu_default`（`config` / `shell` / `reboot` / `exit`）即覆盖默认盘，自动选中该项；未设时回到 `default_disk` 的 `boot-os`（唯一 OS 项）；都未配置时为 `reboot` |
 | `menu_timeout` | 已配置默认启动时：`boot.menu_timeout` > `spec.boot.menuTimeoutMs`（默认 5000）；处于 `reboot` 循环时：固定用 `spec.boot.autoBootTimeoutMs`（默认 1）。单位均为毫秒 |
 
 查找 Worker 的规则（**绑定权威优先**）：
 
 ```text
-mac -> devices.yml（设备台账）-> bound_worker_id -> workers.yml
-mac 未传或未命中 -> hostname -> workers.yml（hostname 或 worker_id）
+mac -> kurrent.db 的 devices 表（设备台账）-> bound_worker_id -> kurrent.db 的 workers 表
+mac 未传或未命中 -> hostname -> kurrent.db 的 workers 表（hostname 或 worker_id）
 mac 未命中且 hostname 也未命中 -> dnsmasq 投影（仅存量/无台账回退）
 未识别且 mac 已传 ->
   - 设备在池中（pooled）-> reboot 循环（menu-default=reboot + 短超时），等待绑定
@@ -124,7 +124,7 @@ disk=<os_tag> -> menu_default=boot-os, os=<该盘 os>, os-version=<该盘 os_ver
 
 **注册只在窗口期**：仅当注册窗口开启、放行额度未用尽、上报携带有效 TPM AK（`ak_public` / `ak_name` / `ak_type`）且自报 `sb=1` 时，未知 MAC 才被收进设备池。窗口关闭后未知 MAC 的上报不入池、不写台账，只留拒绝审计（无窗口外注册通道，代码层不可配永久）。无 TPM 或 Secure Boot 未开启的设备不入池。
 
-1. `GET /devices/report`：未知 MAC + 窗口开启 + 额度未用尽 + 有效 AK + `sb=1` → 写入 `state/devices.yml`（`state=pooled`，指纹入库，`identity` 记录 AK，`source=ipxe`）；不满足时只记审计 `device.register rejected`（`no_tpm` / `sb_disabled` / `window_closed`）
+1. `GET /devices/report`：未知 MAC + 窗口开启 + 额度未用尽 + 有效 AK + `sb=1` → 写入 `state/kurrent.db 的 devices 表`（`state=pooled`，指纹入库，`identity` 记录 AK，`source=ipxe`）；不满足时只记审计 `device.register rejected`（`no_tpm` / `sb_disabled` / `window_closed`）
 2. `GET /boot-vars`：MAC 在池中未绑定 → 返回 `menu-default=reboot` + 短超时，循环重启等待管理员绑定
 3. 管理员将设备绑定到 Worker（WebUI / API，单绑与批量绑定（见[设备池](./devices.md)））后，下次启动即按 Worker 配置正常引导
 
@@ -288,7 +288,7 @@ isset ${hostname} && set initiator-iqn ${base-iqn}:${hostname} || set initiator-
 
 ### Agent 数据面地址
 
-`/boot-vars` 返回的是 Worker 连接存储的 **数据面地址**（供 NVMe-oF 引导使用），不是 Agent HTTP API 地址。建议在 `config/agents.yml` 里显式配置：
+`/boot-vars` 返回的是 Worker 连接存储的 **数据面地址**（供 NVMe-oF 引导使用），不是 Agent HTTP API 地址。建议在 `state/kurrent.db 的 agents 表` 里显式配置：
 
 ```yaml
 agents:
@@ -386,7 +386,7 @@ curl -X DELETE "$BASE_URL/settings/registration-window" \
 
 #### GET/PUT /settings/enforcement
 
-查询/切换 TPM 证明强制开关（持久化到 `state/settings.json`，重启保留）。
+查询/切换 TPM 证明强制开关（持久化到 `state/kurrent.db 的 kv_settings 表`，重启保留）。
 
 **请求体（PUT）**：
 
@@ -458,7 +458,7 @@ quote 校验先于 nonce 消费：格式或签名错误不会消耗本次 nonce�
 | `result` | 是 | `sbenroll` 的结果：`ok` / `foreign`（已有其他 PK）/ `failed` |
 
 - 每次上报写审计 `platform.enroll`（`ok` 记 `ok`，其余记 `failed`，`result` 字段保留原因）。
-- `ok` 首次上报：登记该 MAC 为已完成平台注册（`state/settings.json`），返回 `#!ipxe` + `reboot`。
+- `ok` 首次上报：登记该 MAC 为已完成平台注册（`state/kurrent.db 的 kv_settings 表`），返回 `#!ipxe` + `reboot`。
 - 重复 `ok` 或非 `ok`：返回空脚本，继续引导（已锁厂商密钥的设备不会形成重启循环）。
 - 登记不代表授权：入池仍由 TPM AK、`sb=1` 与注册窗口决定。
 

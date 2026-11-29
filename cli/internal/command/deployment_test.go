@@ -22,7 +22,7 @@ func TestWriteJoinRecordStatus(t *testing.T) {
 	if err := writeJoinRecord(q, deploy.StatusBootstrapping); err != nil {
 		t.Fatal(err)
 	}
-	got, err := deploy.ReadDeploymentRecord()
+	got, err := deploy.ReadDeploymentRecord(q.StateDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,13 +34,13 @@ func TestWriteJoinRecordStatus(t *testing.T) {
 	}
 
 	// 纯存储节点：没有控制面记录时 join 自己的状态就是最终状态
-	if err := os.Remove(deploy.DeploymentRecordPath()); err != nil {
+	if err := os.Remove(deploy.DeploymentRecordPath(q.StateDir)); err != nil {
 		t.Fatal(err)
 	}
 	if err := writeJoinRecord(deploy.DeployQuery{RepoRoot: "/srv/kurrent", StateDir: "/srv/state"}, deploy.StatusReady); err != nil {
 		t.Fatal(err)
 	}
-	got, err = deploy.ReadDeploymentRecord()
+	got, err = deploy.ReadDeploymentRecord("/srv/state")
 	if err != nil {
 		t.Fatal(err)
 	}

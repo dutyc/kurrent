@@ -19,7 +19,7 @@ Run the commands below from the main repository root; to fetch it:
 git clone https://github.com/dutyc/kurrent && cd kurrent
 ```
 
-A co-located deployment shares one state root; it defaults to `~/.local/state/kurrent`, and backup is in [Operations](../tasks/operations.md#backup-and-restore).
+A co-located deployment shares one system state root, `/var/lib/kurrent` (root 0700), with the deployment record at `<state>/deployment.yaml`; backup is in [Operations](../tasks/operations.md#backup-and-restore).
 
 ### Network
 
@@ -89,37 +89,37 @@ To open the WebUI by management IP, add the SAN first:
 ```
 
 ```bash
-kurrent config validate && kurrent config show
+sudo kurrent config validate && sudo kurrent config show
 ```
 
 ### 1.2 Start
 
 ```bash
 (cd webui/app && npm ci && npm run build && test -f dist/index.html)
-kurrent init
+sudo kurrent init --system
 ```
 
-A failure rolls back to the previous declaration; a failed credential exchange resumes when re-run. The full flow is in the [CLI Reference](../reference/cli.md#control-plane-initialization).
+A system deployment also installs the in-repository declaration at `/etc/kurrent/kurrent.yaml`. A failure rolls back to the previous declaration; a failed credential exchange resumes when re-run. The full flow is in the [CLI Reference](../reference/cli.md#control-plane-initialization).
 
 ### 1.3 Verify
 
 ```bash
-STATE=${KURRENT_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/kurrent}
+STATE=/var/lib/kurrent
 curl -k https://127.0.0.1/healthz
 curl -ks https://127.0.0.1/ | grep -q '<div id="root">'
-kurrent config status
+sudo kurrent config status
 ```
 
 Open `https://<controller-management-address>/` and sign in with a token from `kurrent token create --usage admin`; browser mTLS import is in [Operations](../tasks/operations.md#management-entry-points).
 
-The CLI credential is installed by `kurrent init`; after rotation re-run `kurrent init` or `kurrent credentials install`.
+The CLI credential is installed into the invoking user's home by `kurrent init` (`/root/.kurrent` for system deployments). Other administrators can copy `admin.conf` into their own `~/.kurrent/`; after rotation re-run `kurrent init --system` or `kurrent credentials install`.
 
 Later steps use:
 
 ```bash
-STATE=${KURRENT_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/kurrent}
+STATE=/var/lib/kurrent
 P=$STATE/control-plane/state
-api() { curl -sS --cert "$P/pki/users/admin/client.crt" --key "$P/pki/users/admin/client.key" \
+api() { sudo curl -sS --cert "$P/pki/users/admin/client.crt" --key "$P/pki/users/admin/client.key" \
   --cacert "$STATE/control-plane/state/certs/server.crt" "https://<controller-management-address>/api/cp$1" "${@:2}"; }
 ```
 
@@ -136,7 +136,7 @@ sudo kurrent host check
 ### 1.5 Issue the node token
 
 ```bash
-kurrent token create --agent-id 3f2a9c1d8b7e --cp-url https://192.168.1.10
+sudo kurrent token create --agent-id 3f2a9c1d8b7e --cp-url https://192.168.1.10
 ```
 
 - `--agent-id`: 12 lowercase hex; allocated by the control plane when omitted.
@@ -176,14 +176,14 @@ The identity is not in the declaration; join writes it to `storager/state/agent.
 ### 2.2 Join
 
 ```bash
-kurrent join https://192.168.1.10 --token <token> --agent-id 3f2a9c1d8b7e
+sudo kurrent join https://192.168.1.10 --token <token> --agent-id 3f2a9c1d8b7e
 ```
 
-Split hosts supply the controller trust anchor on the first join. Replace `<state>` with the controller's real state root (default `~/.local/state/kurrent`) and use an absolute remote path:
+Split hosts supply the controller trust anchor on the first join. The system state root is `/var/lib/kurrent`; use an absolute remote path:
 
 ```bash
-scp admin@192.168.1.10:/home/admin/.local/state/kurrent/control-plane/state/certs/server.crt /tmp/cp-ca.crt
-kurrent join https://192.168.1.10 --token <token> --agent-id 3f2a9c1d8b7e --cp-ca /tmp/cp-ca.crt
+ssh admin@192.168.1.10 'sudo cat /var/lib/kurrent/control-plane/state/certs/server.crt' > /tmp/cp-ca.crt
+sudo kurrent join https://192.168.1.10 --token <token> --agent-id 3f2a9c1d8b7e --cp-ca /tmp/cp-ca.crt
 ```
 
 Validation failures write nothing; reruns are idempotent. The flow is in the [CLI Reference](../reference/cli.md#node-join).
@@ -198,7 +198,7 @@ docker exec kurrent-nvmet-host python /app/healthcheck.py; echo $?
 Expect `pki: client cert ok` and a health check exit of 0. On the controller:
 
 ```bash
-kurrent agents list    # HEALTH=ok
+sudo kurrent agents list    # HEALTH=ok
 ```
 
 `advertiseUrl` (controller → 4840) and `storager_ip` (devices → 4421) are distinct; set the latter in the WebUI Agent detail when the data plane uses a separate segment.

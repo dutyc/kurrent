@@ -5,7 +5,7 @@ from typing import Literal
 from fastapi import Depends, Query
 
 from ..auth.auth import authenticate, authorize_request
-from ..core.stores import operations
+from ..storage import operations
 from ..core.utils import canonical_mac
 
 from ..auth.principal import PrincipalRouter

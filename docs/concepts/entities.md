@@ -4,8 +4,8 @@
 
 | 实体 | 标识 | 权威位置 | 含义 |
 | --- | --- | --- | --- |
-| 设备（Device） | MAC | 设备台账 `state/devices.yml` | 物理机器 |
-| Worker | `worker_id`（主机名） | Worker 台账 `state/workers.yml` | 运行身份 |
+| 设备（Device） | MAC | 设备台账 `state/kurrent.db 的 devices 表` | 物理机器 |
+| Worker | `worker_id`（主机名） | Worker 台账 `state/kurrent.db 的 workers 表` | 运行身份 |
 | 系统盘（System Disk） | NQN | 存储节点上的盘文件 + Worker 台账 | 要启动的系统 |
 
 ![三实体模型：设备、Worker 与系统盘的标识、权威与绑定关系](/diagrams/zh/entities.svg)

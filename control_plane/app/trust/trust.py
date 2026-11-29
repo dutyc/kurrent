@@ -17,7 +17,10 @@ from cryptography.hazmat.primitives.serialization import load_der_public_key
 
 from .attestation import AK_TYPES, AK_TYPE_ECC_P256, AK_TYPE_RSA2048, AK_UNREGISTERED, NONCE_INVALID, PCR_MISMATCH, PCR_SELECTION, QUOTE_INVALID, QuoteError, baseline_matches, verify_quote
 from ..core.config import CHALLENGE_NONCE_TTL_SECONDS
-from ..core.stores import devices, record, runtime_settings
+from ..core.ops import record
+from ..storage import devices as devices_repo
+from ..storage import settings as settings_repo
+from ..storage.tx import tx
 from ..core.utils import normalize_boot_mac, now_iso
 
 # 挑战 nonce 存储：进程内存（单容器单进程），绑定 mac、短 TTL、一次性（消费即删）。
@@ -36,13 +39,12 @@ def device_for_boot(mac: str | None) -> dict[str, Any] | None:
     normalized = normalize_boot_mac(mac) if mac else None
     if not normalized:
         return None
-    data = devices.load()
-    return data["devices"].get(normalized)
+    return devices_repo.load().get(normalized)
 
 
 def window_record() -> dict[str, Any] | None:
-    """注册窗口记录（settings.json registration_window）：无/非法 → None。"""
-    rec = runtime_settings.get("registration_window")
+    """注册窗口记录（kv_settings 表 registration_window）：无/非法 → None。"""
+    rec = settings_repo.get("registration_window")
     if not isinstance(rec, dict) or not rec.get("opened_at") or not rec.get("ttl_minutes"):
         return None
     return rec
@@ -104,7 +106,7 @@ def window_quota_left(devices_map: dict[str, Any] | None = None) -> int | None:
     limit = window_limit(rec)
     if limit is None:
         return None
-    devices_map = devices_map if devices_map is not None else devices.load()["devices"]
+    devices_map = devices_map if devices_map is not None else devices_repo.load()
     return max(0, limit - _count_admitted(devices_map, rec["opened_at"]))
 
 
@@ -140,7 +142,7 @@ def window_status() -> dict[str, Any]:
         return empty
     remaining = max(0, int((closes - _dt.datetime.now().astimezone()).total_seconds()))
     limit = window_limit(rec)
-    admitted = _count_admitted(devices.load()["devices"], rec["opened_at"])
+    admitted = _count_admitted(devices_repo.load(), rec["opened_at"])
     return {
         "open": remaining > 0,
         "opened_at": rec["opened_at"],
@@ -159,8 +161,8 @@ PLATFORM_ENROLLED_KEY = "platform_enrolled"
 
 
 def platform_window() -> dict[str, Any] | None:
-    """平台注册窗口记录（settings.json platform_enrollment）：无/非法 → None。"""
-    rec = runtime_settings.get(PLATFORM_ENROLLMENT_KEY)
+    """平台注册窗口记录（kv_settings 表 platform_enrollment）：无/非法 → None。"""
+    rec = settings_repo.get(PLATFORM_ENROLLMENT_KEY)
     if not isinstance(rec, dict) or not rec.get("opened_at"):
         return None
     return rec
@@ -173,7 +175,7 @@ def platform_window_open() -> bool:
 
 def platform_enrolled() -> dict[str, Any]:
     """已完成平台密钥注册的设备（mac → {at}）：由注册上报端点写入，关闭窗口后保留。"""
-    data = runtime_settings.get(PLATFORM_ENROLLED_KEY)
+    data = settings_repo.get(PLATFORM_ENROLLED_KEY)
     return data if isinstance(data, dict) else {}
 
 
@@ -182,7 +184,7 @@ def enforcement_enabled() -> bool:
 
     显式关闭仅用于过渡/排障（存量无密钥设备临时引导），凭据在任何模式下都不注入。
     """
-    return bool(runtime_settings.get("enforce_device_auth", True))
+    return bool(settings_repo.get("enforce_device_auth", True))
 
 
 def issue_nonce(mac: str) -> str:
@@ -258,9 +260,8 @@ def _commit_attestation(mac: str, state: str, reason: str | None,
                         pending_digest: str | None = None) -> None:
     """写回证明状态；首次通过时记录 PCR 基线，基线不符时留下待批摘要。"""
     now = now_iso()
-    with devices.locked():
-        data = devices.load()
-        device = data["devices"].get(mac)
+    with tx() as conn:
+        device = devices_repo.get(mac, conn)
         if not device:
             return
         attestation = {
@@ -277,7 +278,7 @@ def _commit_attestation(mac: str, state: str, reason: str | None,
                 "digest_sha256": digest,
                 "recorded_at": now,
             }
-        devices.save(data)
+        devices_repo.upsert(device, conn)
     record("device.attest", "ok" if state == "proven" else "failed",
            mac=mac, state=state, **({"reason": reason} if reason else {}))
 

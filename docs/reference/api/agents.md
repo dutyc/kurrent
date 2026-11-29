@@ -10,7 +10,7 @@ title: "Agent 与存储"
 
 ### 说明
 
-列出 `config/agents.yml` 里配置的 Agent。默认会实时访问 Agent 的 `/healthz` 和 `/capabilities`。
+列出 `state/kurrent.db 的 agents 表` 里配置的 Agent。默认会实时访问 Agent 的 `/healthz` 和 `/capabilities`。
 
 `health` 三态：
 
@@ -86,7 +86,7 @@ curl -s "$BASE_URL/agents?live=false" \
 
 ### 说明
 
-注册新 Agent：写入 `config/agents.yml`，注册后立即生效（建盘/挂载调度即会纳入该 Agent）。同一 `id` 重复注册返回 `409`。
+注册新 Agent：写入 `state/kurrent.db 的 agents 表`，注册后立即生效（建盘/挂载调度即会纳入该 Agent）。同一 `id` 重复注册返回 `409`。
 
 **推荐流程**：先在 WebUI（或 `POST /agents/probe`，见本节）填写 API 地址并探测，自动获取角色 / 标签 / 数据面地址等参数，确认后调用本接口完成注册；也可直接全参数提交。
 
@@ -202,7 +202,7 @@ curl -s -X POST "$BASE_URL/agents/probe" \
 
 ### 说明
 
-更新已有 Agent：覆盖 `config/agents.yml` 中对应条目，保存后立即生效（建盘/挂载调度即用新配置）。`id` 不可改（走路径参数）。
+更新已有 Agent：覆盖 `state/kurrent.db 的 agents 表` 中对应条目，保存后立即生效（建盘/挂载调度即用新配置）。`id` 不可改（走路径参数）。
 
 适用场景：停用 / 启用节点（排空）、数据面地址迁移、备注与角色调整。
 
@@ -265,7 +265,7 @@ curl -s -X PUT "$BASE_URL/agents/c3d4e5f60123" \
 
 ### 说明
 
-母盘标签 = 控制面登记台账（`state/masters.yml`），os / os_version 为**备注性质**（便于人类理解，不做白名单校验）：
+母盘标签 = 控制面登记台账（`state/kurrent.db 的 masters 表`），os / os_version 为**备注性质**（便于人类理解，不做白名单校验）：
 
 - OS 不设合法集合：建盘 `os` 为自由字符串，同系统多版本靠盘级 `os_tag`（12 位 hex 随机标识，数据面唯一键）区分，母盘标签只负责把母盘名 ↔ 系统/版本关联起来
 - **登记不校验母盘存在性**（Agent 可离线，台账即权威）；`/masters` 聚合时对已登记条目附加 `os` / `os_version` 字段，未登记不附加
@@ -317,7 +317,7 @@ curl -s -X DELETE "$BASE_URL/agents/a1b2c3d4e5f6/masters/_tpl_ubuntu_2204.img/ta
 
 ### 说明
 
-删除 Agent 台账（`config/agents.yml` 条目）并清理该 agent 的母盘标签（`state/masters.yml` 中 masters 下对应条目）。**仅清控制面记录，不拦截、不触碰节点上的证书/盘文件**。
+删除 Agent 台账（`state/kurrent.db 的 agents 表` 条目）并清理该 agent 的母盘标签（`state/kurrent.db 的 masters 表` 中 masters 下对应条目）。**仅清控制面记录，不拦截、不触碰节点上的证书/盘文件**。
 
 语义（声明权威的推论）：删除是**软删除**——节点仍带声明在跑，下次 renew 会按声明自动重新登记（重新加入无需重新签发 token）；真正下线一台节点须在**节点侧**操作（停容器 / 撤声明）。
 
@@ -355,7 +355,7 @@ curl -s -X DELETE "$BASE_URL/agents/a1b2c3d4e5f6" \
 
 与 Worker 生命周期接口（`POST /workers`、`DELETE /workers/{worker_id}`）的区别：
 
-- Worker 接口面向**台账**：自动生成盘 NQN 与派生 IQN、写 `state/workers.yml`、维护 dnsmasq 派生投影；
+- Worker 接口面向**台账**：自动生成盘 NQN 与派生 IQN、写 `state/kurrent.db 的 workers 表`、维护 dnsmasq 派生投影；
 - LUN 管理接口面向**数据面直管**：不写任何台账，直接操作 Agent 上的 target，适合母盘管理、手工排障、ISO 临时挂载等场景。
 
 所有接口都需要管理面认证（见[认证与授权](./auth.md)）。Agent 不存在时返回 `404 agent not found`；Agent 不可达时返回 `503`；Agent 侧的业务校验错误（如 NQN 前缀不匹配、文件已存在、target 已存在）会透传其状态码与 `detail`：
@@ -372,7 +372,7 @@ curl -s -X DELETE "$BASE_URL/agents/a1b2c3d4e5f6" \
 
 | 参数 | 必填 | 说明 |
 |---|---:|---|
-| `agent_id` | 是 | Agent 标识，对应 `config/agents.yml` 的 key |
+| `agent_id` | 是 | Agent 标识，对应 `state/kurrent.db 的 agents 表` 的 key |
 
 #### curl
 
@@ -607,7 +607,7 @@ curl -s "$BASE_URL/masters" \
 | 字段 | 说明 |
 |---|---|
 | `agents` | 数组，每项对应一个启用磁盘角色的 Agent |
-| `agents[].agent` | Agent 编号（`config/agents.yml` 的 key） |
+| `agents[].agent` | Agent 编号（`state/kurrent.db 的 agents 表` 的 key） |
 | `agents[].storager_ip` | 数据面地址（与 `/boot-vars` 相同的回退规则） |
 | `agents[].masters` | 母盘数组，每项 `{name, size, mtime, gpt}`：文件名 / 字节大小 / 修改时间戳 / GPT 扇区布局（`4k` / `512` / `none`） |
 | `agents[].error` | 该节点查询失败时的错误详情（成功节点无此字段） |

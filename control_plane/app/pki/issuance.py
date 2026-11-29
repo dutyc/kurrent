@@ -24,7 +24,7 @@ def issue_user_cert(pki_dir: Path, cn: str, csr_pem: bytes, days: int | None = N
     """按客户端提供的 CSR 签发人类证书（users CA，clientAuth，subject 仅 CN）。
 
     私钥由申请者在本地生成、永不上送；这里只签 CSR。CSR 的 CN 必须等于请求路径里的
-    CN，且除 CN 外不得携带任何 subject 属性（组只来自 users.yml）。签出的证书文件
+    CN，且除 CN 外不得携带任何 subject 属性（组只来自 users 表）。签出的证书文件
     落盘到 pki/users/<cn>/issued/<serial>.crt 供审计与列表。
     """
     cn = cn.strip()

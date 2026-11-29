@@ -85,7 +85,7 @@ title: "API 参考"
 | `DELETE` | `/settings/platform-enrollment` | 关闭平台注册窗口（见[引导链](./boot.md)） |
 | `GET` | `/config` | 运行态声明配置与派生件一致性（见[基础与状态](./foundation.md)） |
 | `GET` | `/agents` | 查询 Agent 列表与能力（见[Agent 与存储](./agents.md)） |
-| `POST` | `/agents` | 注册新 Agent（写入 agents.yml，重复 id 返回 409，见[Agent 与存储](./agents.md)） |
+| `POST` | `/agents` | 注册新 Agent（写入 kurrent.db 的 agents 表，重复 id 返回 409，见[Agent 与存储](./agents.md)） |
 | `POST` | `/agents/probe` | 探测 Agent 并自动推导注册参数（预览，不写文件，见[Agent 与存储](./agents.md)） |
 | `PUT` | `/agents/{agent_id}` | 更新 Agent 配置（id 不可改，见[Agent 与存储](./agents.md)） |
 | `POST` | `/pki/tokens` | 签发 bootstrap token（绑 agent_id、默认一次性、60 分钟）或管理 token（scope/TTL，见[身份与 PKI](./identity.md)） |

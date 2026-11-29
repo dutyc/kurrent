@@ -27,7 +27,7 @@ curl -k https://<control-plane-ip>/healthz
 - `configHash` differs from `config show`: the runtime has not loaded the current declaration; rerun `kurrent init`.
 - `init` reports a foreign owner for the state root or `~/.kurrent`: run the suggested `sudo chown -R "$(id -u):$(id -g)" <path>`; do not rerun as root.
 - `init` reports legacy in-repository state: confirm the migration, then rerun with `--adopt-state`; when a `bootstrapping` record and exchange bundle remain, the rerun resumes at the credential exchange.
-- `init` reports a missing state root while the deployment record exists: restore the state root from a backup, or remove `~/.kurrent/deployment.yaml` and deploy again; `kurrent deployment show` prints the recorded values.
+- `init` reports a missing state root while the deployment record exists: restore the state root from a backup, or remove `<state>/deployment.yaml` and deploy again; `kurrent deployment show` prints the recorded values.
 
 ## Agent not ok
 
@@ -131,7 +131,7 @@ Device identity is a TPM 2.0 AK, and attestation is submitted with `/boot-vars`.
 | Evidence | Location |
 | --- | --- |
 | Control plane startup and derived artifacts | `docker logs kurrent-control-plane`; `kurrent config status` |
-| Management request decisions | `control-plane/state/audit.jsonl` under the state root (`kurrent deployment show` prints the state root) |
+| Management request decisions | `control-plane/the auth_audit table in state/kurrent.db` under the state root (`kurrent deployment show` prints the state root) |
 | Operation history | WebUI Operations / `kurrent ops list` |
 | Agent and data plane | `docker logs storager-agent`, `docker logs kurrent-nvmet-host` |
 | Boot chain status | WebUI "Boot chain" / `GET /boot-assets` |

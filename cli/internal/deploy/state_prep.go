@@ -62,7 +62,7 @@ func AssertOwnedAndWritable(path string) error {
 	if err != nil {
 		return fmt.Errorf("inspect %s: %w", path, err)
 	}
-	if st, ok := fi.Sys().(*syscall.Stat_t); ok && int(st.Uid) != effectiveUID() {
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && effectiveUID() != 0 && int(st.Uid) != effectiveUID() {
 		return fmt.Errorf("%s is owned by uid %d, but kurrent runs as uid %d; fix it with:\n  %s",
 			path, st.Uid, effectiveUID(), fmt.Sprintf(chownRemediation, path))
 	}
@@ -72,8 +72,59 @@ func AssertOwnedAndWritable(path string) error {
 	return nil
 }
 
+// AssertStateRootPlacement 校验状态根落在本地文件系统、且不在用户主目录内：
+// SQLite 的 WAL 与文件锁不支持 NFS/CIFS；生产状态根应位于系统路径而不是某个
+// 用户的家目录。--allow-home-state 仅用于一次性的实验部署。
+func AssertStateRootPlacement(stateDir string, allowHome bool) error {
+	if !allowHome {
+		if home := fsx.UserHomeDir(); home != "" && pathWithin(stateDir, home) {
+			return fmt.Errorf("state root %s is inside the user home directory; choose a system path such as %s "+
+				"(pass --allow-home-state only for a disposable lab deployment)", stateDir, DefaultStateRoot)
+		}
+	}
+	return AssertLocalFilesystem(stateDir)
+}
+
+// pathWithin 判断 path 是否等于 base 或位于其下（两者均为绝对路径）。
+func pathWithin(path, base string) bool {
+	rel, err := filepath.Rel(base, path)
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator)))
+}
+
+// AssertLocalFilesystem 拒绝把状态根放在 NFS/CIFS 等网络文件系统上（最近的已存在祖先判定）。
+func AssertLocalFilesystem(path string) error {
+	probe := filepath.Clean(path)
+	for {
+		if _, err := statPath(probe); err == nil {
+			break
+		} else if !os.IsNotExist(err) {
+			return fmt.Errorf("inspect %s: %w", probe, err)
+		}
+		parent := filepath.Dir(probe)
+		if parent == probe {
+			return nil
+		}
+		probe = parent
+	}
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(probe, &st); err != nil {
+		return fmt.Errorf("inspect filesystem of %s: %w", path, err)
+	}
+	switch uint32(st.Type) {
+	case 0x6969, 0x517B, 0xFF534D42, 0xFE534D42: // NFS, SMB, CIFS, SMB2
+		return fmt.Errorf("state root %s is on a network filesystem (type 0x%x); SQLite requires a local filesystem", path, uint32(st.Type))
+	}
+	return nil
+}
+
 // firstForeignOwner 返回树中第一个不属于当前用户的路径（不存在/全属主正确返回 ""）。
 func firstForeignOwner(path string) (string, error) {
+	if effectiveUID() == 0 {
+		return "", nil
+	}
 	foreign := ""
 	err := filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -161,7 +212,7 @@ func ControlPlaneBuildReady(repoRoot string) error {
 	if fi.IsDir() {
 		return fmt.Errorf("the WebUI build path is a directory, not a build output: %s", index)
 	}
-	if st, ok := fi.Sys().(*syscall.Stat_t); ok && int(st.Uid) != effectiveUID() {
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && effectiveUID() != 0 && int(st.Uid) != effectiveUID() {
 		p := filepath.Join(repoRoot, "webui", "app", "dist")
 		return fmt.Errorf("%s is owned by uid %d; Docker created it as root. Remove it and rebuild:\n  sudo rm -rf %s\n  (cd %s/webui/app && npm ci && npm run build)",
 			p, st.Uid, p, repoRoot)
@@ -216,7 +267,7 @@ func PreflightControlPlane(q DeployQuery, legacy legacyLayout, adopt bool) error
 		}
 	}
 	if effectiveUID() == 0 {
-		fmt.Fprintln(os.Stderr, "kurrent: warning: running as root; credentials will be installed into /root/.kurrent")
+		fmt.Fprintln(os.Stderr, "kurrent: running as root; management credentials are installed into /root/.kurrent")
 	}
 	return nil
 }
@@ -230,7 +281,7 @@ func AssertRecordedStatePresent(q DeployQuery) error {
 	if _, err := statPath(q.StateDir); os.IsNotExist(err) {
 		return fmt.Errorf("the deployment record %s points at the state root %s, which no longer exists;\n"+
 			"restore it from a backup, or remove the record to start a fresh deployment",
-			DeploymentRecordPath(), q.StateDir)
+			DeploymentRecordPath(q.StateDir), q.StateDir)
 	}
 	return nil
 }
@@ -263,7 +314,7 @@ func AssertStateTargetEmpty(stateDir string) error {
 // PrepareControlPlaneState 创建控制面状态布局并种下 compose 文件挂载点。
 // 容器启动前这些文件必须存在，否则 Docker 会以 root 创建同名目录。
 func PrepareControlPlaneState(paths ControlPlanePaths) error {
-	for _, dir := range []string{paths.Root, paths.State, paths.Config, paths.Dnsmasq} {
+	for _, dir := range []string{paths.Root, paths.State, paths.Dnsmasq} {
 		if err := fsx.EnsurePrivateDir(dir); err != nil {
 			return err
 		}
@@ -284,7 +335,6 @@ func PrepareControlPlaneState(paths ControlPlanePaths) error {
 		data string
 		perm os.FileMode
 	}{
-		{paths.AgentsFile, "agents: {}\n", 0o644},
 		{filepath.Join(paths.Dnsmasq, "dnsmasq.conf"), "# rendered by the control plane from spec.networking at startup\n", 0o644},
 		{filepath.Join(paths.Dnsmasq, "dhcp-hosts.conf"), "", 0o644},
 		{filepath.Join(paths.Dnsmasq, "dnsmasq.leases"), "", 0o644},
@@ -347,7 +397,6 @@ func LegacyControlPlanePaths(repoRoot string) ControlPlanePaths {
 		Root:       root,
 		State:      state,
 		Config:     filepath.Join(root, "config"),
-		AgentsFile: filepath.Join(root, "config", "agents.yml"),
 		Dnsmasq:    filepath.Join(repoRoot, "dnsmasq"),
 		Bootstrap:  filepath.Join(root, "bootstrap"),
 		AdminConf:  filepath.Join(state, "admin.conf"),
@@ -361,7 +410,6 @@ func DetectLegacyControlPlaneState(repoRoot string) legacyLayout {
 	var paths []string
 	for _, p := range []string{
 		cp.State,
-		cp.AgentsFile,
 		filepath.Join(repoRoot, "dnsmasq", "dnsmasq.conf"),
 		filepath.Join(repoRoot, "dnsmasq", "dhcp-hosts.conf"),
 		filepath.Join(repoRoot, "dnsmasq", "dnsmasq.leases"),
@@ -409,15 +457,6 @@ func AdoptControlPlaneState(repoRoot string, q DeployQuery) error {
 	if fsx.IsDir(legacy.State) {
 		if err := copyTreeVerified(legacy.State, target.State); err != nil {
 			return fmt.Errorf("migrate control-plane state: %w", err)
-		}
-	}
-	if fsx.FileExists(legacy.AgentsFile) {
-		data, err := os.ReadFile(legacy.AgentsFile)
-		if err != nil {
-			return fmt.Errorf("read %s: %w", legacy.AgentsFile, err)
-		}
-		if err := seedFile(target.AgentsFile, data, 0o644); err != nil {
-			return err
 		}
 	}
 	for _, name := range []string{"dnsmasq.conf", "dhcp-hosts.conf", "dnsmasq.leases"} {
@@ -501,7 +540,6 @@ func RemoveLegacyControlPlaneState(repoRoot string) error {
 	cp := LegacyControlPlanePaths(repoRoot)
 	for _, p := range []string{
 		cp.State,
-		cp.AgentsFile,
 		filepath.Join(repoRoot, "dnsmasq", "dnsmasq.conf"),
 		filepath.Join(repoRoot, "dnsmasq", "dhcp-hosts.conf"),
 		filepath.Join(repoRoot, "dnsmasq", "dnsmasq.leases"),

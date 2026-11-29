@@ -81,7 +81,8 @@ Commands:
                                               kind=NodeConfiguration selects the node declaration
   config status                               Runtime declaration, configHash, dnsmasq.conf and
                                               server-certificate drift (via the management API)
-  init [--config PATH] [--dir PATH] [--state-dir PATH] [--adopt-state]
+  init [--config PATH] [--dir PATH] [--state-dir PATH] [--system]
+       [--allow-home-state] [--adopt-state]
                                               Initialize the control plane: preflight, validate
                                               the declaration, converge services, install the
                                               bootstrapped management credential and verify it
@@ -93,7 +94,7 @@ Commands:
                                               or merge into the existing one and sync the address;
                                               validate inside the agent image before writing, then
                                               converge and start the agent (idempotent)
-  deployment show [-o yaml|env]               Show the deployment record, repo/state roots and
+  deployment show [-o yaml|env] [--state-dir]   Show the deployment record, repo/state roots and
                                               the compose environment for manual runs
   host check [--role control|storage|all] [--dir REPO] [-o text|json] [--strict]
                                               Read-only host baseline (listeners, Docker exposure,
@@ -339,13 +340,18 @@ const configStatusUsage = `Usage: kurrent config status
   server-certificate drift.
 `
 
-const initUsage = `Usage: kurrent init [--config PATH] [--dir PATH] [--state-dir PATH] [--adopt-state]
+const initUsage = `Usage: kurrent init [--config PATH] [--dir PATH] [--state-dir PATH] [--system]
+                    [--allow-home-state] [--adopt-state]
 
   --config       Control-plane declaration file (default <dir>/kurrent.yaml)
   --dir          Checkout root or control_plane directory (default: deployment
                  record, then discovered from the cwd)
   --state-dir    State root outside the repository (default: KURRENT_STATE_DIR,
-                 then the deployment record, then ~/.local/state/kurrent)
+                 then /var/lib/kurrent for root; non-root must pass this flag)
+  --system       System deployment: use /var/lib/kurrent and install the
+                 declaration at /etc/kurrent/kurrent.yaml (requires root)
+  --allow-home-state
+                 Allow a state root inside the user home directory (lab only)
   --adopt-state  Migrate the legacy in-repository runtime state into the state root
 
   First run is a transaction: it prepares the state root, starts the stack, waits
@@ -365,18 +371,20 @@ const joinUsage = `Usage: kurrent join <cp-url> [--agent-id ID] [--config PATH] 
   --dir          Checkout root or storager directory (required when running outside
                  the repository)
   --state-dir    Node state root outside the repository (default: KURRENT_STATE_DIR,
-                 then the deployment record, then ~/.local/state/kurrent)
+                 then /var/lib/kurrent for root; non-root must pass this flag)
   --cp-ca        Control-plane trust anchor (default: this host's control-plane
                  state/certs/server.crt, then the existing node copy)
   --adopt-state  Migrate the legacy in-repository node state into the state root
 `
 
 const deploymentGroupUsage = `Usage:
-  kurrent deployment show [-o yaml|env]    Show the deployment record and effective paths
+  kurrent deployment show [-o yaml|env] [--state-dir PATH]
+                                              Show the deployment record and effective paths
 `
 
-const deploymentShowUsage = `Usage: kurrent deployment show [-o yaml|env]
+const deploymentShowUsage = `Usage: kurrent deployment show [-o yaml|env] [--state-dir PATH]
 
+  --state-dir  State root holding deployment.yaml (default: KURRENT_STATE_DIR, then /var/lib/kurrent)
   -o yaml   Deployment record (default)
   -o env    Shell exports for manual docker compose (state roots, CP CA, disk directory)
 `

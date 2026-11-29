@@ -8,9 +8,9 @@
 
 ```bash
 vim control_plane/kurrent.yaml
-kurrent config validate     # 写盘前全量校验；失败不改动任何文件
-kurrent init                # 应用并收敛；健康检查失败自动回滚上一份声明
-kurrent config status       # 生效声明、configHash、dnsmasq.conf 一致性、证书漂移
+sudo kurrent config validate     # 写盘前全量校验；失败不改动任何文件
+sudo kurrent init --system       # 应用并收敛；健康检查失败自动回滚上一份声明
+sudo kurrent config status       # 生效声明、configHash、dnsmasq.conf 一致性、证书漂移
 ```
 
 `configHash` 是生效声明的规范化 SHA-256。核对运行态是否加载了某份声明时，比较 `config status` 的 `configHash` 与 `config show` 的输出，不依赖文件时间。
@@ -26,7 +26,7 @@ kurrent config status       # 生效声明、configHash、dnsmasq.conf 一致性
 | `spec.serverCert.rotateOnChange: true` | `kurrent init` | 按现有 CA 重签叶证书；设备只信任 boot CA，不需要重新预置 |
 | `spec.boot` | `kurrent init` | 影响菜单超时与 `/boot-vars` 默认行为 |
 
-`$STATE/control-plane/dnsmasq/dnsmasq.conf` 不得手工编辑：它是 `spec.networking` 的派生物，控制面启动时会重新生成。`$STATE` 指部署记录中的状态根（默认 `~/.local/state/kurrent`），可用 `kurrent deployment show` 查看。
+`$STATE/control-plane/dnsmasq/dnsmasq.conf` 不得手工编辑：它是 `spec.networking` 的派生物，控制面启动时会重新生成。`$STATE` 指部署记录中的状态根（系统部署为 `/var/lib/kurrent`），可用 `kurrent deployment show` 查看。
 
 ### 存储节点
 
@@ -66,6 +66,8 @@ boot CA 本身轮换是另一件事：需要重新构建签名固件；平台密
 
 ### 管理入口
 
+系统部署的管理命令以 root 执行（凭据在 `/root/.kurrent`），或先把 `admin.conf` 复制到自己的 `~/.kurrent/`。
+
 ```bash
 kurrent token create --usage admin                 # 管理 token（默认 24h，可 --scope/--ttl）
 kurrent token list                                 # 未过期 token 台账
@@ -79,8 +81,8 @@ kurrent sessions revoke-all                        # 全部下线
 浏览器自动 mTLS：把 admin 证书导出为 PKCS#12 后导入系统证书库（Firefox 需单独导入）：
 
 ```bash
-STATE=${KURRENT_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/kurrent}
-openssl pkcs12 -export -out kurrent-admin.p12 \
+STATE=/var/lib/kurrent
+sudo openssl pkcs12 -export -out kurrent-admin.p12 \
   -inkey "$STATE/control-plane/state/pki/users/admin/client.key" \
   -in "$STATE/control-plane/state/pki/users/admin/client.crt"
 ```
@@ -99,7 +101,7 @@ openssl pkcs12 -export -out kurrent-admin.p12 \
 
 ```bash
 kurrent cert keygen alice --out ./certs            # 本地生成私钥与 CSR
-kurrent cert issue alice --csr ./certs/alice.csr   # 需先在 state/users.yml 登记
+kurrent cert issue alice --csr ./certs/alice.csr   # 需先在 state/kurrent.db 的 users 表 登记
 kurrent cert list
 kurrent cert revoke alice [--serial HEX]           # 重签 CRL + reload nginx + 踢会话
 ```
@@ -185,7 +187,7 @@ nvmet 后端建盘时自动签发，上述命令用于显式轮换与吊销。�
 3. 在新位置执行 `kurrent init --dir <新仓库根>`；命令按部署记录复用状态根与固定项目名，以 `--force-recreate` 重建容器并更新记录中的 `repoRoot`。
 4. 执行 `kurrent config status` 与 `kurrent host check`，确认服务与挂载源正常。
 
-存储节点按同样步骤用 `kurrent join <cp-url> --dir <新仓库根>` 收敛。不要手工编辑 `~/.kurrent/deployment.yaml`：仓库根、状态根与项目名三者必须一致，写错会让下一次 init 认错部署。
+存储节点按同样步骤用 `kurrent join <cp-url> --dir <新仓库根>` 收敛。不要手工编辑 `<state>/deployment.yaml`：仓库根、状态根与项目名三者必须一致，写错会让下一次 init 认错部署。
 
 旧布局（状态仍在仓库内）首次 `kurrent init` 会检测 `control_plane/state`、`storager/state` 等路径并拒绝继续，提示带 `--adopt-state` 重跑；迁移先停旧编排、逐文件校验复制到状态根，成功后才删除旧副本。部署记录存在而状态根不存在时，`kurrent init` 拒绝新建空部署，需先从备份恢复或删除记录后重新部署。
 
@@ -198,10 +200,11 @@ nvmet 后端建盘时自动签发，上述命令用于显式轮换与吊销。�
 | `control_plane/kurrent.yaml` | 控制面声明（随仓库） | 644 |
 | `storager/kurrent.yaml` | 节点声明（随仓库） | 644 |
 | `$STATE/control-plane/state/` | 台账、凭据、审计、会话、证书台账、PKI 与服务器证书 | 目录 700，文件 600 |
-| `$STATE/control-plane/config/agents.yml` | Agent 台账 | 644 |
+| `$STATE/control-plane/state/kurrent.db` | 全部台账、会话与审计（SQLite，0600） | 600 |
 | `$STATE/control-plane/dnsmasq/` | 渲染配置与租约（可再生） | 644 |
 | `$STATE/storager/` | 节点身份、引导凭据、组件 PKI、日志与信任锚 | 目录 700，私钥 600 |
-| `~/.kurrent/deployment.yaml` | 部署记录（仓库根、状态根、项目名） | 600 |
+| `$STATE/deployment.yaml` | 部署记录（仓库根、状态根、项目名） | 600 |
+| `/etc/kurrent/kurrent.yaml` | 系统部署生效声明（由 `kurrent init --system` 安装） | 644 |
 | `~/.kurrent/admin.conf` 与 `pki/` | 管理凭据快照（可由 `kurrent init` 重建） | 600 |
 
 状态根含私钥与凭据明文，备份必须加密并限制访问。`control-plane/dnsmasq/` 与 `~/.kurrent/` 中的凭据可以再生产，完整备份以 `control-plane/state/` 与节点状态根为主。恢复流程：
@@ -219,7 +222,7 @@ nvmet 后端建盘时自动签发，上述命令用于显式轮换与吊销。�
 - **Agent 健康**：`kurrent agents list` / WebUI Agents；控制面到 Agent 的连通性。
 - **引导链状态**：WebUI「引导链」/ `GET /boot-assets`；固件能力、脚本链与菜单完整性。
 - **操作审计**：WebUI Operations / `kurrent ops list`；注册、绑定、建盘、凭据等操作轨迹。
-- **请求审计**：`$STATE/control-plane/state/audit.jsonl`；主体、issuer、serial、路由、决策与告警。
+- **请求审计**：`$STATE/control-plane/state/kurrent.db 的 auth_audit 表`；主体、issuer、serial、路由、决策与告警。
 - **告警外投**：`KURRENT_CP_ALARM_WEBHOOK`；`event=alarm` 事件 POST 到外部地址。
 
 审计写入失败时请求返回 503（fail-closed）。告警外投走后台队列，不进入请求路径。
@@ -234,6 +237,6 @@ sudo kurrent host check --role all    # 同机部署；分机时分别用 contro
 - 输出为 `ok` / `warn` / `fail` / `skip`；exit 0 通过、1 有 FAIL、2 用法错误。非 root 时防火墙类检查为 `skip`，`--strict` 将 `skip` 也计为失败。
 - nvmet-host 管理面走共享卷 UDS，不产生 TCP 监听。
 - 控制面容器不挂载 `docker.sock`。
-- CA 私钥、`users.yml`、`sessions.yml`、`admin.conf`、`audit.jsonl` 应为 600。
+- CA 私钥、`kurrent.db 的 users 表`、`kurrent.db 的 sessions 表`、`admin.conf`、`kurrent.db 的 auth_audit 表` 应为 600。
 - Docker 发布端口不受 ufw 过滤；需要入站限制时在 `DOCKER-USER` 链集中配置。
 - PXE 网段按[部署](../setup/deployment.md)页所述的边界隔离，并启用 DHCP snooping、动态 ARP 检测与端口安全。

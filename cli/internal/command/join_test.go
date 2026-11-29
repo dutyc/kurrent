@@ -782,22 +782,22 @@ func TestValidAgentID(t *testing.T) {
 func TestResolveStoragerDir(t *testing.T) {
 	repo, _, storager, _ := newFakeRepo(t)
 	// --dir 显式
-	if got, err := resolveStoragerDir(storager); err != nil || got != storager {
+	if got, err := resolveStoragerDir(storager, ""); err != nil || got != storager {
 		t.Fatalf("resolveStoragerDir(%s) = %q, %v", storager, got, err)
 	}
 	// 仓库根（cwd 下存在 storager/）
 	t.Chdir(repo)
-	if got, err := resolveStoragerDir(""); err != nil || got != storager {
+	if got, err := resolveStoragerDir("", ""); err != nil || got != storager {
 		t.Fatalf("repo root resolution = %q, %v, want %q", got, err, storager)
 	}
 	// 已位于 storager 内（cwd 下存在 nvmeof/）
 	t.Chdir(storager)
-	if got, err := resolveStoragerDir(""); err != nil || got != storager {
+	if got, err := resolveStoragerDir("", ""); err != nil || got != storager {
 		t.Fatalf("resolution inside storager = %q, %v, want %q", got, err, storager)
 	}
 	// 找不到
 	t.Chdir(t.TempDir())
-	if _, err := resolveStoragerDir(""); err == nil {
+	if _, err := resolveStoragerDir("", ""); err == nil {
 		t.Fatal("expected an error for the missing storager directory")
 	}
 }

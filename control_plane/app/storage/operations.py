@@ -1,0 +1,81 @@
+"""操作审计（运营查询语义）：asc 按 id 升序，desc 取最新一页；过滤先于 limit。"""
+
+import contextvars
+import datetime as _dt
+import json
+
+from .tx import tx
+
+# 当前请求身份（认证器链写入）：record 自动附加 actor，无认证上下文记空。
+current_actor: contextvars.ContextVar[str] = contextvars.ContextVar("kurrent_actor", default="")
+
+
+def record(op: str, status: str, conn=None, **extra) -> dict:
+    """追加一条操作记录；传入 conn 时并入调用方事务。"""
+    actor = extra.pop("actor", None) or current_actor.get() or None
+    mac = extra.pop("mac", None)
+    entry = {
+        "id": 0,
+        "ts": _dt.datetime.now().astimezone().isoformat(),
+        "op": op,
+        "status": status,
+    }
+    if actor:
+        entry["actor"] = actor
+    if mac is not None:
+        entry["mac"] = mac
+    entry.update(extra)
+    with tx(conn) as c:
+        cursor = c.execute(
+            "INSERT INTO operations(ts, op, status, mac, actor, payload) VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                entry["ts"],
+                op,
+                status,
+                mac,
+                actor,
+                json.dumps(extra, ensure_ascii=False, sort_keys=True),
+            ),
+        )
+        entry["id"] = int(cursor.lastrowid)
+    return entry
+
+
+def _entry(row) -> dict:
+    entry = {"id": row["id"], "ts": row["ts"], "op": row["op"], "status": row["status"]}
+    if row["actor"]:
+        entry["actor"] = row["actor"]
+    if row["mac"] is not None:
+        entry["mac"] = row["mac"]
+    payload = json.loads(row["payload"]) if row["payload"] else {}
+    entry.update(payload)
+    return entry
+
+
+def read(since: int = 0, limit: int = 1000, desc: bool = False,
+         mac: str | None = None, op: str | None = None, conn=None) -> dict:
+    where = ["id > ?"]
+    args: list = [since]
+    if mac is not None:
+        where.append("mac = ?")
+        args.append(mac)
+    if op is not None:
+        where.append("op = ?")
+        args.append(op)
+    clause = " AND ".join(where)
+    with tx(conn) as c:
+        if desc:
+            rows = c.execute(
+                f"SELECT * FROM operations WHERE {clause} ORDER BY id DESC LIMIT ?",
+                (*args, limit),
+            ).fetchall()
+            entries = [_entry(row) for row in rows]
+        else:
+            rows = c.execute(
+                f"SELECT * FROM operations WHERE {clause} ORDER BY id LIMIT ?",
+                (*args, limit),
+            ).fetchall()
+            entries = [_entry(row) for row in rows]
+    if not entries:
+        return {"next_cursor": since, "entries": entries}
+    return {"next_cursor": entries[0]["id"] if desc else entries[-1]["id"], "entries": entries}

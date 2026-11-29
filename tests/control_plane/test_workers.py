@@ -3,6 +3,7 @@
 import re
 
 import pytest
+from db_helpers import operations_text
 
 MAC_A = "00:11:22:33:44:55"
 MAC_B = "00:11:22:33:44:66"
@@ -276,21 +277,6 @@ class TestWorkerDisks:
                              headers=auth_headers).json()
         assert body["default_disk"] == second["os_tag"]
 
-    def test_migration_sets_default_for_legacy_single_disk(self, client, auth_headers, register_agent):
-        """存量迁移：单盘却未设 default_disk 的 Worker 在启动迁移后补上默认盘。"""
-        client.post("/workers", json={"worker_id": "worker-01"}, headers=auth_headers)
-        disk = client.post("/workers/worker-01/luns/disk", json={
-            "type": "empty", "os": "ubuntu", "size": "40G",
-        }, headers=auth_headers).json()["disks"][0]
-        client.put("/workers/worker-01/default-disk", json={"disk": None}, headers=auth_headers)
-
-        from control_plane.app.fleet.routes_workers import migrate_single_disk_default
-        migrate_single_disk_default()
-        migrate_single_disk_default()  # 幂等
-
-        body = client.get("/workers/worker-01", headers=auth_headers).json()
-        assert body["default_disk"] == disk["os_tag"]
-
     def test_create_disk_disabled_agent_409(self, client, auth_headers, register_agent):
         """enabled=排空语义：显式点名停用节点建盘 → 409（不碰存量是另一条边界，见 trust_chain）。"""
         client.post("/workers", json={"worker_id": "worker-01"}, headers=auth_headers)
@@ -468,33 +454,6 @@ class TestDefaultBoot:
             assert res.status_code == 400, value
             assert value in res.text
 
-    def test_migration_removes_legacy_menu_defaults(self, client, auth_headers):
-        """存量旧值在启动迁移中清除；有效值与同一 boot 块的其它字段保留。"""
-        for worker_id in ("worker-01", "worker-02", "worker-03"):
-            client.post("/workers", json={"worker_id": worker_id}, headers=auth_headers)
-
-        from control_plane.app.fleet.routes_workers import migrate_menu_defaults
-        from control_plane.app.core.stores import store
-
-        with store.locked():
-            data = store.load_workers()
-            data["workers"]["worker-01"]["boot"] = {
-                "menu_default": "windows", "menu_timeout": 5,
-            }
-            data["workers"]["worker-02"]["boot"] = {"menu_default": "config"}
-            data["workers"]["worker-03"]["boot"] = {"menu-default": "menu-diag"}
-            store.save_workers(data)
-
-        migrate_menu_defaults()
-        migrate_menu_defaults()  # 幂等
-
-        first = client.get("/workers/worker-01", headers=auth_headers).json()
-        second = client.get("/workers/worker-02", headers=auth_headers).json()
-        third = client.get("/workers/worker-03", headers=auth_headers).json()
-        assert first["boot"] == {"menu_timeout": 5}
-        assert second["boot"] == {"menu_default": "config"}
-        assert "boot" not in third
-
     def test_set_menu_timeout_negative_400(self, client, auth_headers):
         client.post("/workers", json={"worker_id": "worker-01"}, headers=auth_headers)
         res = client.put("/workers/worker-01/default-disk", json={"menu_timeout": -1},
@@ -644,7 +603,7 @@ class TestWorkerDiskOps:
         # 回归：批量删盘与单删同等审计口径（agent.delete_disk + workers.disk.delete 逐项）
         import json
         from control_plane.app.core.config import settings
-        ops = [json.loads(l) for l in settings.operations_file.read_text(encoding="utf-8").splitlines() if l.strip()]
+        ops = [json.loads(l) for l in operations_text().splitlines() if l.strip()]
         agent_deletes = [e for e in ops
                          if e["op"] == "agent.delete_disk" and e.get("worker_id") == "worker-01"]
         assert len(agent_deletes) == 1

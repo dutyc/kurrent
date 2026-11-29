@@ -1,7 +1,7 @@
 """会话与身份端点：凭据换会话、登出、whoami、会话台账（列表/逐个吊销/全踢）。
 
 认证器链已在 authenticate 完成（证书 DN / 管理 token / 会话）；POST /session 把当前
-凭据登记为服务端会话（Cookie 只带 jti，身份以 state/sessions.yml 为准），
+凭据登记为服务端会话（Cookie 只带 jti，身份以 state/sessions 表 为准），
 DELETE /session 登出并删除登记。会话台账仅管理员可见。
 """
 

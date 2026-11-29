@@ -44,7 +44,7 @@ Rotating or revoking the authentication key therefore rotates or revokes the PSK
 
 Key plaintext exists only where the chain requires it:
 
-- control-plane `state/credentials.yml`;
+- control-plane `credentials` table in `state/kurrent.db`;
 - Agent cache (including the derived PSK);
 - storage-node configfs `dhchap_key`;
 - storage-node kernel `.nvme` keyring.

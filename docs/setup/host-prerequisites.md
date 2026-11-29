@@ -77,7 +77,7 @@ SNP 栈只能从 UEFI 设置或厂商文档确认；命令需要 `mokutil` 与 `
 
 - 控制面管理面无 TCP 监听；nvmet-host 走共享卷 UDS。
 - 控制面容器不挂载 `docker.sock`。
-- CA 私钥、`users.yml`、`sessions.yml`、`admin.conf`、`audit.jsonl` 为 600。
+- CA 私钥、`kurrent.db 的 users 表`、`kurrent.db 的 sessions 表`、`admin.conf`、`kurrent.db 的 auth_audit 表` 为 600。
 - ufw 不过滤 Docker 发布端口；入站限制在 `DOCKER-USER` 链集中配置。
 
 `sudo kurrent host check`（分机用 `--role control|storage`，同机用 `all`）；`--strict` 把 SKIP 计为失败。完整检查项见[安全检查清单](../setup/deployment.md#安全检查清单)与[日常运维](../tasks/operations.md#安全基线)。

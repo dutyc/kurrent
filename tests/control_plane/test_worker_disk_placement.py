@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from control_plane.app.core.stores import agents as agents_store
+from control_plane.app.fleet.registry import registry as agents_store
 
 MASTER = "ubuntu-24.04_tpl_.img"
 

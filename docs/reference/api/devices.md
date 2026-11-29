@@ -8,7 +8,7 @@ title: "设备池"
 
 ## 设备池（设备台账）
 
-设备台账（`state/devices.yml`）是三层实体模型（设备 / Worker / 系统盘）的底层实体。窗口期注册与手动导入只入设备池，不产生引导权限；设备绑定到 Worker 后才有身份。
+设备台账（`state/kurrent.db 的 devices 表`）是三层实体模型（设备 / Worker / 系统盘）的底层实体。窗口期注册与手动导入只入设备池，不产生引导权限；设备绑定到 Worker 后才有身份。
 
 绑定关系权威在设备侧（`bound_worker_id`），Worker 侧只投影不存储。
 

@@ -6,7 +6,7 @@ Binding decides which identity a device boots under; placement decides which sto
 
 Binding is one-to-one: a device belongs to exactly one Worker, and a Worker has exactly one bound device.
 
-- **The authority is on the device side.** `bound_worker_id` in `devices.yml` is the single fact; the bound device in a Worker response is only a projection. The dnsmasq hostname mapping is also a derived projection that may lag and plays no part in boot identity.
+- **The authority is on the device side.** `bound_worker_id` in `the devices table in kurrent.db` is the single fact; the bound device in a Worker response is only a projection. The dnsmasq hostname mapping is also a derived projection that may lag and plays no part in boot identity.
 - **Binding is authentication.** `/boot-vars` checks that the request MAC belongs to the matched Worker's bound device, so another device cannot claim the identity.
 - **Rebinding is atomic.** With `force=true`, the new binding is written before the old one is cleared; on failure the ledger snapshot is restored.
 - **Unbinding only affects the device.** The device returns to the pool, while the Worker's system disks, default disk and credentials stay.

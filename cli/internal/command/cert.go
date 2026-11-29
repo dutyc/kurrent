@@ -195,7 +195,7 @@ func certKeygen(args []string) {
 	fmt.Printf("private key and CSR generated: cn=%s\n", cn)
 	fmt.Printf("  private key: %s (0600)\n", keyPath)
 	fmt.Printf("  CSR:         %s\n", csrPath)
-	fmt.Printf("  next (register the user in users.yml first): kurrent cert issue %s --csr %s\n", cn, csrPath)
+	fmt.Printf("  next (register the user in the control-plane user directory first): kurrent cert issue %s --csr %s\n", cn, csrPath)
 }
 
 func certIssue(args []string) {

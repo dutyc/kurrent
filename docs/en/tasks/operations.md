@@ -8,9 +8,9 @@ After deployment, routine work centers on declaration changes, identity and cred
 
 ```bash
 vim control_plane/kurrent.yaml
-kurrent config validate     # full validation before writing; nothing changes on failure
-kurrent init                # apply and converge; roll back the previous declaration on failure
-kurrent config status       # effective declaration, configHash, dnsmasq consistency, certificate drift
+sudo kurrent config validate     # full validation before writing; nothing changes on failure
+sudo kurrent init --system       # apply and converge; roll back the previous declaration on failure
+sudo kurrent config status       # effective declaration, configHash, dnsmasq consistency, certificate drift
 ```
 
 `configHash` is the canonical SHA-256 of the effective declaration. To confirm which declaration the runtime loaded, compare `configHash` from `config status` with the output of `config show`; do not rely on file timestamps.
@@ -26,7 +26,7 @@ Common changes:
 | `spec.serverCert.rotateOnChange: true` | `kurrent init` | Reissues leaf certificates under the existing CA; devices trust only the boot CA and need no reprovisioning |
 | `spec.boot` | `kurrent init` | Affects menu timeout and default `/boot-vars` behaviour |
 
-Do not edit `$STATE/control-plane/dnsmasq/dnsmasq.conf` by hand: it is derived from `spec.networking` and regenerated at control-plane startup. `$STATE` is the state root from the deployment record (default `~/.local/state/kurrent`); `kurrent deployment show` prints it.
+Do not edit `$STATE/control-plane/dnsmasq/dnsmasq.conf` by hand: it is derived from `spec.networking` and regenerated at control-plane startup. `$STATE` is the state root from the deployment record (`/var/lib/kurrent` for system deployments); `kurrent deployment show` prints it.
 
 ### Storage node
 
@@ -54,6 +54,8 @@ Rotating the boot CA itself is a different operation: rebuild the signed firmwar
 
 ### Management entry points
 
+For system deployments, run management commands as root (credentials live in `/root/.kurrent`), or copy `admin.conf` into your own `~/.kurrent/`.
+
 ```bash
 kurrent token create --usage admin                 # admin token (24h default; --scope/--ttl)
 kurrent token list                                 # unexpired token ledger
@@ -67,8 +69,8 @@ kurrent sessions revoke-all                        # sign out all sessions
 For automatic browser mTLS, export the admin certificate as PKCS#12 and import it into the system trust store (Firefox keeps its own store):
 
 ```bash
-STATE=${KURRENT_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/kurrent}
-openssl pkcs12 -export -out kurrent-admin.p12 \
+STATE=/var/lib/kurrent
+sudo openssl pkcs12 -export -out kurrent-admin.p12 \
   -inkey "$STATE/control-plane/state/pki/users/admin/client.key" \
   -in "$STATE/control-plane/state/pki/users/admin/client.crt"
 ```
@@ -79,7 +81,7 @@ Rotating the management certificate: note the current serial (`kurrent cert list
 
 ```bash
 kurrent cert keygen alice --out ./certs            # generate the private key and CSR locally
-kurrent cert issue alice --csr ./certs/alice.csr   # the user must exist in state/users.yml
+kurrent cert issue alice --csr ./certs/alice.csr   # the user must exist in the users table in state/kurrent.db
 kurrent cert list
 kurrent cert revoke alice [--serial HEX]           # re-sign CRL + reload nginx + revoke sessions
 ```
@@ -169,7 +171,7 @@ Because the state root is decoupled from the repository, moving or renaming the 
 3. Run `kurrent init --dir <new repository root>` in the new location; it reuses the recorded state root and pinned projects, recreates the containers with `--force-recreate` and updates `repoRoot` in the record.
 4. Run `kurrent config status` and `kurrent host check` to confirm services and mount sources.
 
-Storage nodes follow the same steps with `kurrent join <cp-url> --dir <new repository root>`. Do not hand-edit `~/.kurrent/deployment.yaml`: repository root, state root and project names must agree, or the next init misidentifies the deployment.
+Storage nodes follow the same steps with `kurrent join <cp-url> --dir <new repository root>`. Do not hand-edit `<state>/deployment.yaml`: repository root, state root and project names must agree, or the next init misidentifies the deployment.
 
 Legacy layouts (state still inside the repository) are detected by the first `kurrent init`, which refuses to continue and points at `--adopt-state`; the migration stops the legacy stack and copies every file into the state root, removing the old copies only after success. If the deployment record exists but the state root does not, `kurrent init` refuses to create an empty deployment; restore from backup or remove the record and deploy again.
 
@@ -182,10 +184,11 @@ Back up:
 | `control_plane/kurrent.yaml` | Control-plane declaration (in the repository) | 644 |
 | `storager/kurrent.yaml` | Node declaration (in the repository) | 644 |
 | `$STATE/control-plane/state/` | Ledgers, credentials, audit, sessions, certificate records, PKI and server certificates | Directories 700, files 600 |
-| `$STATE/control-plane/config/agents.yml` | Agent ledger | 644 |
+| `$STATE/control-plane/state/kurrent.db` | All ledgers, sessions and audit (SQLite, 0600) | 600 |
 | `$STATE/control-plane/dnsmasq/` | Rendered configuration and leases (regenerable) | 644 |
 | `$STATE/storager/` | Node identity, bootstrap credentials, component PKI, logs and trust anchor | Directories 700, private keys 600 |
-| `~/.kurrent/deployment.yaml` | Deployment record (repository root, state root, projects) | 600 |
+| `$STATE/deployment.yaml` | Deployment record (repository root, state root, projects) | 600 |
+| `/etc/kurrent/kurrent.yaml` | Effective system declaration (installed by `kurrent init --system`) | 644 |
 | `~/.kurrent/admin.conf` and `pki/` | Management credential snapshot (rebuildable with `kurrent init`) | 600 |
 
 The state root contains private keys and credential plaintext; backups must be encrypted and access-controlled. `control-plane/dnsmasq/` and the credentials in `~/.kurrent/` are reproducible, so a complete backup centers on `control-plane/state/` and the node state root. Recovery:
@@ -203,7 +206,7 @@ The state root contains private keys and credential plaintext; backups must be e
 - **Agent health** — `kurrent agents list` / WebUI Agents; control-plane to Agent connectivity.
 - **Boot-chain status** — WebUI **Boot Chain** / `GET /boot-assets`; firmware capabilities, script chain and menu completeness.
 - **Operation audit** — WebUI Operations / `kurrent ops list`; registration, binding, disk and credential history.
-- **Request audit** — `$STATE/control-plane/state/audit.jsonl`; principal, issuer, serial, route, decision and alarms.
+- **Request audit** — `$STATE/control-plane/the auth_audit table in state/kurrent.db`; principal, issuer, serial, route, decision and alarms.
 - **Alarm delivery** — `KURRENT_CP_ALARM_WEBHOOK`; POSTs `event=alarm` events to an external endpoint.
 
 When the audit write fails the request returns 503 (fail-closed). Alarm delivery uses a background queue and stays outside the request path.
@@ -218,6 +221,6 @@ sudo kurrent host check --role all    # co-located hosts; use control / storage 
 - Output is `ok` / `warn` / `fail` / `skip`; exit 0 passes, 1 has a FAIL, 2 is a usage error. Firewall checks report `skip` without root, and `--strict` counts `skip` as failure.
 - The nvmet-host management plane uses a shared-volume UDS with no TCP listener.
 - The control-plane container does not mount `docker.sock`.
-- CA private keys, `users.yml`, `sessions.yml`, `admin.conf` and `audit.jsonl` should be 600.
+- CA private keys, `the users table in kurrent.db`, `the sessions table in kurrent.db`, `admin.conf` and `the auth_audit table in kurrent.db` should be 600.
 - Docker-published ports bypass ufw; enforce inbound restrictions in the `DOCKER-USER` chain.
 - Isolate the PXE network as described in [Deployment](../setup/deployment.md), with DHCP snooping, Dynamic ARP Inspection and port security enabled.

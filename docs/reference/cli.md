@@ -11,7 +11,7 @@ mkdir -p bin
 cd cli
 go build -o ../bin/kurrent .
 sudo install -m 0755 ../bin/kurrent /usr/local/bin/kurrent
-kurrent init                   # 首次部署：同时安装管理凭据到 ~/.kurrent
+sudo kurrent init --system     # 首次系统部署：同时安装管理凭据到 ~/.kurrent
 kurrent credentials install    # 后续轮换时刷新快照
 ```
 
@@ -32,7 +32,7 @@ kurrent credentials install    # 后续轮换时刷新快照
 
 ### 一次性凭据交换
 
-交换目录 `<state>/control-plane/bootstrap`（0700，部署用户所有）挂载为容器的 `/app/bootstrap`：
+交换目录 `<state>/control-plane/bootstrap`（0700，部署进程用户所有；系统部署为 root）挂载为容器的 `/app/bootstrap`：
 
 1. `init` 写入 `request`。
 2. 控制面在 PKI 与 `admin.conf` 就绪后，把 `admin.conf` 及其引用的服务端 CA、admin 证书与私钥复制进 `pki/`，改写为包内相对路径，按 0700/0600 落盘并把属主对齐交换目录，最后写入含逐文件 SHA-256 的 `ready`，再删除 `request`。
@@ -72,22 +72,22 @@ kurrent [--credentials PATH] [--server URL] [--token T] <group> <verb> [args]
 ```bash
 kurrent config print init-defaults > control_plane/kurrent.yaml
 $EDITOR control_plane/kurrent.yaml
-kurrent config validate
-kurrent init
-kurrent config status
+sudo kurrent config validate
+sudo kurrent init --system
+sudo kurrent config status
 ```
 
 `init` 的行为：
 
 - 预检 Docker/Compose v2、WebUI 构建产物、状态根与 `~/.kurrent` 的属主与可写性；
 - 构建校验镜像并全量校验声明，失败不写盘；
-- 在状态根（默认 `~/.local/state/kurrent`）建立目录并种下 compose 挂载点，写入部署记录 `bootstrapping`；容器以 root 写入的文件属主对齐所在目录，宿主侧备份与迁移不需要 `sudo`；
+- 在系统状态根 `/var/lib/kurrent`（root 0700）建立目录并种下 compose 挂载点，写入部署记录 `<state>/deployment.yaml` 为 `bootstrapping`；`--system` 同时把声明安装到 `/etc/kurrent/kurrent.yaml`；
 - 以固定项目名 `kurrent` 启动、重启控制面并等待 `/healthz`；启动失败回滚上一份声明并恢复运行；
 - 等待一次性凭据交换，校验后安装到 `~/.kurrent`，以安装副本完成 mTLS `GET /whoami` 自检；
 - 交换包消费后重启 dnsmasq 并核验其保持运行，部署记录转 `ready`；
 - 幂等：修改声明后重跑即生效；移动仓库后重跑按记录复用状态根并重建容器。
 
-`--config` 可指向其他声明文件，将其应用为控制面配置；`--state-dir` 指定状态根；`--adopt-state` 把仓库内旧状态迁移到状态根（先停旧编排、逐文件校验复制，成功后删除旧副本）。
+`--config` 可指向其他声明文件，将其应用为控制面配置；`--state-dir` 指定状态根；`--system` 使用 `/var/lib/kurrent` 与 `/etc/kurrent`（要求 root）；`--adopt-state` 把仓库内旧状态迁移到状态根（先停旧编排、逐文件校验复制，成功后删除旧副本）。非 root 的实验部署必须显式给出 `--state-dir`，状态根位于家目录时还需 `--allow-home-state`。
 
 ## 节点加入
 
@@ -108,7 +108,7 @@ join 首次执行把身份写入节点状态根下的 `storager/state/agent.id`�
 `join` 的行为：
 
 - `storager/kurrent.yaml` 缺失时按模板生成，已存在时读入并同步控制面地址；
-- 在节点状态根（默认 `~/.local/state/kurrent`）下建立 `storager/{state,bootstrap,pki,logs,certs}`，写入身份 `state/agent.id` 与引导凭据 `bootstrap/agent.token`（0600）；
+- 在节点状态根（缺省 `/var/lib/kurrent`，root；非 root 必须显式给出 `--state-dir`）下建立 `storager/{state,bootstrap,pki,logs,certs}`，写入身份 `state/agent.id` 与引导凭据 `bootstrap/agent.token`（0600）；
 - 解析控制面信任锚并复制为 `certs/cp-ca.crt`：`--cp-ca` ＞ 同机控制面状态根中的 `control-plane/state/certs/server.crt` ＞ 已有节点副本；
 - 以 `diskDir`、节点状态根与信任锚注入 compose 变量，以固定项目名 `kurrent-storage` 收敛启动 Agent；
 - nvmet 后端预检内核模块、configfs 与 `tlshd >= 1.5.0`，未就绪时指路 `storager/nvmeof/host-prepare.sh`；
@@ -175,7 +175,7 @@ kurrent cert components
 kurrent cert revoke-component 3f2a9c1d8b7e
 ```
 
-私钥只在本地生成，CSR 上送，私钥永不上传。`issue` 要求 CN 已在 `<state>/control-plane/state/users.yml` 登记。吊销会重签 CRL、reload nginx，并使该证书上的会话失效。组件吊销同时删除该节点的 bootstrap token；恢复时重新签发 token 并重跑 `join`。
+私钥只在本地生成，CSR 上送，私钥永不上传。`issue` 要求 CN 已在 `<state>/control-plane/state/kurrent.db 的 users 表` 登记。吊销会重签 CRL、reload nginx，并使该证书上的会话失效。组件吊销同时删除该节点的 bootstrap token；恢复时重新签发 token 并重跑 `join`。
 
 ## NVMe-oF 凭据
 

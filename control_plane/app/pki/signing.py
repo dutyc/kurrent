@@ -54,7 +54,7 @@ def _sign_csr(ca_cert, ca_key, csr_pem: bytes, usage: str,
               sans: list[str] | None, days: int, *, subject_cn: str) -> bytes:
     """校验 CSR 并按签发 profile 重建 subject（只保留 CN）。
 
-    CSR 的 subject 不参与签发：组件不能通过自报 O/OU 改变身份；组只来自 users.yml。
+    CSR 的 subject 不参与签发：组件不能通过自报 O/OU 改变身份；组只来自 users 表。
     usage = clientAuth | serverAuth；SAN 仅 serverAuth 使用。
     """
     if not subject_cn:

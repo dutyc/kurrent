@@ -3,9 +3,9 @@
 The CLI runs the same schema inside the component images and keeps no local field allowlist. Validation completes before anything is written, so a failure changes no files and starts no containers.
 
 ```bash
-kurrent config validate              # Control-plane declaration
-kurrent config validate --node       # Node declaration
-kurrent config show                  # Effective declaration with defaults injected
+sudo kurrent config validate              # Control-plane declaration
+sudo kurrent config validate --node       # Node declaration
+sudo kurrent config show                  # Effective declaration with defaults injected
 ```
 
 ## Validation Rules
@@ -21,12 +21,12 @@ kurrent config show                  # Effective declaration with defaults injec
 ## Applying to the Control Plane
 
 ```bash
-kurrent init
+sudo kurrent init --system
 ```
 
 1. build the validation image (internal step);
 2. validate the declaration with the runtime schema inside the image;
-3. apply the declaration to `control_plane/kurrent.yaml`;
+3. apply the declaration to `control_plane/kurrent.yaml`, then to `/etc/kurrent/kurrent.yaml` for system deployments;
 4. start or recreate containers and restart the control plane;
 5. wait for `/healthz`; a failed startup derivation returns 503;
 6. confirm dnsmasq stays running.
@@ -36,7 +36,7 @@ On any failure: validation failures write nothing; startup failures restore the 
 ## Applying to a Storage Node
 
 ```bash
-kurrent join <cp-url> [--token <token>]
+sudo kurrent join <cp-url> [--token <token>]
 ```
 
 1. read or generate the node declaration;

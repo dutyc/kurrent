@@ -18,7 +18,9 @@ from control_plane.app import pki
 from control_plane.app.auth import sessions
 from control_plane.app.auth.auth import Identity
 from control_plane.app.core.config import settings
+from control_plane.app.storage import users as users_store
 from control_plane.app.pki import routes as certs_mod
+from db_helpers import audit_text
 
 
 @pytest.fixture(autouse=True)
@@ -28,15 +30,8 @@ def _stub_reload(monkeypatch):
 
 
 def _register_user(cn: str, groups: list[str] | None = None) -> None:
-    """把 CN 写进 users.yml（签发前置条件：证书只承载 CN，组来自该文件）。"""
-    try:
-        doc = yaml.safe_load(settings.users_file.read_text(encoding="utf-8")) or {}
-    except OSError:
-        doc = {}
-    if not isinstance(doc, dict):
-        doc = {}
-    doc.setdefault("users", {})[cn] = {"groups": groups or ["viewer"]}
-    settings.users_file.write_text(yaml.safe_dump(doc, allow_unicode=True), encoding="utf-8")
+    """把 CN 写进用户表（签发前置条件：证书只承载 CN，组来自用户目录）。"""
+    users_store.upsert(cn, groups or ["viewer"])
 
 
 def _csr(cn: str, *, orgs: list[str] | None = None) -> tuple[rsa.RSAPrivateKey, str]:
@@ -111,7 +106,7 @@ def test_periodic_refresh_failure_alarms(monkeypatch):
     with pytest.raises(RuntimeError):
         maintenance.refresh_crl_once()
     events = [json.loads(line) for line in
-              settings.audit_file.read_text(encoding="utf-8").splitlines() if line.strip()]
+              audit_text().splitlines() if line.strip()]
     assert any(e.get("alarm") == "crl_refresh_failed" for e in events)
 
 
@@ -122,7 +117,7 @@ def test_admin_cert_is_registered(client):
     assert admin["serial"]
     assert len(admin["fingerprint"]) == 64
     assert admin["revoked_at"] == ""
-    assert admin["groups"] == ["admin"]  # 组来自 users.yml，证书只承载 CN
+    assert admin["groups"] == ["admin"]  # 组来自 SQLite users 表，证书只承载 CN
     assert "token_secret_hash" not in admin
 
 
@@ -261,7 +256,7 @@ def test_issue_user_cert_signs_csr_and_registers(client):
 def test_issue_requires_registered_user(client):
     res = client.post("/pki/users/ghost-certs", json={})
     assert res.status_code == 400
-    assert "users.yml" in res.json()["detail"]
+    assert "users table" in res.json()["detail"]
 
 
 def test_issue_requires_csr(client):

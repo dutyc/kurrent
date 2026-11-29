@@ -10,8 +10,13 @@ from typing import Any
 from fastapi import HTTPException
 
 from .client import AgentAPIError
-from ..core.stores import agents, devices, dnsmasq
+from .registry import registry as agents
+from ..boot.dnsmasq import DnsmasqHosts
+from ..core.config import settings
 from ..core.utils import find_disk_by_tag, worker_disks
+from ..storage import devices as devices_repo
+
+dnsmasq = DnsmasqHosts(settings.dnsmasq_hosts_file)
 
 
 # menu.ipxe 主菜单中可手工选择的 item ID；boot-os 由默认盘推导，不在校验集合内
@@ -155,8 +160,7 @@ def _readiness_for(bound_device: str | None, has_disk: bool) -> str:
 
 def _bound_device_mac_for(worker_id: str) -> str | None:
     """反查绑定到该 worker 的设备 mac（设备台账权威面）。"""
-    data = devices.load()
-    for mac, dev in data["devices"].items():
+    for mac, dev in devices_repo.load().items():
         if dev.get("bound_worker_id") == worker_id:
             return mac
     return None

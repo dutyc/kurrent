@@ -51,7 +51,7 @@ nonce 的作用是防重放：它只用一次，旧的 quote 无法拿来冒充�
 | `pcr_mismatch` | PCR 摘要与基线不符 | `/boot-vars`（留待批） |
 | `missing_mac` | 强制模式下未携带 MAC | `/boot-vars` |
 
-设备侧看不到原因码：被拒绝时 `/boot-vars` 返回空脚本，设备没有可用变量。原因码写入审计 `state/audit.jsonl`，并记录为设备的 `attestation.last_reason`（由 `GET /devices` 返回，WebUI 设备详情显示证明状态与基线）。排障入口在管理员一侧，不向设备泄露判断细节。
+设备侧看不到原因码：被拒绝时 `/boot-vars` 返回空脚本，设备没有可用变量。原因码写入审计 `state/kurrent.db 的 auth_audit 表`，并记录为设备的 `attestation.last_reason`（由 `GET /devices` 返回，WebUI 设备详情显示证明状态与基线）。排障入口在管理员一侧，不向设备泄露判断细节。
 
 ## 边界
 

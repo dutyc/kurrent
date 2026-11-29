@@ -21,7 +21,7 @@
 git clone https://github.com/dutyc/kurrent && cd kurrent
 ```
 
-同机部署共用一个状态根；默认 `~/.local/state/kurrent`，备份见[日常运维](../tasks/operations.md#备份与恢复)。
+同机部署共用一个系统状态根 `/var/lib/kurrent`（root 0700），部署记录为 `<state>/deployment.yaml`；备份见[日常运维](../tasks/operations.md#备份与恢复)。
 
 ### 网络
 
@@ -95,16 +95,16 @@ spec:
 ```
 
 ```bash
-kurrent config validate && kurrent config show
+sudo kurrent config validate && sudo kurrent config show
 ```
 
 ### 1.2 启动
 
-WebUI 需要先构建出静态产物，再由 `kurrent init` 一并拉起：
+WebUI 需要先构建出静态产物，再由 `kurrent init --system` 一并拉起；系统部署同时把仓库内声明安装到 `/etc/kurrent/kurrent.yaml`：
 
 ```bash
 (cd webui/app && npm ci && npm run build && test -f dist/index.html)
-kurrent init
+sudo kurrent init --system
 ```
 
 启动失败会自动回滚到上一份声明；凭据交换失败时重跑即可续做。完整流程见[CLI 参考](../reference/cli.md#控制面初始化)。
@@ -112,22 +112,22 @@ kurrent init
 ### 1.3 验证
 
 ```bash
-STATE=${KURRENT_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/kurrent}
+STATE=/var/lib/kurrent
 curl -k https://127.0.0.1/healthz
 curl -ks https://127.0.0.1/ | grep -q '<div id="root">'
-kurrent config status
+sudo kurrent config status
 ```
 
 浏览器打开 `https://<控制面管理地址>/`，用 `kurrent token create --usage admin` 签发的 token 登录；浏览器 mTLS 导入见[日常运维](../tasks/operations.md#管理入口)。
 
-CLI 凭据由 `kurrent init` 安装；轮换后重跑 `kurrent init` 或 `kurrent credentials install`。
+CLI 凭据由 `kurrent init` 安装到执行用户的主目录（系统部署为 `/root/.kurrent`）；普通管理员可把 `admin.conf` 复制到自己的 `~/.kurrent/` 后使用，轮换后重新执行 `kurrent init --system` 或 `kurrent credentials install`。
 
 后续步骤的 API 调用沿用下面这个辅助函数：
 
 ```bash
-STATE=${KURRENT_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/kurrent}
+STATE=/var/lib/kurrent
 P=$STATE/control-plane/state
-api() { curl -sS --cert "$P/pki/users/admin/client.crt" --key "$P/pki/users/admin/client.key" \
+api() { sudo curl -sS --cert "$P/pki/users/admin/client.crt" --key "$P/pki/users/admin/client.key" \
   --cacert "$STATE/control-plane/state/certs/server.crt" "https://<控制面管理地址>/api/cp$1" "${@:2}"; }
 ```
 
@@ -146,7 +146,7 @@ sudo kurrent host check
 存储节点加入时需要一个一次性 token：
 
 ```bash
-kurrent token create --agent-id 3f2a9c1d8b7e --cp-url https://192.168.1.10
+sudo kurrent token create --agent-id 3f2a9c1d8b7e --cp-url https://192.168.1.10
 ```
 
 - `--agent-id` 为 12 位小写 hex；省略时由控制面分配。
@@ -186,14 +186,14 @@ spec:
 ### 2.2 加入
 
 ```bash
-kurrent join https://192.168.1.10 --token <token> --agent-id 3f2a9c1d8b7e
+sudo kurrent join https://192.168.1.10 --token <token> --agent-id 3f2a9c1d8b7e
 ```
 
-分机部署首次加入时，节点还没有控制面的信任锚，需要先把控制面服务器证书复制到节点。`<state>` 换成控制面的实际状态根（默认 `~/.local/state/kurrent`），远端路径用绝对路径：
+分机部署首次加入时，节点还没有控制面的信任锚，需要先把控制面服务器证书复制到节点。`<state>` 换成控制面的实际状态根（系统部署为 `/var/lib/kurrent`），远端路径用绝对路径：
 
 ```bash
-scp admin@192.168.1.10:/home/admin/.local/state/kurrent/control-plane/state/certs/server.crt /tmp/cp-ca.crt
-kurrent join https://192.168.1.10 --token <token> --agent-id 3f2a9c1d8b7e --cp-ca /tmp/cp-ca.crt
+ssh admin@192.168.1.10 'sudo cat /var/lib/kurrent/control-plane/state/certs/server.crt' > /tmp/cp-ca.crt
+sudo kurrent join https://192.168.1.10 --token <token> --agent-id 3f2a9c1d8b7e --cp-ca /tmp/cp-ca.crt
 ```
 
 校验失败不写盘，重跑幂等；流程见[CLI 参考](../reference/cli.md#节点加入)。
@@ -208,7 +208,7 @@ docker exec kurrent-nvmet-host python /app/healthcheck.py; echo $?
 预期看到 `pki: client cert ok`，healthcheck 返回 0。再从控制面确认节点健康：
 
 ```bash
-kurrent agents list    # HEALTH=ok
+sudo kurrent agents list    # HEALTH=ok
 ```
 
 注意 `advertiseUrl`（控制面 → 4840）与 `storager_ip`（设备 → 4421）是两个地址；数据面走独立网段时，后者在 WebUI Agents 详情设置。

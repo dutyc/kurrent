@@ -1,5 +1,5 @@
 # 部署项目名固定，与仓库目录名解耦（移动/改名 checkout 不改变部署身份）。
-# 运行时状态不在仓库内：KURRENT_STATE_DIR 指向状态根（默认 ~/.local/state/kurrent），
+# 运行时状态不在仓库内：KURRENT_STATE_DIR 指向状态根（系统部署为 /var/lib/kurrent），
 # 由 kurrent init 创建/迁移并通过进程环境注入。
 name: kurrent
 
@@ -56,10 +56,10 @@ services:
       # 管理面唯一通道：控制面监听 cp.sock，nginx 是唯一挂载该卷的对端。
       # reload 哨兵（nginx.reload/nginx.ack）也走该卷：控制面不持任何容器运行时权限。
       - kurrent-run:/run/kurrent
-      # 声明式配置（只读）：spec.networking 是 dnsmasq.conf 的权威来源
-      - ./control_plane/kurrent.yaml:/etc/kurrent/kurrent.yaml:ro
+      # 声明式配置（只读）：spec.networking 是 dnsmasq.conf 的权威来源；
+      # KURRENT_CONFIG_FILE 由 kurrent init/deployment show 注入（系统部署为 /etc/kurrent/kurrent.yaml）
+      - ${KURRENT_CONFIG_FILE:?run kurrent init to install the control-plane declaration}:/etc/kurrent/kurrent.yaml:ro
       # 运行时状态与派生台账都在仓库之外的状态根（挂载源为绝对路径）
-      - ${KURRENT_STATE_DIR:?run kurrent init (or export KURRENT_STATE_DIR) to provide the state root}/control-plane/config/agents.yml:/app/config/agents.yml
       - ${KURRENT_STATE_DIR:?run kurrent init (or export KURRENT_STATE_DIR) to provide the state root}/control-plane/state:/app/state
       - ${KURRENT_STATE_DIR:?run kurrent init (or export KURRENT_STATE_DIR) to provide the state root}/control-plane/bootstrap:/app/bootstrap
       - /etc/localtime:/etc/localtime:ro

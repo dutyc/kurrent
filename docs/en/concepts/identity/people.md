@@ -25,7 +25,7 @@ kurrent cert keygen alice --out ./certs
 kurrent cert issue alice --csr ./certs/alice.csr
 ```
 
-The control plane receives only the CSR. The CN must already exist in `state/users.yml`; groups also come from that file.
+The control plane receives only the CSR. The CN must already exist in `the users table in state/kurrent.db`; groups also come from that file.
 
 Revocation can target one certificate (by serial) or all certificates for a user. The CRL is re-signed and nginx reloaded, so the next TLS handshake is rejected. Revocation also removes that user's sessions.
 

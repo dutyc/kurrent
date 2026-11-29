@@ -5,7 +5,7 @@
 // 引导交换发布管理凭据 → 安装到 ~/.kurrent → mTLS 自检通过。任一步失败返回
 // 非零；声明校验失败回滚声明，引导失败保留交换包并让重跑可续。
 // 运行时状态不再放在仓库内：移动/改名仓库只改变代码位置，部署身份由部署记录
-// （~/.kurrent/deployment.yaml）与固定项目名维持。
+// （<state>/deployment.yaml）与固定项目名维持。
 package command
 
 import (
@@ -32,6 +32,8 @@ var initSpec = cmdSpec{
 		{name: "config", kind: flagString},
 		{name: "dir", kind: flagString},
 		{name: "state-dir", kind: flagString},
+		{name: "system", kind: flagBool},
+		{name: "allow-home-state", kind: flagBool},
 		{name: "adopt-state", kind: flagBool},
 	},
 	maxPos: 0,
@@ -47,7 +49,7 @@ func cmdInit(args []string) {
 			cli.UsageError(initUsage, fmt.Errorf("--%s must not be empty", flag))
 		}
 	}
-	dir, err := resolveControlPlaneDir(p.opt("dir", ""))
+	dir, err := resolveControlPlaneDir(p.opt("dir", ""), p.opt("state-dir", ""))
 	if err != nil {
 		cli.Fatal("%v", err)
 	}
@@ -61,6 +63,8 @@ func cmdInit(args []string) {
 		dir:        dir,
 		configFile: configFile,
 		stateDir:   p.opt("state-dir", ""),
+		system:     p.bool("system"),
+		allowHome:  p.bool("allow-home-state"),
 		adoptState: p.bool("adopt-state"),
 	}); err != nil {
 		cli.Fatal("%v", err)
@@ -70,14 +74,16 @@ func cmdInit(args []string) {
 type initOpts struct {
 	dir        string        // control_plane 目录
 	configFile string        // 控制面声明文件（缺省 <dir>/kurrent.yaml；其他路径 = 应用为控制面配置）
-	stateDir   string        // 状态根（缺省：KURRENT_STATE_DIR → 部署记录 → ~/.local/state/kurrent）
+	stateDir   string        // 状态根（缺省：KURRENT_STATE_DIR ＞ /var/lib/kurrent；--system 要求 root）
+	system     bool          // 系统部署：声明写入 /etc/kurrent/kurrent.yaml
+	allowHome  bool          // 允许状态根位于用户主目录（一次性实验部署）
 	adoptState bool          // 迁移仓库内旧布局
 	healthWait time.Duration // 收敛时等待控制面 /healthz 的超时（0 = 默认 30s；测试注入缩短）
 }
 
 // resolveControlPlaneDir 定位 control_plane 目录：--dir 优先（也接受仓库根）；否则
 // 部署记录指向的仓库；否则 cwd 下 control_plane/；cwd 已是 control_plane 时用 cwd。
-func resolveControlPlaneDir(explicit string) (string, error) {
+func resolveControlPlaneDir(explicit, stateDir string) (string, error) {
 	if explicit != "" {
 		abs, err := filepath.Abs(explicit)
 		if err != nil {
@@ -98,9 +104,11 @@ func resolveControlPlaneDir(explicit string) (string, error) {
 	if fi, err := os.Stat(filepath.Join(cwd, "config")); err == nil && fi.IsDir() {
 		return cwd, nil // 已位于 control_plane 内
 	}
-	if rec, err := deploy.ReadDeploymentRecord(); err == nil && rec != nil {
-		if fsx.IsDir(filepath.Join(rec.RepoRoot, "control_plane")) {
-			return filepath.Join(rec.RepoRoot, "control_plane"), nil
+	if state, err := deploy.ResolveStateRoot(stateDir); err == nil {
+		if rec, err := deploy.ReadDeploymentRecord(state); err == nil && rec != nil {
+			if fsx.IsDir(filepath.Join(rec.RepoRoot, "control_plane")) {
+				return filepath.Join(rec.RepoRoot, "control_plane"), nil
+			}
 		}
 	}
 	return "", fmt.Errorf("control_plane directory not found (run from the repository root or pass --dir)")
@@ -111,11 +119,36 @@ func resolveControlPlaneDir(explicit string) (string, error) {
 // 安装凭据与 mTLS 自检 → dnsmasq 起服核验。声明变化失败时回滚旧文件并恢复上一份
 // 声明的运行态；引导失败保留交换包，重跑可续。
 func initRun(o initOpts) error {
-	q, err := deploy.ResolveDeployment(o.dir, o.stateDir)
+	stateDir := o.stateDir
+	if o.system {
+		if os.Geteuid() != 0 {
+			return fmt.Errorf("--system requires root (it uses %s and %s)", deploy.DefaultStateRoot, deploy.SystemConfigDir)
+		}
+		if flag := strings.TrimSpace(stateDir); flag != "" {
+			abs, err := filepath.Abs(flag)
+			if err != nil || filepath.Clean(abs) != deploy.DefaultStateRoot {
+				return fmt.Errorf("--system uses the fixed state root %s; omit --state-dir", deploy.DefaultStateRoot)
+			}
+		}
+		stateDir = deploy.DefaultStateRoot
+	}
+	q, err := deploy.ResolveDeployment(o.dir, stateDir)
 	if err != nil {
 		return err
 	}
-	target := filepath.Join(o.dir, "kurrent.yaml")
+	if err := deploy.AssertStateRootPlacement(q.StateDir, o.allowHome); err != nil {
+		return err
+	}
+	adopted, err := deploy.AdoptLegacyDeploymentRecord(q.StateDir)
+	if err != nil {
+		return err
+	}
+	if adopted {
+		if q, err = deploy.ResolveDeployment(o.dir, stateDir); err != nil {
+			return err
+		}
+	}
+	target := q.ConfigFile()
 	data, err := os.ReadFile(o.configFile)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -155,6 +188,9 @@ func initRun(o initOpts) error {
 	changed := !hadPrevious || !bytes.Equal(previous, data)
 
 	if o.configFile != target {
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return fmt.Errorf("create %s: %w", filepath.Dir(target), err)
+		}
 		if err := fsx.WriteFileAtomic(target, data, 0o644); err != nil {
 			return fmt.Errorf("apply declaration to %s: %w", target, err)
 		}
@@ -284,7 +320,7 @@ func initRun(o initOpts) error {
 	}
 	fmt.Println("==> kurrent init: done. The control plane is running with the declaration:")
 	fmt.Printf("    state root: %s (outside the repository; move the checkout freely)\n", q.StateDir)
-	fmt.Printf("    deployment record: %s (compose project %s)\n", deploy.DeploymentRecordPath(), project)
+	fmt.Printf("    deployment record: %s (compose project %s)\n", deploy.DeploymentRecordPath(q.StateDir), project)
 	fmt.Printf("    management credentials: %s (mTLS; re-run kurrent init after rotation)\n", credentialsPath)
 	fmt.Printf("    live server-side credential: %s\n", paths.AdminConf)
 	fmt.Println("    WebUI: https://<host>/ (the only entry on 443); the management API listens only on a unix socket (no TCP port)")

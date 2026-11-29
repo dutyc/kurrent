@@ -47,17 +47,17 @@ The declaration is the default source; environment variables serve testing and t
 
 ```bash
 vim control_plane/kurrent.yaml
-kurrent config validate
-kurrent init
-kurrent config status
+sudo kurrent config validate
+sudo kurrent init --system
+sudo kurrent config status
 ```
 
 On a node:
 
 ```bash
 vim storager/kurrent.yaml
-kurrent config validate --node
-kurrent join <cp-url>
+sudo kurrent config validate --node
+sudo kurrent join <cp-url>
 ```
 
 ## What's next

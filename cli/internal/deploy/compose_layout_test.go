@@ -84,11 +84,13 @@ func TestRootComposePinsProjectAndStateRoot(t *testing.T) {
 			if strings.Contains(source, "KURRENT_STATE_DIR") || strings.Contains(source, "KURRENT_NODE_STATE_DIR") || strings.Contains(source, "KURRENT_CP_CA_FILE") {
 				stateMounts++
 			}
-			if strings.Contains(volume, "/app/state") || strings.Contains(volume, "/app/bootstrap") ||
-				strings.Contains(volume, "/app/config/agents.yml") || strings.Contains(volume, "/app/dnsmasq") {
+			if strings.Contains(volume, "/app/state") || strings.Contains(volume, "/app/bootstrap") || strings.Contains(volume, "/app/dnsmasq") {
 				if !strings.Contains(source, "${KURRENT_STATE_DIR") {
 					t.Errorf("%s state mount is not sourced from KURRENT_STATE_DIR: %s", service, volume)
 				}
+			}
+			if strings.Contains(volume, "/etc/kurrent/kurrent.yaml") && !strings.Contains(source, "${KURRENT_CONFIG_FILE") {
+				t.Errorf("%s declaration mount is not sourced from KURRENT_CONFIG_FILE: %s", service, volume)
 			}
 		}
 	}
