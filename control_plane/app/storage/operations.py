@@ -4,6 +4,7 @@ import contextvars
 import datetime as _dt
 import json
 
+from . import retention
 from .tx import tx
 
 # 当前请求身份（认证器链写入）：record 自动附加 actor，无认证上下文记空。
@@ -38,6 +39,8 @@ def record(op: str, status: str, conn=None, **extra) -> dict:
             ),
         )
         entry["id"] = int(cursor.lastrowid)
+    if conn is None:
+        retention.note_insert()
     return entry
 
 

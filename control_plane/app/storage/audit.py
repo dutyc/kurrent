@@ -3,6 +3,7 @@
 import datetime as _dt
 import json
 
+from . import retention
 from .tx import tx
 
 
@@ -41,6 +42,8 @@ def emit(event: str, *, principal_class: str = "", principal: str = "",
                 json.dumps(payload, ensure_ascii=False, sort_keys=True),
             ),
         )
+    if conn is None:
+        retention.note_insert()
     return doc
 
 

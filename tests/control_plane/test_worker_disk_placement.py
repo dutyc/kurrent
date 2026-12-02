@@ -304,3 +304,26 @@ class TestSingleDiskPlacement:
             "disk_agent": "a1b2c3d4e5f6",
         }, headers=auth_headers)
         assert res.status_code == 201, res.text
+
+
+class TestBaseNqnValidation:
+    def test_invalid_base_nqn_excluded_from_placement(self, client, auth_headers, fake_agents):
+        """节点自报的 base_nqn 不合格式 → 不能进入放置，也不得拼进盘 NQN。"""
+        register(client, auth_headers, fake_agents, "a1b2c3d4e5f6",
+                 AgentSpec(caps={"base_nqn": "nqn.2026-07.com.test:injected",
+                                 "cd": False, "backend": "stgt"}))
+        make_workers(client, auth_headers, ["w-01"])
+        res = batch(client, auth_headers, workers=["w-01"])
+        assert res.status_code == 503
+        assert "invalid base_nqn" in res.text
+        assert client.get("/workers/w-01", headers=auth_headers).json()["disks"] == []
+
+    def test_invalid_base_nqn_rejected_for_explicit_agent(self, client, auth_headers, fake_agents):
+        register(client, auth_headers, fake_agents, "a1b2c3d4e5f6",
+                 AgentSpec(caps={"base_nqn": "evil", "cd": False, "backend": "stgt"}))
+        make_workers(client, auth_headers, ["w-01"])
+        res = batch(client, auth_headers, targets=[{"worker_id": "w-01", "agent": "a1b2c3d4e5f6"}])
+        body = res.json()
+        assert body["succeeded"] == []
+        assert "invalid base_nqn" in str(body["failed"])
+        assert client.get("/workers/w-01", headers=auth_headers).json()["disks"] == []

@@ -139,7 +139,7 @@ def issue_bootstrap_token(pki_dir: Path, agent_id: str = "", component: str = "a
         max_uses = 0  # 管理 token 不按次数消耗
 
     token_id = secrets.token_hex(3)
-    token_secret = secrets.token_hex(8)
+    token_secret = secrets.token_hex(16)
     now = _dt.datetime.now(_dt.timezone.utc)
     entry = {
         "component": component,

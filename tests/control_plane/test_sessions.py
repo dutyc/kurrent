@@ -158,3 +158,14 @@ class TestSessionRenewal:
         res = client.get("/whoami", headers=cookie)
         assert res.status_code == 200
         assert auth_mod.SESSION_COOKIE not in res.headers.get("set-cookie", "")
+
+
+class TestTokenRevocation:
+    def test_revoking_token_reclaims_derived_sessions(self, client, secure):
+        """token 吊销必须连坐它换出的会话；否则会话活到 TTL。"""
+        token = _admin_token()
+        cookie = _login(client, token)
+        token_id = token.split(".", 1)[0]
+        res = client.delete(f"/pki/tokens/{token_id}", headers=_cert())
+        assert res.status_code == 200
+        assert client.get("/whoami", headers=cookie).status_code == 401

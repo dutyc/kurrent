@@ -29,6 +29,7 @@ from .boot import routes_assets
 from .boot.dnsmasq import DnsmasqHosts
 from .core import (config, maintenance, runtime_status, utils)
 from .storage import db as storage_db
+from .storage import retention
 from .storage import devices as device_rows, workers as worker_rows
 from .fleet import credentials as worker_credentials
 from .fleet import routes_agents as agents
@@ -92,6 +93,13 @@ for _route in app.routes:
 
 # 状态库初始化：建表（幂等）；此后所有台账/会话/审计都走 SQLite
 storage_db.initialize()
+
+# 审计表滚动窗口：启动时先裁一次（行数 + 时间），重启后磁盘上界立即生效
+try:
+    retention.prune_all()
+except Exception as exc:
+    log.exception("retention: startup prune failed")
+    audit.alarm("audit_retention_failed", detail=str(exc), route="startup")
 
 # dhcp-hosts.conf 是台账的投影：启动时按 devices/workers 全量重建（丢失或漂移自愈）
 try:

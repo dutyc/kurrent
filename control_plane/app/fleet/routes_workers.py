@@ -319,48 +319,50 @@ def delete_worker(
     ignore_missing_target: bool = Query(False, description="Ignore 404 from Agent while deleting LUNs."),
 ):
     worker_id = canonical_id(worker_id)
-    if workers_repo.get(worker_id) is None:
+    record_ = workers_repo.get(worker_id)
+    if record_ is None:
         raise HTTPException(404, f"worker not found: {worker_id}")
 
     client_ip = client_host(request)
     record("delete_worker", "started", worker_id=worker_id, client=client_ip, delete_disk=delete_disk)
 
     try:
+        # 网络步骤先做、且在台账事务之外：Agent 超时不能占着 SQLite 写锁
+        # 吊销凭据推送（删盘前）：Agent 移除该 worker 的 hosts 登记并清缓存
+        _push_credentials(worker_id, secret=None)
+
+        if record_.get("cd"):
+            _delete_target(record_["cd"], delete_file=False, ignore_missing=ignore_missing_target)
+            record("agent.delete_cd", "ok", worker_id=worker_id, agent=record_["cd"]["agent"], iqn=record_["cd"]["iqn"])
+        for disk in worker_disks(record_):
+            _delete_target(disk, delete_file=delete_disk, ignore_missing=ignore_missing_target)
+            record("agent.delete_disk", "ok", worker_id=worker_id, agent=disk["agent"], iqn=disk["iqn"], delete_file=delete_disk)
+
+        # 台账只做原子删除：解绑设备与清凭据与删 worker 同事务，网络副作用不再包裹
         with tx() as conn:
-            record_ = workers_repo.get(worker_id, conn)
-            if not record_:
+            if workers_repo.get(worker_id, conn) is None:
                 raise HTTPException(404, f"worker not found: {worker_id}")
 
-            # 吊销凭据推送（删盘前）：Agent 移除该 worker 的 hosts 登记并清缓存
-            _push_credentials(worker_id, secret=None)
-
-            # 联动解绑设备（设备回池，不吊销）：解绑落库与删除同事务
             devs = {"devices": devices_repo.load(conn)}
             unbound = _unbind_worker_devices(devs, worker_id)
             for mac in unbound:
                 devices_repo.upsert(devs["devices"][mac], conn)
-
-            if record_.get("cd"):
-                _delete_target(record_["cd"], delete_file=False, ignore_missing=ignore_missing_target)
-                record("agent.delete_cd", "ok", worker_id=worker_id, agent=record_["cd"]["agent"], iqn=record_["cd"]["iqn"])
-            for disk in worker_disks(record_):
-                _delete_target(disk, delete_file=delete_disk, ignore_missing=ignore_missing_target)
-                record("agent.delete_disk", "ok", worker_id=worker_id, agent=disk["agent"], iqn=disk["iqn"], delete_file=delete_disk)
 
             hostname = record_["hostname"]
             # 先清凭据（含 audit 留痕）再删 worker：删行会触发凭据表 CASCADE
             _forget_worker_credentials(worker_id)
             workers_repo.delete(worker_id, conn)
             record("workers.delete", "ok", worker_id=worker_id)
-            for mac in unbound:
-                record("device.unbind", "ok", mac=mac, worker_id=worker_id,
-                       reason="worker.delete", client=client_ip)
 
-            removed = dnsmasq.remove_hostname(hostname)
-            record("dnsmasq.hosts.delete", "ok", worker_id=worker_id, hostname=hostname, removed=removed)
+        for mac in unbound:
+            record("device.unbind", "ok", mac=mac, worker_id=worker_id,
+                   reason="worker.delete", client=client_ip)
 
-            record("delete_worker", "succeeded", worker_id=worker_id, client=client_ip)
-            return {"deleted": worker_id, "delete_disk": delete_disk, "dnsmasq_removed": removed}
+        removed = dnsmasq.remove_hostname(hostname)
+        record("dnsmasq.hosts.delete", "ok", worker_id=worker_id, hostname=hostname, removed=removed)
+
+        record("delete_worker", "succeeded", worker_id=worker_id, client=client_ip)
+        return {"deleted": worker_id, "delete_disk": delete_disk, "dnsmasq_removed": removed}
     except AgentAPIError as exc:
         record("delete_worker", "failed", worker_id=worker_id, client=client_ip, error=exc.detail)
         raise HTTPException(exc.status_code, {"agent": exc.agent_id, "error": exc.detail}) from exc

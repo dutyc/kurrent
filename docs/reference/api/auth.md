@@ -36,7 +36,7 @@ nginx 按证书 issuer 判定 human / component 并透传 `X-Client-Class`。控
 
 端点主体类：引导链端点（`/boot-vars`、`/devices/report`、`/devices/challenge`）为 `anonymous`；`POST /enroll` 接受 `anonymous`（Bearer 引导 token）与 `automation`；`POST /enroll/renew` 仅接受 `component`。
 
-**审计**：每请求写一条 `state/kurrent.db 的 auth_audit 表`（`event` / `principal_class` / `principal` / `issuer` / `serial` / `fingerprint_sha256` / `route` / `decision` / `reason` / `request_id` / `client_ip`），响应头返回 `X-Request-Id`；不记录 secret、token 明文、私钥与 PSK。审计写入失败时请求返回 `503`（fail-closed）。
+**审计**：每请求写一条 `state/kurrent.db 的 auth_audit 表`（`event` / `principal_class` / `principal` / `issuer` / `serial` / `fingerprint_sha256` / `route` / `decision` / `reason` / `request_id` / `client_ip`），响应头返回 `X-Request-Id`；不记录 secret、token 明文、私钥与 PSK。审计写入失败时请求返回 `503`（fail-closed）。审计表按 50 万行 / 365 天滚动保留（先到先裁，可用 `KURRENT_CP_AUDIT_MAX_ROWS` / `KURRENT_CP_AUDIT_RETENTION_DAYS` 调整），裁剪不影响写入的 fail-closed 语义。
 
 告警以 `event=alarm` 事件写入同一文件，覆盖：
 

@@ -16,6 +16,8 @@
 
 import logging
 
+from urllib.parse import urlsplit
+
 from fastapi import Header, HTTPException, Request
 from pydantic import BaseModel, field_validator
 
@@ -37,7 +39,6 @@ class EnrollReq(BaseModel):
     component: str  # agent | nvmet-host
     csr_client: str  # PEM，CN = <prefix>-<agent_id>
     csr_serving: str  # PEM，CN 同上；签发 serving cert 用
-    serving_sans: list[str] = []
     base_url: str = ""  # 控制面可达地址；agent 首次引导时上报，自动登记写入
     capabilities: dict = {}  # agent 上报自身能力（backend/cd），自动登记推导角色/标签；旧 agent 可缺省
 
@@ -49,8 +50,31 @@ class EnrollReq(BaseModel):
         return value
 
 
+def _base_url_host(base_url: str) -> str:
+    """校验控制面可达地址并取其主机名；空串表示未上报（无 SAN）。"""
+    base_url = (base_url or "").strip()
+    if not base_url:
+        return ""
+    parts = urlsplit(base_url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise HTTPException(400, "base_url must be an absolute http(s) URL")
+    return parts.hostname
+
+
+def _serving_sans(component: str, base_url_host: str) -> list[str]:
+    """serving 证书 SAN 只由控制面决定，不采信客户端自报列表。
+
+    - nvmet-host：唯一调用方是 agent 的 UDS 客户端，固定以 127.0.0.1 校验服务端；
+    - agent：控制面按台账登记的 base_url 主机名（IP 或 DNS）访问它。
+    """
+    if component == "nvmet-host":
+        return ["127.0.0.1"]
+    return [base_url_host] if base_url_host else []
+
+
 def _issue(agent_id: str, component: str, req: EnrollReq) -> dict:
     """校验在册（agent 组件自动登记）+ 签发，返回 {certificates, ca_crt}。"""
+    base_url_host = _base_url_host(req.base_url) if component == "agent" else ""
     try:
         agents.get(agent_id)  # agents 表 在册校验（两类组件共用）
     except KeyError:
@@ -66,8 +90,6 @@ def _issue(agent_id: str, component: str, req: EnrollReq) -> dict:
         # 后端类型不进 tags：它是节点运行事实，由 /boot-vars 实时查 /capabilities 判定
         # （标签与实况漂移且标签优先，会拼出错误的 iSCSI 连接符）。
         base_url = req.base_url.strip().rstrip("/")
-        if base_url and not base_url.startswith(("http://", "https://")):
-            raise HTTPException(400, "base_url must start with http:// or https://")
         backend = str(req.capabilities.get("backend") or "").strip()
         tags = ("auto", "storage") if backend else ("auto",)
         agents.add(agent_id, base_url, role_disk=True,
@@ -92,10 +114,13 @@ def _issue(agent_id: str, component: str, req: EnrollReq) -> dict:
 
     ca_set = pki.ensure_ca_set(config.settings.pki_dir)
     ca_cert, ca_key = ca_set["nodes"]
+    record = agents.get(agent_id)
+    sans = _serving_sans(
+        component, _base_url_host(record.base_url) if component == "agent" else "")
     try:
         certs = pki.sign_component_certs(
             ca_cert, ca_key, agent_id, component,
-            req.csr_client.encode(), req.csr_serving.encode(), req.serving_sans,
+            req.csr_client.encode(), req.csr_serving.encode(), sans,
             pki_dir=config.settings.pki_dir,
         )
     except ValueError as exc:

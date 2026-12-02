@@ -10,7 +10,7 @@ from pathlib import Path
 import datetime as _dt
 import os
 from .common import CA_CN_PREFIX, CA_DAYS, CA_FILENAME, CA_KEY_FILENAME, CA_KINDS
-from .common import _align_owner, _load_cert, _load_key, ca_dir
+from .common import _align_owner, _load_cert, _load_key, _write_private, ca_dir
 
 log = logging.getLogger("control-plane")
 
@@ -66,15 +66,11 @@ def ensure_ca(pki_dir: Path, kind: str = "nodes") -> tuple:
         .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
         .sign(private_key=key, algorithm=hashes.SHA256())
     )
-    key_path.write_bytes(
-        key.private_bytes(
-            encoding=serialization.Encoding.PEM,
-            format=serialization.PrivateFormat.TraditionalOpenSSL,
-            encryption_algorithm=serialization.NoEncryption(),
-        )
-    )
-    os.chmod(key_path, 0o600)
-    _align_owner(key_path)
+    _write_private(key_path, key.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.TraditionalOpenSSL,
+        encryption_algorithm=serialization.NoEncryption(),
+    ))
     cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
     _align_owner(cert_path)
     log.info("pki: generated %s CA (cn=%s, %d days)", kind, cn, CA_DAYS)

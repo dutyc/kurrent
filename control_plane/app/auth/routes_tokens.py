@@ -17,7 +17,7 @@ from typing import Literal
 from fastapi import Depends, HTTPException, Request
 from pydantic import BaseModel
 
-from . import audit
+from . import audit, sessions
 from ..core import config
 from .. import pki
 from ..auth.auth import authenticate, authorize_request
@@ -110,7 +110,8 @@ def list_tokens():
 def revoke_token(token_id: str, request: Request):
     """吊销（删除）一个 token 条目（无 tombstone）：删除即失效。
 
-    Bearer 校验每请求重读台账（无缓存），吊销后立即 401；「谁在何时吊销了哪个 token」
+    Bearer 校验每请求重读台账（无缓存），吊销后立即 401；由该 token 换出的
+    管理会话一并撤销，否则会话活到 TTL。「谁在何时吊销了哪个 token」
     由操作审计留痕。不存在返回 404。
     """
     token_id = token_id.strip()
@@ -121,7 +122,9 @@ def revoke_token(token_id: str, request: Request):
                    reason="token_not_found", token_id=token_id,
                    request_id=getattr(request.state, "request_id", ""))
         raise HTTPException(404, f"token not found: {token_id}")
-    record("pki.token.revoke", "ok", client=client_host(request), token_id=token_id)
+    sessions_revoked = sessions.revoke_user(f"token:{token_id}")
+    record("pki.token.revoke", "ok", client=client_host(request), token_id=token_id,
+           sessions_revoked=sessions_revoked)
     audit.emit("credential", route="DELETE /pki/tokens/{token_id}", decision="allow",
                reason="token_revoked", token_id=token_id,
                request_id=getattr(request.state, "request_id", ""))

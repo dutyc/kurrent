@@ -239,7 +239,7 @@ PY
 - **请求审计**：`$STATE/control-plane/state/kurrent.db 的 auth_audit 表`；主体、issuer、serial、路由、决策与告警。
 - **告警外投**：`KURRENT_CP_ALARM_WEBHOOK`；`event=alarm` 事件 POST 到外部地址。
 
-审计写入失败时请求返回 503（fail-closed）。告警外投走后台队列，不进入请求路径。
+审计写入失败时请求返回 503（fail-closed）。告警外投走后台队列，不进入请求路径。`auth_audit` 与 `operations` 按 50 万行 / 365 天滚动保留，超出部分按最旧裁剪；告警同时外投，需要长于窗口的取证时使用外投通道。
 
 ## 安全基线
 

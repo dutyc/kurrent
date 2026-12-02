@@ -84,3 +84,14 @@ def _chown_like(path: Path, ref: Path) -> None:
         os.chown(path, st.st_uid, st.st_gid)
     except OSError:
         pass
+
+
+def _write_private(path: Path, data: bytes) -> None:
+    """私钥材料从创建起就是 0600，不留写后 chmod 的宽权限窗口。"""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, data)
+    finally:
+        os.close(fd)
+    os.chmod(path, 0o600)
+    _align_owner(path)

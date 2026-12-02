@@ -14,6 +14,7 @@
 from dataclasses import dataclass, field
 from typing import Any
 
+from ..core.utils import NQN_BASE_RE
 from .client import AgentConfig
 from .registry import AgentRegistry
 
@@ -127,6 +128,8 @@ def _probe(
         return None, f"capabilities unavailable: {exc}"
     if "base_nqn" not in caps:
         return None, "capabilities missing base_nqn"
+    if not NQN_BASE_RE.fullmatch(str(caps.get("base_nqn") or "")):
+        return None, "capabilities report an invalid base_nqn"
     if disk_type == "master":
         try:
             payload = client.list_masters()

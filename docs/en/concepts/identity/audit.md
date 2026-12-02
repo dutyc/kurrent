@@ -2,6 +2,8 @@
 
 Every management request appends one record to the `auth_audit` table in `state/kurrent.db` with principal class, principal, issuer, serial, fingerprint, route, decision, reason and request_id. Secrets and token plaintext are never recorded.
 
+The audit table is a fixed-capacity rolling window: it keeps the most recent 500,000 rows or 365 days, whichever comes first, and drops the oldest records beyond that. Row-cap pruning is amortised into the write path; age pruning runs once a day in the maintenance thread. `auth_audit` and `operations` share the same policy.
+
 If the write fails, the request returns 503 (fail-closed).
 
 ## Alarm Events

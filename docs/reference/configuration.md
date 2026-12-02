@@ -245,8 +245,10 @@ sudo kurrent join https://<control-plane> --token <token> --agent-id <agent_id>
 | `KURRENT_CP_CREDENTIAL_ROTATION_HOURS` | 临时覆盖轮换周期（小时） | 运维与测试 |
 | `KURRENT_CP_CREDENTIAL_RECONCILE_INTERVAL` | 临时覆盖对账周期 | 运维与测试 |
 | `KURRENT_CP_CRL_REFRESH_INTERVAL` | 临时覆盖 CRL 重签周期 | 运维与测试 |
+| `KURRENT_CP_AUDIT_MAX_ROWS` | 审计表保留行数上限（默认 500000，≤0 关闭行数裁剪） | 运维 |
+| `KURRENT_CP_AUDIT_RETENTION_DAYS` | 审计表保留天数上限（默认 365，≤0 关闭时间裁剪） | 运维 |
 
-声明是策略的缺省来源；后台任务的两个环境变量只作临时覆盖。容器内路径与监听地址由 compose 固化，不属于声明。
+声明是策略的缺省来源；后台任务与审计窗口的环境变量只作临时覆盖。容器内路径与监听地址由 compose 固化，不属于声明。
 
 ## 接下来
 

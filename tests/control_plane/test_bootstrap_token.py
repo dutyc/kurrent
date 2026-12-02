@@ -99,3 +99,18 @@ def test_issue_endpoint_reports_quota_and_short_ttl(client, auth_headers):
     bad = client.post("/pki/tokens", json={"agent_id": "0123456789ac", "max_uses": 0},
                       headers=auth_headers)
     assert bad.status_code == 400
+
+
+def test_token_secret_has_128_bits_of_entropy():
+    """secret 为 16 字节随机值（32 hex）；token_id 只是台账索引，不是机密。"""
+    token = _issue()
+    _, _, secret = token.partition(".")
+    assert len(secret) == 32
+    assert all(c in "0123456789abcdef" for c in secret)
+
+
+def test_admin_token_secret_has_128_bits_of_entropy():
+    token = pki.issue_bootstrap_token(settings.pki_dir, usage=["admin"])
+    _, _, secret = token.partition(".")
+    assert len(secret) == 32
+    assert pki.validate_admin_token(settings.pki_dir, token)

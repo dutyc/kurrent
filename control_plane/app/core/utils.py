@@ -23,6 +23,8 @@ OS_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,31}$")
 OS_VERSION_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,31}$")
 OS_TAG_RE = re.compile(r"^[0-9a-f]{12}$")
 HEX_MAC_RE = re.compile(r"^[0-9a-f]{12}$")
+# 节点 NQN 命名空间（spec.agent.nqnBase）：控制面不信任节点自报，建盘前按此校验
+NQN_BASE_RE = re.compile(r"^nqn\.[0-9]{4}-[0-9]{2}\.[A-Za-z0-9][A-Za-z0-9.-]{0,222}$")
 
 
 def align_owner(path: Path, ref: Path | None = None) -> None:
