@@ -241,8 +241,7 @@ class PkiClient:
             "agent_id": self.agent_id,
             "component": self.component,
             "csr_client": _build_csr(key, self.cn, []).decode(),
-            "csr_serving": _build_csr(serving_key, self.cn, ["host.docker.internal", "127.0.0.1"]).decode(),
-            "serving_sans": ["host.docker.internal", "127.0.0.1"],
+            "csr_serving": _build_csr(serving_key, self.cn, []).decode(),
             # 控制面可达地址（声明 spec.agent.advertiseUrl）：控制面自动登记时写入 agents.yml
             "base_url": self.advertise_url,
             # 自身能力摘要（声明 spec.agent.backend → cd 能力）：控制面自动登记推导 role.cd 与标签

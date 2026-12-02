@@ -5,11 +5,16 @@
 nvmet-host 组件凭据：agent enroll 上报 backend=nvmet 时控制面派生随响应下发。
 """
 
+import ipaddress
 import json
 import re
 
 import pytest
 import yaml
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.x509.oid import NameOID
 
 from control_plane.app import pki as pki_mod
 from control_plane.app.core.config import settings
@@ -356,3 +361,78 @@ class TestDeleteAgent:
     def test_missing_404(self, client, auth_headers):
         resp = client.delete("/agents/nope", headers=auth_headers)
         assert resp.status_code == 404
+
+
+def _csr(cn: str) -> str:
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    builder = x509.CertificateSigningRequestBuilder().subject_name(
+        x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn)]))
+    return builder.sign(key, hashes.SHA256()).public_bytes(
+        serialization.Encoding.PEM).decode()
+
+
+def _enroll_real(client, token, agent_id, component, base_url="", extra=None):
+    prefix = {"agent": "agent", "nvmet-host": "nvmet"}[component]
+    body = {
+        "agent_id": agent_id, "component": component,
+        "csr_client": _csr(f"{prefix}-{agent_id}"),
+        "csr_serving": _csr(f"{prefix}-{agent_id}"),
+        "base_url": base_url,
+    }
+    body.update(extra or {})
+    return client.post("/enroll", json=body, headers={"Authorization": f"Bearer {token}"})
+
+
+def _san_values(pem: str) -> x509.SubjectAlternativeName:
+    cert = x509.load_pem_x509_certificate(pem.encode())
+    return cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+
+
+class TestServingSansDerivation:
+    """serving 证书 SAN 由控制面按台账派生，客户端自报值不采信。"""
+
+    def test_agent_san_comes_from_registered_base_url(self, client, tmp_pki):
+        token = _token(tmp_pki, "c0ffee123456")
+        resp = _enroll_real(client, token, "c0ffee123456", "agent",
+                            "https://192.168.1.50:4840",
+                            extra={"serving_sans": ["evil.example"]})
+        assert resp.status_code == 201, resp.text
+        san = _san_values(resp.json()["certificates"]["serving.crt"])
+        assert san.get_values_for_type(x509.IPAddress) == [
+            ipaddress.ip_address("192.168.1.50")]
+        assert san.get_values_for_type(x509.DNSName) == []
+
+    def test_agent_dns_base_url_yields_dns_san(self, client, tmp_pki):
+        token = _token(tmp_pki, "c0ffee654321")
+        resp = _enroll_real(client, token, "c0ffee654321", "agent",
+                            "https://node1.example:4840")
+        assert resp.status_code == 201, resp.text
+        san = _san_values(resp.json()["certificates"]["serving.crt"])
+        assert san.get_values_for_type(x509.DNSName) == ["node1.example"]
+        assert san.get_values_for_type(x509.IPAddress) == []
+
+    def test_nvmet_host_san_is_uds_peer_name(self, client, tmp_pki):
+        token = _token(tmp_pki, "c0ffeeabcdef")
+        resp = _enroll_real(client, token, "c0ffeeabcdef", "agent",
+                            "https://192.0.2.10:4840",
+                            extra={"capabilities": {"backend": "nvmet", "cd": False}})
+        assert resp.status_code == 201, resp.text
+        nvmet_token = resp.json()["nvmet_token"]
+        resp = _enroll_real(client, nvmet_token, "c0ffeeabcdef", "nvmet-host")
+        assert resp.status_code == 201, resp.text
+        san = _san_values(resp.json()["certificates"]["serving.crt"])
+        assert san.get_values_for_type(x509.IPAddress) == [
+            ipaddress.ip_address("127.0.0.1")]
+        assert san.get_values_for_type(x509.DNSName) == []
+
+    @pytest.mark.parametrize("bad_url", ["ftp://192.0.2.10", "192.0.2.10", "https:///path"])
+    def test_invalid_base_url_rejected_and_token_released(self, client, tmp_pki, bad_url):
+        token = _token(tmp_pki, "c0ffeed00d00")
+        resp = _enroll_real(client, token, "c0ffeed00d00", "agent", bad_url)
+        assert resp.status_code == 400
+        with pytest.raises(KeyError):
+            agents.get("c0ffeed00d00")
+        # 额度已退回：同一 token 换个合法地址仍可用
+        resp = _enroll_real(client, token, "c0ffeed00d00", "agent",
+                            "https://192.0.2.11:4840")
+        assert resp.status_code == 201, resp.text

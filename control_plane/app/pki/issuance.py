@@ -74,6 +74,7 @@ def sign_component_certs(ca_cert, ca_key, agent_id: str, component: str,
     """为组件签发 client + serving 两张证书（agent 代 nvmet-host 的场景同入口）。
 
     CSR 的 CN 必须与登记身份一致（防冒名）：CN = <prefix>-<agent_id>。
+    serving_sans 由调用方按控制面台账派生，不取客户端自报值。
     给出 pki_dir 时把两张证书登记进组件登记表（吊销/CRL 的依据）。
     """
     if not AGENT_ID_RE.fullmatch(agent_id):

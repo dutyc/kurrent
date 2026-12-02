@@ -221,8 +221,7 @@ class PkiClient:
             "agent_id": self.agent_id,
             "component": self.component,
             "csr_client": _build_csr(key, self.cn, []).decode(),
-            "csr_serving": _build_csr(serving_key, self.cn, ["host.docker.internal", "127.0.0.1"]).decode(),
-            "serving_sans": ["host.docker.internal", "127.0.0.1"],
+            "csr_serving": _build_csr(serving_key, self.cn, []).decode(),
         }
         headers = {"Content-Type": "application/json"}
         context = self._cp_context(renew)
