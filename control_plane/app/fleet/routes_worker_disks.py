@@ -11,7 +11,7 @@ from .registry import registry as agents
 from ..core.ops import record
 from ..storage.tx import tx
 from ..storage import workers as workers_repo
-from ..core.utils import add_worker_disk, build_disk_filename, build_nqn, canonical_id, canonical_os, canonical_os_tag, canonical_os_version, client_host, disk_source, find_disk_by_os_version, find_disk_by_tag, gen_os_tag, nqn_to_iqn, validate_disk, worker_disks
+from ..core.utils import NQN_BASE_RE, add_worker_disk, build_disk_filename, build_nqn, canonical_id, canonical_os, canonical_os_tag, canonical_os_version, client_host, disk_source, find_disk_by_os_version, find_disk_by_tag, gen_os_tag, nqn_to_iqn, validate_disk, worker_disks
 from .placement import PlacementError, resolve as resolve_placement
 from ..auth.principal import PrincipalRouter
 
@@ -22,6 +22,14 @@ router = PrincipalRouter(
     dependencies=[Depends(authenticate), Depends(authorize_request)],
     principal={"human", "automation"},
 )
+
+
+def _validated_base_nqn(agent, caps: dict[str, Any]) -> str:
+    """节点自报的 base_nqn 直接进其他设备的引导脚本，按声明同款格式校验。"""
+    base_nqn = str(caps.get("base_nqn") or "")
+    if not NQN_BASE_RE.fullmatch(base_nqn):
+        raise HTTPException(502, f"agent {agent.id} reports an invalid base_nqn")
+    return base_nqn
 
 
 @router.post("/workers/{worker_id}/luns/disk", status_code=201)
@@ -73,7 +81,7 @@ def create_worker_disk(worker_id: str, req: CreateWorkerDiskRequest, request: Re
             # 盘标识权威 = NQN（NVMe-oF 首选）：build_nqn 生成盘 NQN（后缀带 os_tag，
             # 同系统多版本/多盘靠随机标识区分），IQN 由其派生（不参与定义）
             os_tag = gen_os_tag()
-            disk_nqn = build_nqn(disk_caps["base_nqn"], worker_id, f"{os_name}.{os_tag}")
+            disk_nqn = build_nqn(_validated_base_nqn(disk_agent, disk_caps), worker_id, f"{os_name}.{os_tag}")
             disk_iqn = nqn_to_iqn(disk_nqn)
             disk_filename = build_disk_filename(worker_id, os_name, os_tag)
             disk_client = agents.client(disk_agent)
@@ -232,7 +240,7 @@ def batch_create_worker_disks(req: BatchCreateWorkerDiskRequest, request: Reques
 
                 # 盘标识权威 = NQN（NVMe-oF 首选）：build_nqn 生成盘 NQN（后缀带 os_tag），IQN 由其派生（不参与定义）
                 os_tag = gen_os_tag()
-                disk_nqn = build_nqn(disk_caps["base_nqn"], worker_id, f"{os_name}.{os_tag}")
+                disk_nqn = build_nqn(_validated_base_nqn(disk_agent, disk_caps), worker_id, f"{os_name}.{os_tag}")
                 disk_iqn = nqn_to_iqn(disk_nqn)
                 disk_filename = build_disk_filename(worker_id, os_name, os_tag)
                 disk_client = agents.client(disk_agent)
