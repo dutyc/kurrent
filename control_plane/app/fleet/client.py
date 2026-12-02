@@ -1,13 +1,16 @@
 import datetime as _dt
+import http.client
+import json
 from dataclasses import dataclass
 from pathlib import Path
 import ssl
 from typing import Any
+from urllib.parse import urlencode, urlsplit
 
-import httpx
 from cryptography import x509
 
 from ..core.config import settings
+from ..pki.common import COMPONENT_PREFIX
 
 
 def _check_crl(path: Path) -> None:
@@ -26,6 +29,33 @@ class AgentAPIError(Exception):
         self.agent_id = agent_id
         self.status_code = status_code
         self.detail = detail
+
+
+class _AgentHTTPSConnection(http.client.HTTPSConnection):
+    """在 TLS 握手后、发送请求前校验对端 serving 证书的 CN。
+
+    SAN 只证明地址；base_url 由节点声明自报，恶意节点可声明他人地址换到
+    一张 SAN 匹配的证书。CN 绑定台账里的 agent 身份才能挡住这种冒用。
+    """
+
+    def __init__(self, host: str, port: int, *, context: ssl.SSLContext,
+                 timeout: float, agent_id: str):
+        super().__init__(host, port, context=context, timeout=timeout)
+        self.agent_id = agent_id
+        self.expected_cn = f"{COMPONENT_PREFIX['agent']}-{agent_id}"
+
+    def connect(self) -> None:
+        super().connect()
+        peer = self.sock.getpeercert() if self.sock else None
+        if not peer:
+            self.close()
+            raise AgentAPIError(self.agent_id, 503, "agent TLS session missing")
+        cn = next((value for rdn in peer.get("subject", ())
+                   for key, value in rdn if key == "commonName"), "")
+        if cn != self.expected_cn:
+            self.close()
+            raise AgentAPIError(self.agent_id, 502,
+                                f"agent certificate cn mismatch: {cn!r} != {self.expected_cn!r}")
 
 
 @dataclass(frozen=True)
@@ -148,25 +178,45 @@ class AgentClient:
                                 f"control plane client cert missing: {self.client_cert.parent}")
         if self._tls_context is None:
             self._tls_context = self._mtls_context()
-        headers = kwargs.pop("headers", {})
-        url = f"{self.agent.base_url.rstrip('/')}{path}"
+        url = urlsplit(f"{self.agent.base_url.rstrip('/')}{path}")
+        if url.scheme != "https" or not url.hostname:
+            raise AgentAPIError(self.agent.id, 503,
+                                f"agent base_url must be https: {self.agent.base_url}")
+        target = url.path + (f"?{url.query}" if url.query else "")
+        headers = {**kwargs.pop("headers", {})}
+        data = None
+        payload = kwargs.pop("json", None)
+        params = kwargs.pop("params", None)
+        if params:
+            target += ("&" if "?" in target else "?") + urlencode(params)
+        if payload is not None:
+            data = json.dumps(payload).encode()
+            headers["Content-Type"] = "application/json"
+        conn = _AgentHTTPSConnection(url.hostname, url.port or 443,
+                                     context=self._tls_context,
+                                     timeout=self.timeout,
+                                     agent_id=self.agent.id)
         try:
-            with httpx.Client(timeout=self.timeout, verify=self._tls_context) as client:
-                response = client.request(method, url, headers=headers, **kwargs)
-        except httpx.RequestError as exc:
+            conn.request(method, target, body=data, headers=headers)
+            response = conn.getresponse()
+            raw = response.read()
+        except AgentAPIError:
+            raise
+        except (OSError, ssl.SSLError, http.client.HTTPException) as exc:
             raise AgentAPIError(self.agent.id, 503, f"agent request failed: {exc}") from exc
-        if response.status_code >= 400:
-            raise AgentAPIError(self.agent.id, response.status_code, _response_detail(response))
-        if not response.content:
+        finally:
+            conn.close()
+        if response.status >= 400:
+            raise AgentAPIError(self.agent.id, response.status, _response_detail(raw))
+        if not raw:
             return None
-        return response.json()
+        return json.loads(raw)
 
-
-def _response_detail(response: httpx.Response) -> str:
+def _response_detail(raw: bytes) -> str:
     try:
-        payload = response.json()
+        payload = json.loads(raw)
     except ValueError:
-        return response.text
+        return raw.decode(errors="replace")
     if isinstance(payload, dict) and "detail" in payload:
         return str(payload["detail"])
     return str(payload)
