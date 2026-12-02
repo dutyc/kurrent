@@ -41,27 +41,9 @@ def _delete_target(target_record: dict[str, Any], *, delete_file: bool, ignore_m
         raise
 
 
-def _delete_one_disk(
-    data: dict[str, Any],
-    worker_id: str,
-    os_tag: str,
-    *,
-    delete_file: bool,
-    ignore_missing: bool,
-) -> dict[str, Any]:
-    """删除一块系统盘并联动清理默认盘/菜单/状态（单删与批量共用）。
-
-    调用方持有 store 锁并负责 save_workers 与推送凭据；返回被删盘的 {os, iqn, agent} 供审计。
-    盘或 worker 不存在抛 HTTPException(404)。"""
-    record_ = data["workers"].get(worker_id)
-    if not record_:
-        raise HTTPException(404, f"worker not found: {worker_id}")
-    disk = find_disk_by_tag(record_, os_tag)
-    if not disk:
-        raise HTTPException(404, f"worker {worker_id} has no system disk with os_tag {os_tag}")
+def _remove_disk_from_record(record_: dict[str, Any], disk: dict[str, Any]) -> str:
+    """从台账移除一块盘并联动默认盘/状态；返回盘的 os 备注。网络删除由调用方负责。"""
     os_name = str(disk.get("os", ""))
-    _delete_target(disk, delete_file=delete_file, ignore_missing=ignore_missing)
-
     disks = record_.get("disks")
     if disks is not None:
         disks[:] = [d for d in disks if d is not disk]
@@ -69,7 +51,7 @@ def _delete_one_disk(
         record_.pop("disk", None)  # 旧台账单盘字段
 
     # 被删盘正是默认启动盘时清除 default_disk；menu_default 是显式覆盖，删盘不动它
-    if str(record_.get("default_disk", "")).lower() == os_tag:
+    if str(record_.get("default_disk", "")).lower() == str(disk.get("os_tag", "")).lower():
         record_.pop("default_disk", None)
 
     # 只剩一块盘时它就是默认启动盘
@@ -80,7 +62,7 @@ def _delete_one_disk(
     # 无盘时状态回退 registered，等待重新建盘
     if not remaining and record_.get("state") == "ready":
         record_["state"] = "registered"
-    return {"os": os_name, "iqn": disk.get("iqn"), "agent": disk.get("agent")}
+    return os_name
 
 
 def _match_disk(record_: dict[str, Any], os_name: str, os_version: str) -> tuple[dict[str, Any] | None, str]:

@@ -384,31 +384,46 @@ def batch_delete_workers(req: BatchDeleteWorkersRequest, request: Request):
     client_ip = client_host(request)
     succeeded: list[dict[str, Any]] = []
     failed: list[dict[str, Any]] = []
+    pending: list[dict[str, Any]] = []
+    removed_hostnames: list[str] = []
 
-    with tx() as conn:
-        removed_hostnames: list[str] = []
-        for raw_id in req.worker_ids:
-            worker_id = canonical_id(raw_id)
-            record_ = workers_repo.get(worker_id, conn)
-            if not record_:
-                failed.append({"worker_id": worker_id, "error": f"worker not found: {worker_id}"})
-                continue
+    # 网络步骤（吊销推送、删 target）在事务外逐项完成；Agent 超时不占 SQLite 写锁
+    for raw_id in req.worker_ids:
+        worker_id = canonical_id(raw_id)
+        record_ = workers_repo.get(worker_id)
+        if not record_:
+            failed.append({"worker_id": worker_id, "error": f"worker not found: {worker_id}"})
+            continue
 
-            record("delete_worker", "started", worker_id=worker_id, client=client_ip,
-                   delete_disk=req.delete_disk)
+        record("delete_worker", "started", worker_id=worker_id, client=client_ip,
+               delete_disk=req.delete_disk)
+        try:
             # 吊销凭据推送（删盘前）：Agent 移除该 worker 的 hosts 登记并清缓存
             _push_credentials(worker_id, secret=None)
-            try:
-                if record_.get("cd"):
-                    _delete_target(record_["cd"], delete_file=False, ignore_missing=req.ignore_missing_target)
-                    record("agent.delete_cd", "ok", worker_id=worker_id,
-                           agent=record_["cd"]["agent"], iqn=record_["cd"]["iqn"])
-                for disk in worker_disks(record_):
-                    _delete_target(disk, delete_file=req.delete_disk, ignore_missing=req.ignore_missing_target)
-                    record("agent.delete_disk", "ok", worker_id=worker_id,
-                           agent=disk["agent"], iqn=disk["iqn"], delete_file=req.delete_disk)
+            if record_.get("cd"):
+                _delete_target(record_["cd"], delete_file=False, ignore_missing=req.ignore_missing_target)
+                record("agent.delete_cd", "ok", worker_id=worker_id,
+                       agent=record_["cd"]["agent"], iqn=record_["cd"]["iqn"])
+            for disk in worker_disks(record_):
+                _delete_target(disk, delete_file=req.delete_disk, ignore_missing=req.ignore_missing_target)
+                record("agent.delete_disk", "ok", worker_id=worker_id,
+                       agent=disk["agent"], iqn=disk["iqn"], delete_file=req.delete_disk)
+            pending.append({"worker_id": worker_id, "hostname": record_["hostname"]})
+        except Exception as exc:
+            detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
+            if isinstance(detail, dict):
+                detail = detail.get("error") or str(detail)
+            record("delete_worker", "failed", worker_id=worker_id,
+                   client=client_ip, error=str(detail))
+            failed.append({"worker_id": worker_id, "error": str(detail)})
 
-                hostname = record_["hostname"]
+    # 台账短事务：逐项解绑设备、清凭据、删 worker
+    for item in pending:
+        worker_id = item["worker_id"]
+        try:
+            with tx() as conn:
+                if workers_repo.get(worker_id, conn) is None:
+                    raise HTTPException(404, f"worker not found: {worker_id}")
                 # 联动解绑设备（设备回池，不吊销）：解绑失败则该 worker 不删除
                 devs = {"devices": devices_repo.load(conn)}
                 unbound = _unbind_worker_devices(devs, worker_id)
@@ -420,19 +435,19 @@ def batch_delete_workers(req: BatchDeleteWorkersRequest, request: Request):
                 for mac in unbound:
                     record("device.unbind", "ok", mac=mac, worker_id=worker_id,
                            reason="worker.delete", client=client_ip)
-                removed_hostnames.append(hostname)
-                record("delete_worker", "succeeded", worker_id=worker_id, client=client_ip)
-                succeeded.append({"worker_id": worker_id, "hostname": hostname})
-            except Exception as exc:
-                detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
-                if isinstance(detail, dict):
-                    detail = detail.get("error") or str(detail)
-                record("delete_worker", "failed", worker_id=worker_id,
-                       client=client_ip, error=str(detail))
-                failed.append({"worker_id": worker_id, "error": str(detail)})
+            removed_hostnames.append(item["hostname"])
+            record("delete_worker", "succeeded", worker_id=worker_id, client=client_ip)
+            succeeded.append({"worker_id": worker_id, "hostname": item["hostname"]})
+        except Exception as exc:
+            detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
+            if isinstance(detail, dict):
+                detail = detail.get("error") or str(detail)
+            record("delete_worker", "failed", worker_id=worker_id,
+                   client=client_ip, error=str(detail))
+            failed.append({"worker_id": worker_id, "error": str(detail)})
 
-        for hostname in removed_hostnames:
-            removed = dnsmasq.remove_hostname(hostname)
-            record("dnsmasq.hosts.delete", "ok", hostname=hostname, removed=removed)
+    for hostname in removed_hostnames:
+        removed = dnsmasq.remove_hostname(hostname)
+        record("dnsmasq.hosts.delete", "ok", hostname=hostname, removed=removed)
 
     return {"succeeded": succeeded, "failed": failed}

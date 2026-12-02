@@ -674,3 +674,114 @@ class TestWorkerDiskOps:
         }, headers=auth_headers)
         body = res.json()
         assert body["failed"][0]["error"] == "no such disk"
+
+
+class TestTransactionBoundaries:
+    """Agent 网络调用（探测/建删盘/凭据推送）不得发生在 SQLite 写事务内。"""
+
+    @staticmethod
+    def _spy(monkeypatch, owner, name, label, seen):
+        from control_plane.app.storage.tx import active_conn
+
+        real = getattr(owner, name)
+
+        def wrapper(*args, **kwargs):
+            seen.append((label, active_conn()))
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(owner, name, wrapper)
+        return real
+
+    def test_single_disk_create_network_outside_tx(self, client, auth_headers,
+                                                   register_agent, mock_agent_client, monkeypatch):
+        from control_plane.app.fleet import routes_worker_disks as rwd
+
+        client.post("/workers", json={"worker_id": "worker-01"}, headers=auth_headers)
+        seen: list[tuple[str, object]] = []
+        self._spy(monkeypatch, mock_agent_client, "create_disk", "create", seen)
+        self._spy(monkeypatch, rwd, "_push_credentials", "push", seen)
+
+        res = client.post("/workers/worker-01/luns/disk", json={
+            "type": "master", "os": "ubuntu", "name": "m",
+        }, headers=auth_headers)
+        assert res.status_code == 201, res.text
+        assert {"create", "push"} <= {label for label, _ in seen}
+        assert all(conn is None for _, conn in seen)
+
+    def test_batch_disk_create_network_outside_tx(self, client, auth_headers,
+                                                  register_agent, mock_agent_client, monkeypatch):
+        from control_plane.app.fleet import routes_worker_disks as rwd
+
+        for wid in ("worker-01", "worker-02"):
+            client.post("/workers", json={"worker_id": wid}, headers=auth_headers)
+        seen: list[tuple[str, object]] = []
+        self._spy(monkeypatch, mock_agent_client, "create_disk", "create", seen)
+        self._spy(monkeypatch, rwd, "_push_credentials", "push", seen)
+
+        res = client.post("/workers/luns/disk/batch", json={
+            "workers": ["worker-01", "worker-02"], "type": "master", "os": "ubuntu", "name": "m",
+        }, headers=auth_headers)
+        assert res.status_code == 200, res.text
+        assert len(res.json()["succeeded"]) == 2
+        assert [label for label, _ in seen].count("create") == 2
+        assert all(conn is None for _, conn in seen)
+
+    def test_disk_delete_network_outside_tx(self, client, auth_headers,
+                                            register_agent, mock_agent_client, monkeypatch):
+        from control_plane.app.fleet import routes_worker_disks as rwd
+
+        client.post("/workers", json={"worker_id": "worker-01"}, headers=auth_headers)
+        disk = client.post("/workers/worker-01/luns/disk", json={
+            "type": "master", "os": "ubuntu", "name": "m",
+        }, headers=auth_headers).json()["disks"][0]
+        seen: list[tuple[str, object]] = []
+        self._spy(monkeypatch, rwd, "_delete_target", "delete", seen)
+        self._spy(monkeypatch, rwd, "_push_credentials", "push", seen)
+
+        res = client.delete(f"/workers/worker-01/luns/disk/{disk['os_tag']}",
+                            headers=auth_headers)
+        assert res.status_code == 200, res.text
+        assert {"delete", "push"} <= {label for label, _ in seen}
+        assert all(conn is None for _, conn in seen)
+
+    def test_batch_disk_delete_network_outside_tx(self, client, auth_headers,
+                                                  register_agent, mock_agent_client, monkeypatch):
+        from control_plane.app.fleet import routes_worker_disks as rwd
+
+        for wid in ("worker-01", "worker-02"):
+            client.post("/workers", json={"worker_id": wid}, headers=auth_headers)
+            client.post(f"/workers/{wid}/luns/disk", json={
+                "type": "master", "os": "ubuntu", "name": "m",
+            }, headers=auth_headers)
+        seen: list[tuple[str, object]] = []
+        self._spy(monkeypatch, rwd, "_delete_target", "delete", seen)
+        self._spy(monkeypatch, rwd, "_push_credentials", "push", seen)
+
+        res = client.post("/workers/luns/disk/batch-delete", json={
+            "workers": ["worker-01", "worker-02"], "delete_file": True,
+        }, headers=auth_headers)
+        assert res.status_code == 200, res.text
+        assert len(res.json()["succeeded"]) == 2
+        assert [label for label, _ in seen].count("delete") == 2
+        assert all(conn is None for _, conn in seen)
+
+    def test_batch_worker_delete_network_outside_tx(self, client, auth_headers,
+                                                    register_agent, mock_agent_client, monkeypatch):
+        from control_plane.app.fleet import routes_workers as rw
+
+        for wid in ("worker-01", "worker-02"):
+            client.post("/workers", json={"worker_id": wid}, headers=auth_headers)
+            client.post(f"/workers/{wid}/luns/disk", json={
+                "type": "master", "os": "ubuntu", "name": "m",
+            }, headers=auth_headers)
+        seen: list[tuple[str, object]] = []
+        self._spy(monkeypatch, rw, "_push_credentials", "push", seen)
+        self._spy(monkeypatch, rw, "_delete_target", "delete", seen)
+
+        res = client.post("/workers/delete/batch", json={
+            "worker_ids": ["worker-01", "worker-02"],
+        }, headers=auth_headers)
+        assert res.status_code == 200, res.text
+        assert len(res.json()["succeeded"]) == 2
+        assert {"push", "delete"} <= {label for label, _ in seen}
+        assert all(conn is None for _, conn in seen)
