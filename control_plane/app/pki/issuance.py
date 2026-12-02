@@ -14,7 +14,7 @@ import os
 import secrets
 import yaml
 from .common import CA_FILENAME, CA_KEY_FILENAME, COMPONENT_PREFIX, USER_CN_PATTERN
-from .common import _align_owner, _chown_like, _issuer_cn, _load_cert, _load_key, _subject_cn, ca_dir
+from .common import _align_owner, _chown_like, _issuer_cn, _load_cert, _load_key, _subject_cn, _write_private, ca_dir
 from .registries import register_component_cert, register_control_cert, register_user_cert
 from .signing import _build_csr, _csr_cn, _parse_csr, _sign_csr
 
@@ -126,13 +126,11 @@ def ensure_control_plane_client_cert(pki_dir: Path, ca_cert, ca_key,
     csr_pem = _build_csr(key, component)
     cert = _sign_csr(ca_cert, ca_key, csr_pem, "clientAuth", [],
                      config.CONFIG.spec.pki.component_cert_days, subject_cn=component)
-    key_path.write_bytes(key.private_bytes(
+    _write_private(key_path, key.private_bytes(
         encoding=serialization.Encoding.PEM,
         format=serialization.PrivateFormat.TraditionalOpenSSL,
         encryption_algorithm=serialization.NoEncryption(),
     ))
-    os.chmod(key_path, 0o600)
-    _align_owner(key_path)
     cert_path.write_bytes(cert)
     _align_owner(cert_path)
     register_control_cert(pki_dir, cert)
@@ -161,13 +159,11 @@ def ensure_admin_credentials(pki_dir: Path, ca_cert, ca_key, admin_conf_path: Pa
         key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
         csr_pem = _build_csr(key, cn)
         cert = _sign_csr(ca_cert, ca_key, csr_pem, "clientAuth", [], days, subject_cn=cn)
-        key_path.write_bytes(key.private_bytes(
+        _write_private(key_path, key.private_bytes(
             encoding=serialization.Encoding.PEM,
             format=serialization.PrivateFormat.TraditionalOpenSSL,
             encryption_algorithm=serialization.NoEncryption(),
         ))
-        os.chmod(key_path, 0o600)
-        _align_owner(key_path)
         cert_path.write_bytes(cert)
         _align_owner(cert_path)
         log.info("pki: admin client cert issued (cn=%s, %d days)", cn, days)
@@ -253,8 +249,6 @@ def ensure_session_key(path: Path) -> bytes:
             return data
     key = secrets.token_bytes(32)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(key)
-    os.chmod(path, 0o600)
-    _align_owner(path)
+    _write_private(path, key)
     log.info("pki: session signing key generated: %s", path)
     return key

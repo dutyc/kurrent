@@ -82,3 +82,21 @@ def test_bootstrap_token_must_bind_agent(tmp_path):
     pki.validate_bootstrap_token(tmp_path, token, "23456789abcd", "agent")
     with pytest.raises(ValueError, match="agent mismatch"):
         pki.validate_bootstrap_token(tmp_path, token, "3456789abcde", "agent")
+
+
+def test_private_writer_tightens_existing_file(tmp_path):
+    """私钥落盘助手：覆盖已有宽权限文件时也收紧到 0600，且内容完整。"""
+    from control_plane.app.pki.common import _write_private
+    path = tmp_path / "material.key"
+    path.write_bytes(b"old")
+    path.chmod(0o644)
+    _write_private(path, b"new-secret")
+    assert path.read_bytes() == b"new-secret"
+    assert path.stat().st_mode & 0o777 == 0o600
+
+
+def test_generated_keys_end_private(tmp_path):
+    pki.ensure_ca_set(tmp_path)
+    pki.ensure_session_key(tmp_path / "session.key")
+    assert (tmp_path / "ca" / "users" / "ca.key").stat().st_mode & 0o777 == 0o600
+    assert (tmp_path / "session.key").stat().st_mode & 0o777 == 0o600
