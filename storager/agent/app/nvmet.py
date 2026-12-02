@@ -196,17 +196,18 @@ class NvmetCredentialCache:
             self._entries = {k: v for k, v in data.items() if isinstance(v, dict)}
 
     def _save(self) -> None:
+        """缓存含明文 DHHC-1 与 TLS-PSK：0600 从创建瞬间生效，不留写后 chmod 窗口。"""
         d = os.path.dirname(self.path)
         if d:
             os.makedirs(d, exist_ok=True)
         tmp = f"{self.path}.tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(self._entries, f, ensure_ascii=False, sort_keys=True)
-        os.replace(tmp, self.path)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         try:
-            os.chmod(self.path, 0o600)
-        except OSError:
-            pass
+            os.write(fd, json.dumps(self._entries, ensure_ascii=False,
+                                    sort_keys=True).encode("utf-8"))
+        finally:
+            os.close(fd)
+        os.replace(tmp, self.path)
 
     def apply(self, worker_id: str, secret: str | None, sub_nqns: list[str],
               host_nqns: list[str], tls_psk: str | None = None,

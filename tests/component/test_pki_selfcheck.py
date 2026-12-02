@@ -299,3 +299,24 @@ def test_self_revoked_over_real_https(tmp_path, monkeypatch):
         httpd.shutdown()
         httpd.server_close()
         thread.join(timeout=5)
+
+
+@pytest.mark.parametrize("mod", MODULES)
+def test_write_pem_creates_files_restricted_before_replace(mod, tmp_path, monkeypatch):
+    """临时文件在 replace 前就受限：私钥不能出现 umask 宽权限窗口。"""
+    import os
+
+    seen: dict[Path, int] = {}
+    real_replace = mod.os.replace
+
+    def spy(src, dst):
+        seen[Path(dst)] = os.stat(src).st_mode & 0o777
+        real_replace(src, dst)
+
+    monkeypatch.setattr(mod.os, "replace", spy)
+    key, crt = tmp_path / "client.key", tmp_path / "client.crt"
+    mod._write_pem(key, b"private")
+    mod._write_pem(crt, b"public")
+    assert seen[key] == 0o600 and seen[crt] == 0o600
+    assert key.stat().st_mode & 0o777 == 0o600
+    assert crt.stat().st_mode & 0o777 == 0o644

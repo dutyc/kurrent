@@ -60,12 +60,16 @@ def _gen_key() -> rsa.RSAPrivateKey:
 
 
 def _write_pem(path: Path, data: bytes) -> None:
+    """原子写 PEM；私钥从创建瞬间就是 0600（不留写后 chmod 的宽权限窗口）。"""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_bytes(data)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, data)
+    finally:
+        os.close(fd)
     os.replace(tmp, path)
-    if path.name.endswith(".key"):
-        os.chmod(path, 0o600)
+    os.chmod(path, 0o600 if path.name.endswith(".key") else 0o644)
 
 
 def _renew_threshold(pki_dir: Path) -> float:
