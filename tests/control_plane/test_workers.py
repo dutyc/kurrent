@@ -502,6 +502,36 @@ class TestWorkerDelete:
         from control_plane.app.core.config import settings
         assert "worker-01" not in settings.dnsmasq_hosts_file.read_text(encoding="utf-8")
 
+    def test_network_steps_run_outside_db_transaction(self, client, auth_headers,
+                                                      register_agent, monkeypatch):
+        """Agent 推送/删盘是网络调用，不得在台账事务内执行（会占住 SQLite 写锁）。"""
+        from control_plane.app.fleet import routes_workers as rw
+        from control_plane.app.storage.tx import active_conn
+
+        client.post("/workers", json={"worker_id": "worker-01"}, headers=auth_headers)
+        client.post("/workers/worker-01/luns/disk", json={
+            "type": "master", "os": "ubuntu", "name": "m",
+        }, headers=auth_headers)
+
+        seen = []
+        push, delete = rw._push_credentials, rw._delete_target
+
+        def _push(worker_id, secret=None):
+            seen.append(("push", active_conn()))
+            return push(worker_id, secret=secret)
+
+        def _delete(target_record, **kwargs):
+            seen.append(("delete", active_conn()))
+            return delete(target_record, **kwargs)
+
+        monkeypatch.setattr(rw, "_push_credentials", _push)
+        monkeypatch.setattr(rw, "_delete_target", _delete)
+
+        res = client.delete("/workers/worker-01", headers=auth_headers)
+        assert res.status_code == 200, res.text
+        assert {"push", "delete"} <= {kind for kind, _ in seen}
+        assert all(conn is None for _, conn in seen)
+
     def test_delete_missing_404(self, client, auth_headers):
         assert client.delete("/workers/worker-01", headers=auth_headers).status_code == 404
 
