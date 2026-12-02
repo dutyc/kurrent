@@ -223,7 +223,7 @@ The state root contains private keys and credential plaintext; backups must be e
 - **Request audit** — the `auth_audit` table in `$STATE/control-plane/state/kurrent.db`; principal, issuer, serial, route, decision and alarms.
 - **Alarm delivery** — `KURRENT_CP_ALARM_WEBHOOK`; POSTs `event=alarm` events to an external endpoint.
 
-When the audit write fails the request returns 503 (fail-closed). Alarm delivery uses a background queue and stays outside the request path.
+When the audit write fails the request returns 503 (fail-closed). Alarm delivery uses a background queue and stays outside the request path. `auth_audit` and `operations` roll over at 500,000 rows or 365 days, whichever comes first, dropping the oldest records; alarms are also delivered externally, so use that channel for evidence beyond the window.
 
 ## Security Baseline
 

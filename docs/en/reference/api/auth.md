@@ -43,7 +43,10 @@ also require `Origin` to match `Host`. Boot-chain endpoints (`/boot-vars`,
 `principal_class` / `principal` / `issuer` / `serial` / `fingerprint_sha256` / `route` /
 `decision` / `reason` / `request_id` / `client_ip`), and the response carries
 `X-Request-Id`; secrets, token plaintext, private keys and PSKs are never recorded. If the
-audit write fails, the request fails with `503` (fail-closed). Alarms are written as
+audit write fails, the request fails with `503` (fail-closed). The table rolls over at
+500,000 rows or 365 days, whichever comes first, dropping the oldest records; adjust it
+with `KURRENT_CP_AUDIT_MAX_ROWS` / `KURRENT_CP_AUDIT_RETENTION_DAYS`. Pruning does not
+change the fail-closed write semantics. Alarms are written as
 `event=alarm` entries in the same file and cover: boot credential `injected && !verified`,
 boot endpoint rate limiting, component/control on a management route, unknown issuer /
 CRL hit (nginx rejects a CRL hit at the handshake layer; the app-side alarm covers

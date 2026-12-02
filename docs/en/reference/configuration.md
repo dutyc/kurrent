@@ -243,8 +243,10 @@ Runtime settings such as the registration window and TPM attestation enforcement
 | `KURRENT_CP_CREDENTIAL_ROTATION_HOURS` | Temporary override of the rotation period (hours) | Operations and tests |
 | `KURRENT_CP_CREDENTIAL_RECONCILE_INTERVAL` | Temporary override of the reconciliation period | Operations and tests |
 | `KURRENT_CP_CRL_REFRESH_INTERVAL` | Temporary override of the CRL re-sign period | Operations and tests |
+| `KURRENT_CP_AUDIT_MAX_ROWS` | Audit table row cap (default 500000; ≤0 disables row pruning) | Operations |
+| `KURRENT_CP_AUDIT_RETENTION_DAYS` | Audit table age cap in days (default 365; ≤0 disables age pruning) | Operations |
 
-The declaration is the default source for policy; the two background-task variables are temporary overrides. Container paths and listen addresses are fixed by compose and are not part of the declaration.
+The declaration is the default source for policy; environment variables for background tasks and the audit window are temporary overrides. Container paths and listen addresses are fixed by compose and are not part of the declaration.
 
 ## What's next
 

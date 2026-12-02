@@ -2,6 +2,8 @@
 
 **审计**记录管理面的每一次操作，用于事后回答谁在什么时候做了什么。每个管理请求写一条 `state/kurrent.db 的 auth_audit 表`，包含主体类、主体、issuer、serial、fingerprint、路由、决策、原因与 request_id，不记录 secret 与 token 明文。
 
+审计表是固定容量的滚动窗口：保留最近 50 万行或 365 天（先到先裁），超出部分按最旧记录裁剪；行数裁剪在写入路径摊销执行，时间裁剪由维护线程每日执行。`auth_audit` 与 `operations` 共用同一策略。
+
 写入失败时请求返回 503（fail-closed）：审计未写入，请求不放行。
 
 ## 告警事件
