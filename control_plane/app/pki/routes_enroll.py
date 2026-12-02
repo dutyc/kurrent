@@ -22,12 +22,12 @@ from fastapi import Header, HTTPException, Request
 from pydantic import BaseModel, field_validator
 
 from ..auth import audit
-from ..core import config
+from ..core import config, ratelimit
 from .. import pki
 from ..fleet.registry import registry as agents
 from ..auth.auth import settings
 from ..auth.principal import PrincipalRouter, principal
-from ..core.utils import AGENT_ID_RE, client_host
+from ..core.utils import AGENT_ID_RE, client_host, client_source
 
 log = logging.getLogger("control-plane")
 
@@ -158,6 +158,17 @@ def _issue(agent_id: str, component: str, req: EnrollReq) -> dict:
 @principal("anonymous", "automation")
 def enroll(req: EnrollReq, request: Request, authorization: str = Header("", alias="Authorization")):
     """首次引导：Bearer bootstrap token → 原子占额度 → 签发；签发失败退回额度。"""
+    # 无匹配 token 的引导尝试也会写审计行：按来源限速，超限直接 429 且不落库。
+    client_ip = client_source(request)
+    wait = ratelimit.check("enroll", client_ip)
+    if wait is not None:
+        request.state.skip_audit = True
+        if ratelimit.check("enroll_alarm", client_ip) is None:
+            audit.alarm("enroll_rate_limited",
+                        detail="enrollment attempts rate limited per source",
+                        route="POST /enroll")
+        raise HTTPException(429, "too many enrollment attempts",
+                            headers={"Retry-After": str(int(wait))})
     token = authorization[len("Bearer "):].strip() if authorization.startswith("Bearer ") else ""
     # nvmet-host 与 agent 共享 agent_id：agent 未在册时先拒绝（不消耗额度，
     # 部署序保证 agent 先引导；nvmet-host 容器 restart 重试即可）

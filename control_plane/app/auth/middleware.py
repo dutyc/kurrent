@@ -15,6 +15,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from . import audit
 from .. import pki
 from .principal import principal_class
+from ..core import ratelimit
 from ..core.utils import client_source
 
 log = logging.getLogger("control-plane")
@@ -46,6 +47,20 @@ def install(app) -> None:
         reason = getattr(request.state, "auth_error", "") if decision == "deny" else ""
         ident = getattr(request.state, "identity", None)
         cls = ident.principal_class if ident else principal_class(request)
+        client_ip = client_source(request)
+
+        # 被限速拒绝的请求不逐条落库：否则匿名喷洒仍按请求数压审计写锁。
+        if getattr(request.state, "skip_audit", False):
+            response.headers["X-Request-Id"] = request_id
+            return response
+        # 匿名失败请求按来源采样：保留前 N 条证据，超出只发一条节流告警。
+        if ident is None and status >= 400 and ratelimit.check("audit_deny", client_ip):
+            if ratelimit.check("audit_deny_alarm", client_ip) is None:
+                audit.alarm("auth_deny_suppressed",
+                            detail="unauthenticated failure audit sampled per source",
+                            route=path)
+            response.headers["X-Request-Id"] = request_id
+            return response
 
         cert_issuer = (request.headers.get("X-Client-Cert-Issuer", "")
                        or request.headers.get("X-Client-Cert-Raw-Issuer", ""))
@@ -67,7 +82,6 @@ def install(app) -> None:
 
         event = "credential" if path.startswith("/enroll") else (
             "authz" if status == 403 else "authn")
-        client_ip = client_source(request)
         try:
             audit.emit(
                 event, principal_class=cls, principal=principal, issuer=issuer,
