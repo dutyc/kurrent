@@ -171,7 +171,7 @@ class TestEnrollAutoRegister:
         assert a.tags == ("auto", "storage")  # 后端类型不进 tags（运行事实由 /capabilities 实时判定）
         assert a.role_disk and not a.role_cd
         nvmet_token = resp.json().get("nvmet_token")
-        assert nvmet_token and re.fullmatch(r"[0-9a-f]{6}\.[0-9a-f]{16}", nvmet_token)
+        assert nvmet_token and re.fullmatch(r"[0-9a-f]{6}\.[0-9a-f]{32}", nvmet_token)
         # 派生 token 引导 nvmet-host（agent 已登记）→ 201
         assert _enroll(client, nvmet_token, "abcdef012345", "nvmet-host").status_code == 201
         # 派生 token 绑 agent_id：换 id 使用 → 401（对方 agent 在册时才走到 token 校验）
@@ -243,7 +243,7 @@ class TestTokenEndpoint:
         resp = client.post("/pki/tokens", json={"agent_id": "456789abcdef"}, headers=auth_headers)
         assert resp.status_code == 201
         body = resp.json()
-        assert re.fullmatch(r"[0-9a-f]{6}\.[0-9a-f]{16}", body["token"])
+        assert re.fullmatch(r"[0-9a-f]{6}\.[0-9a-f]{32}", body["token"])
         assert body["expires_at"]
         assert body["usage"] == ["enroll"]
         assert body["agent_id"] == "456789abcdef" and body["component"] == "agent"
