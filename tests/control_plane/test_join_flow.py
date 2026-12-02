@@ -56,7 +56,7 @@ def _enroll(client, token, agent_id, component, base_url="", capabilities=None):
     body = {
         "agent_id": agent_id, "component": component,
         "csr_client": "FAKE", "csr_serving": "FAKE",
-        "serving_sans": ["127.0.0.1"], "base_url": base_url,
+        "base_url": base_url,
     }
     if capabilities is not None:
         body["capabilities"] = capabilities
