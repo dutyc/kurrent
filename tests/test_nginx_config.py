@@ -170,6 +170,21 @@ def test_public_nodes_crl_is_unauthenticated_and_read_only():
         assert f"add_header {header} always;" in block
 
 
+def test_spa_csp_header_is_scoped_to_browser_entry():
+    """CSP 只加在 443 SPA 入口：4443 是 iPXE 文本端点，API/CRL 为 JSON/CRL 且自带 add_header。"""
+    text = CONF.read_text(encoding="utf-8")
+    spa = _server_block(text, "443")
+    assert "add_header Content-Security-Policy" in spa
+    assert "default-src 'self'" in spa
+    assert "script-src 'self'" in spa
+    assert "style-src 'self' 'unsafe-inline'" in spa
+    assert "frame-ancestors 'self'" in spa
+    assert "Content-Security-Policy" not in _server_block(text, "4443")
+    blocks = _location_blocks(text)
+    for path in ("/api/cp/", "/crl/nodes.crl"):
+        assert "Content-Security-Policy" not in blocks[path]
+
+
 def test_control_plane_has_no_docker_access():
     """控制面不再经 docker.sock 操作 nginx/dnsmasq：容器不挂 socket，代码不依赖 SDK。"""
     compose = COMPOSE.read_text(encoding="utf-8")
