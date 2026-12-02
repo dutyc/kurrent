@@ -40,10 +40,11 @@ class _FakeConnection:
     default_status = 200
     request_error: Exception | None = None
 
-    def __init__(self, socket_path, context, timeout):
+    def __init__(self, socket_path, context, timeout, expected_cn=None):
         self.socket_path = socket_path
         self.context = context
         self.timeout = timeout
+        self.expected_cn = expected_cn
         self.request_args = None
         self.response = None
         self.closed = False
@@ -80,6 +81,7 @@ def test_host_client_request(monkeypatch, pki_dir):
     assert conn.request_args["headers"]["Content-Type"] == "application/json"
     assert json.loads(conn.request_args["body"]) == {
         "nqn": "iqn.2026-07.com.test:worker-01.ubuntu", "backing": "/srv/x.img"}
+    assert conn.expected_cn == "nvmet-0123456789ae"  # 由本组件 client 证书 CN 派生
     assert conn.closed
 
 
@@ -583,3 +585,143 @@ def test_revoke_tombstone_is_replayed(backend, fake_host):
     before = len(calls)
     assert cache.reconcile() == {"applied": 1, "failed": 0}
     assert ("delete_tls_key", NQN_UBUNTU, HOST_NQN) in calls[before:]
+
+
+# ==================== nvmet-host UDS 服务端身份（真实 TLS 握手） ====================
+
+
+def _uds_pki(tmp_path, server_cn: str):
+    """生成 nodes CA、服务端/客户端证书、CRL；返回 (pki_dir, server_crt, server_key)。"""
+    import datetime as dt
+    import ipaddress
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+
+    now = dt.datetime.now(dt.timezone.utc)
+    ca_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "kurrent-ca-nodes")])
+    ca = (x509.CertificateBuilder().subject_name(ca_name).issuer_name(ca_name)
+          .public_key(ca_key.public_key()).serial_number(x509.random_serial_number())
+          .not_valid_before(now - dt.timedelta(days=1))
+          .not_valid_after(now + dt.timedelta(days=30))
+          .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+          .add_extension(x509.KeyUsage(False, False, False, False, False, True, True, False, False),
+                         critical=True)
+          .add_extension(x509.SubjectKeyIdentifier.from_public_key(ca_key.public_key()),
+                         critical=False)
+          .sign(ca_key, hashes.SHA256()))
+
+    def _leaf(cn, usage, *, ips=()):
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        builder = (x509.CertificateBuilder()
+                   .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn)]))
+                   .issuer_name(ca.subject).public_key(key.public_key())
+                   .serial_number(x509.random_serial_number())
+                   .not_valid_before(now - dt.timedelta(days=1))
+                   .not_valid_after(now + dt.timedelta(days=7))
+                   .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+                   .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()),
+                                  critical=False)
+                   .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(
+                       ca_key.public_key()), critical=False)
+                   .add_extension(x509.ExtendedKeyUsage([usage]), critical=False)
+                   .add_extension(x509.KeyUsage(True, False, usage == ExtendedKeyUsageOID.SERVER_AUTH,
+                                                False, False, False, False, False, False),
+                                  critical=True))
+        if ips:
+            builder = builder.add_extension(
+                x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address(i)) for i in ips]),
+                critical=False)
+        cert = builder.sign(ca_key, hashes.SHA256())
+        return key.private_bytes(serialization.Encoding.PEM,
+                                 serialization.PrivateFormat.TraditionalOpenSSL,
+                                 serialization.NoEncryption()), \
+            cert.public_bytes(serialization.Encoding.PEM)
+
+    server_key, server_crt = _leaf(server_cn, ExtendedKeyUsageOID.SERVER_AUTH, ips=("127.0.0.1",))
+    client_key, client_crt = _leaf("agent-0123456789ae", ExtendedKeyUsageOID.CLIENT_AUTH)
+    crl = (x509.CertificateRevocationListBuilder().issuer_name(ca.subject)
+           .last_update(now - dt.timedelta(minutes=5))
+           .next_update(now + dt.timedelta(days=30))
+           .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_key.public_key()),
+                          critical=False)
+           .sign(ca_key, hashes.SHA256()))
+
+    pki_dir = tmp_path / "pki"
+    pki_dir.mkdir()
+    (pki_dir / "ca-nodes.crt").write_bytes(ca.public_bytes(serialization.Encoding.PEM))
+    (pki_dir / "nodes.crl").write_bytes(crl.public_bytes(serialization.Encoding.PEM))
+    (pki_dir / "client.crt").write_bytes(client_crt)
+    (pki_dir / "client.key").write_bytes(client_key)
+    serving_crt = tmp_path / "serving.crt"
+    serving_key = tmp_path / "serving.key"
+    serving_crt.write_bytes(server_crt)
+    serving_key.write_bytes(server_key)
+    return pki_dir, serving_crt, serving_key
+
+
+def _serve_uds(tmp_path, serving_crt, serving_key, ca_crt, ready):
+    """在 UDS 上起 mTLS 服务；返回 (socket_path, 停止函数)。"""
+    import ssl
+    import threading
+    import time
+    import uvicorn
+    from fastapi import FastAPI
+
+    app = FastAPI()
+
+    @app.get("/healthz")
+    def healthz():
+        return {"configfs": True}
+
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(str(serving_crt), str(serving_key))
+    ctx.load_verify_locations(str(ca_crt))
+    ctx.verify_mode = ssl.CERT_REQUIRED
+    sock_path = tmp_path / "nvmet-host.sock"
+    config = uvicorn.Config(app, uds=str(sock_path), log_level="error", access_log=False,
+                            ssl_context_factory=lambda _cfg, _default: ctx)
+    server = uvicorn.Server(config)
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    for _ in range(100):
+        if server.started:
+            break
+        time.sleep(0.05)
+    assert server.started
+
+    def stop():
+        server.should_exit = True
+        thread.join(timeout=5)
+
+    ready.append(stop)
+    return str(sock_path)
+
+
+def test_uds_peer_cn_bound_to_agent_identity(tmp_path):
+    """nvmet-host 证书 SAN 匹配但 CN 冒用他人身份 → 客户端拒绝连接。"""
+    from app import nvmet
+
+    pki_dir, serving_crt, serving_key = _uds_pki(tmp_path, "nvmet-deadbeef0000")
+    stoppers = []
+    sock_path = _serve_uds(tmp_path, serving_crt, serving_key,
+                           pki_dir / "ca-nodes.crt", stoppers)
+    try:
+        with pytest.raises(nvmet.NvmetHostError, match="cn mismatch"):
+            nvmet.NvmetHostClient(sock_path, pki_dir).healthz()
+    finally:
+        for stop in stoppers:
+            stop()
+
+    good_dir = tmp_path / "good"
+    good_dir.mkdir()
+    pki_dir, serving_crt, serving_key = _uds_pki(good_dir, "nvmet-0123456789ae")
+    sock_path = _serve_uds(good_dir, serving_crt, serving_key,
+                           pki_dir / "ca-nodes.crt", stoppers)
+    try:
+        assert nvmet.NvmetHostClient(sock_path, pki_dir).healthz() == {"configfs": True}
+    finally:
+        for stop in stoppers:
+            stop()
