@@ -777,3 +777,19 @@ def test_push_carries_derived_tls_psk(client, auth_headers, register_claimed_dev
     assert seen == [TLS_PSK_KAT]
     assert client.delete("/workers/worker-01/credential", headers=auth_headers).status_code == 200
     assert seen[-1] is None
+
+
+@pytest.mark.parametrize("bad_port", ["4421\nset evil 1", "0", "65536", "44a1", "٤٤٢١"])
+def test_boot_vars_rejects_invalid_data_port(
+    client, auth_headers, register_claimed_device, mock_agent_client, signed_boot_vars, bad_port,
+):
+    """trsvcid 直接进 `set nbft-tls-port`：非 ASCII 数字或越界一律拒绝引导。"""
+    _setup_worker_with_disk(
+        client, auth_headers, register_claimed_device, mock_agent_client,
+        backend="nvmet",
+        port={"port_id": "2", "trtype": "tcp", "trsvcid": bad_port, "tsas": "tls1.3", "ready": True},
+    )
+    res = signed_boot_vars(MAC_A, "worker-01")
+    assert res.status_code == 200
+    assert "no per-worker boot vars found" in res.text
+    assert "nbft-tls-port" not in res.text

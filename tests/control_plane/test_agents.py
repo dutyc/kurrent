@@ -424,3 +424,33 @@ class TestMasterTags:
         assert tagged["os_version"] == "24.04"
         untagged = next(m for m in masters if m["name"] == "unlabeled-master")
         assert "os" not in untagged and "os_version" not in untagged  # 未登记不附加
+
+
+class TestStoragerIpValidation:
+    """storager_ip 直接进 iPXE 启动脚本：只接受 IP 或点分主机名。"""
+
+    @pytest.mark.parametrize("value", ["10.0.0.5", "2001:db8::1", "storage-01.example.com"])
+    def test_accepts_ip_or_hostname(self, client, auth_headers, agent_payload, value):
+        res = client.post("/agents", json={**agent_payload, "storager_ip": value},
+                          headers=auth_headers)
+        assert res.status_code == 201, res.text
+        assert res.json()["storager_ip"]
+
+    @pytest.mark.parametrize("value", [
+        "10.0.0.5\nset os evil",
+        "10.0.0.5 set x",
+        "bad_host!",
+        "storage 01",
+    ])
+    def test_rejects_injection_characters(self, client, auth_headers, agent_payload, value):
+        res = client.post("/agents", json={**agent_payload, "storager_ip": value},
+                          headers=auth_headers)
+        assert res.status_code == 400
+        assert "storager_ip" in res.text
+
+    def test_update_rejects_invalid_value(self, client, auth_headers, agent_payload):
+        assert client.post("/agents", json=agent_payload, headers=auth_headers).status_code == 201
+        res = client.put("/agents/a1b2c3d4e5f6",
+                         json={**agent_payload, "storager_ip": "1.2.3.4;reboot"},
+                         headers=auth_headers)
+        assert res.status_code == 400

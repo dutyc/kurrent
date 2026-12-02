@@ -16,7 +16,7 @@ from ..core.ops import record
 from ..storage.tx import tx
 from ..storage import masters as master_tags
 from ..storage import workers as workers_repo
-from ..core.utils import canonical_agent_id, canonical_os, canonical_os_version, client_host, worker_disks
+from ..core.utils import canonical_agent_id, canonical_os, canonical_os_version, canonical_storager_ip, client_host, worker_disks
 
 from ..auth.principal import PrincipalRouter
 
@@ -41,7 +41,7 @@ def create_agent(req: CreateAgentRequest, request: Request):
     base_url = req.base_url.strip().rstrip("/")
     if not base_url.startswith(("http://", "https://")):
         raise HTTPException(400, "base_url must start with http:// or https://")
-    storager_ip = req.storager_ip.strip() if req.storager_ip else None
+    storager_ip = canonical_storager_ip(req.storager_ip)
     try:
         agents.get(agent_id)
         raise HTTPException(409, f"agent already exists: {agent_id}")
@@ -72,7 +72,7 @@ def update_agent(agent_id: str, req: UpdateAgentRequest, request: Request):
     base_url = req.base_url.strip().rstrip("/")
     if not base_url.startswith(("http://", "https://")):
         raise HTTPException(400, "base_url must start with http:// or https://")
-    storager_ip = req.storager_ip.strip() if req.storager_ip else None
+    storager_ip = canonical_storager_ip(req.storager_ip)
     try:
         current = agents.get(agent_id)
     except KeyError:

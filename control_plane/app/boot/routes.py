@@ -433,7 +433,13 @@ def _nvmet_data_port_for(agent_id: str) -> str:
     port = caps.get("port") or {}
     if not isinstance(port, dict) or not port.get("ready"):
         return ""
-    return str(port.get("trsvcid") or "")
+    raw = str(port.get("trsvcid") or "").strip()
+    # 端口直接进 iPXE 的 `set nbft-tls-port`：只接受 ASCII 十进制数字，且落在 1..65535
+    if not (raw.isascii() and raw.isdigit() and 1 <= int(raw) <= 65535):
+        log.warning("boot: agent %s reported invalid trsvcid %r; refusing boot projection",
+                    agent_id, raw)
+        return ""
+    return raw
 
 
 def _boot_vars_ipxe(payload: dict[str, Any]) -> str:
