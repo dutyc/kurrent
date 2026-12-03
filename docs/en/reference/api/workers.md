@@ -13,7 +13,7 @@ A Worker is a compute identity. The endpoints below create, query, check the sta
 Registers a Worker’s **identity**: hostname binding. **Storage and identity are separated** — this endpoint does not create any system disks. System disks must be created separately via `POST /workers/{worker_id}/luns/disk` (see [System disks](./disks.md)). `mac` is now **optional**:
 
 - Without `mac` → a pure idle Worker (hostname binding only; no device authorized). Bind a device later via `POST /devices/{mac}/bind`.
-- With `mac` → the device must exist in the device pool (`state=pooled`); it is validated and bound directly (one-to-one authorization). If the device is out-of-pool or already bound, a `409` is returned — **register first, then bind**.
+- With `mac` → the device must exist in the device pool (`state=pooled`) and already have a TPM identity; it is validated and bound directly (one-to-one authorization). Out-of-pool, no-identity or already-bound devices return `409` — **register and boot once to claim, then bind**.
 
 The Control Plane will:
 
@@ -94,7 +94,7 @@ To default to the iPXE configuration screen:
 Changes the Worker’s MAC binding (hostname unchanged), mapped internally to a **device rebind**. Bindings are authoritative in the device inventory (the `devices` table in `state/kurrent.db`); `dnsmasq/dhcp-hosts.conf` is only a derived projection. The Control Plane:
 
 1. Verifies the Worker exists (`404`) and the new MAC format (`400`).
-2. Requires the new MAC to be registered and either in the pool (`pooled`) or already bound to this Worker (idempotent, `changed=false`); unregistered, revoked or bound to another Worker yields `409`.
+2. Requires the new MAC to be registered with a TPM identity and either in the pool (`pooled`) or already bound to this Worker (idempotent, `changed=false`); unregistered, without identity, revoked or bound to another Worker yields `409`.
 3. Looks up the Worker’s current device in the inventory (**not** in dnsmasq): the old device returns to the pool, the new one is bound to the Worker.
 4. Writes `dnsmasq/dhcp-hosts.conf`: replaces the hostname binding when present, appends it when missing (dnsmasq watches the file; no HUP needed); a projection write failure rolls the inventory back.
 5. Records `worker.mac.update` (`old_mac` / `new_mac` / `changed` / `client`); when the inventory had no binding change (e.g. the same MAC again) `changed=false` and only the projection is repaired.
@@ -139,7 +139,7 @@ Returns the full Worker record (`mac` comes from a reverse lookup in the device 
 Bulk-creates Workers (**per-item independent** — a failure of one item does not affect the others; **idempotent** — re-running does not duplicate Workers). `worker_id`s are generated as `name_prefix` + an index (`worker-01`, `worker-02`, …; the index starts at `01` and its width adapts to `count` — `count=100` yields `worker-001` … `worker-100`).
 
 - Without `macs` → all Workers are **idle** (hostname binding only, no device authorized); bind them later via `POST /devices/{mac}/bind`
-- With `macs` (must be the same length as `count`) → each MAC is validated against the device pool and bound directly (same semantics as passing `mac` to `POST /workers`: the device must be `state=pooled`; pool-miss / already bound → that item is `failed` and **not created**, retry after fixing)
+- With `macs` (must be the same length as `count`) → each MAC is validated against the device pool and bound directly (same semantics as passing `mac` to `POST /workers`: the device must be `state=pooled` and have a TPM identity; pool-miss / no identity / already bound → that item is `failed` and **not created**, retry after fixing)
 
 ### Request Body Fields
 

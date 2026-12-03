@@ -44,8 +44,8 @@ class TestWorkerCreate:
         assert body["arch"] == "x86_64"
         assert body["boot"] == {"menu_default": "config", "menu_timeout": 5}
 
-    def test_create_with_mac_binds_device(self, client, auth_headers):
-        client.post("/devices", json={"mac": MAC_A}, headers=auth_headers)
+    def test_create_with_mac_binds_device(self, client, auth_headers, claimed_manual_device):
+        claimed_manual_device(MAC_A)
         res = client.post("/workers", json={"worker_id": "worker-01", "mac": MAC_A}, headers=auth_headers)
         assert res.status_code == 201, res.text
         assert res.json()["bound_device"] == MAC_A
@@ -99,9 +99,9 @@ class TestWorkerBatch:
         assert len(body["succeeded"]) == 0
         assert all(i["reason"] == "already exists" for i in body["skipped"])
 
-    def test_batch_create_with_macs(self, client, auth_headers):
+    def test_batch_create_with_macs(self, client, auth_headers, claimed_manual_device):
         for mac in (MAC_A, MAC_B, MAC_C):
-            client.post("/devices", json={"mac": mac}, headers=auth_headers)
+            claimed_manual_device(mac)
         res = client.post("/workers/batch", json={
             "count": 3, "name_prefix": "worker-",
             "macs": [MAC_A, MAC_B, MAC_C],
@@ -116,10 +116,10 @@ class TestWorkerBatch:
         }, headers=auth_headers)
         assert res.status_code == 400
 
-    def test_batch_device_conflict_item_failed(self, client, auth_headers):
+    def test_batch_device_conflict_item_failed(self, client, auth_headers, claimed_manual_device):
         # 设备已被其他 worker 占用 → 该项 failed 且不创建（worker 重名则 skipped，不在此用例范围）
-        client.post("/devices", json={"mac": MAC_A}, headers=auth_headers)
-        client.post("/devices", json={"mac": MAC_B}, headers=auth_headers)
+        claimed_manual_device(MAC_A)
+        claimed_manual_device(MAC_B)
         client.post("/workers", json={"worker_id": "worker-01", "mac": MAC_A}, headers=auth_headers)
         res = client.post("/workers/batch", json={
             "count": 2, "name_prefix": "node-",
@@ -136,9 +136,9 @@ class TestWorkerBatch:
 class TestWorkerMac:
     """MAC 换绑：hostname 不变，旧设备回池，新设备绑定。"""
 
-    def test_update_mac_rebind(self, client, auth_headers):
-        client.post("/devices", json={"mac": MAC_A}, headers=auth_headers)
-        client.post("/devices", json={"mac": MAC_B}, headers=auth_headers)
+    def test_update_mac_rebind(self, client, auth_headers, claimed_manual_device):
+        claimed_manual_device(MAC_A)
+        claimed_manual_device(MAC_B)
         client.post("/workers", json={"worker_id": "worker-01", "mac": MAC_A}, headers=auth_headers)
 
         res = client.put("/workers/worker-01/mac", json={"mac": MAC_B}, headers=auth_headers)
@@ -155,17 +155,17 @@ class TestWorkerMac:
         hosts = settings.dnsmasq_hosts_file.read_text(encoding="utf-8")
         assert MAC_B in hosts and MAC_A not in hosts
 
-    def test_update_mac_same_unchanged(self, client, auth_headers):
-        client.post("/devices", json={"mac": MAC_A}, headers=auth_headers)
+    def test_update_mac_same_unchanged(self, client, auth_headers, claimed_manual_device):
+        claimed_manual_device(MAC_A)
         client.post("/workers", json={"worker_id": "worker-01", "mac": MAC_A}, headers=auth_headers)
         res = client.put("/workers/worker-01/mac", json={"mac": MAC_A}, headers=auth_headers)
         assert res.status_code == 200
         assert res.json()["mac"] == MAC_A
 
-    def test_update_mac_without_dnsmasq_binding(self, client, auth_headers):
+    def test_update_mac_without_dnsmasq_binding(self, client, auth_headers, claimed_manual_device):
         """回归：全新 Worker 尚无 dnsmasq 绑定也能直接换绑（绑定是派生投影，不参与判定）。"""
         from control_plane.app.core.config import settings
-        client.post("/devices", json={"mac": MAC_B}, headers=auth_headers)
+        claimed_manual_device(MAC_B)
         client.post("/workers", json={"worker_id": "worker-01"}, headers=auth_headers)
         assert (not settings.dnsmasq_hosts_file.exists()
                 or "worker-01" not in settings.dnsmasq_hosts_file.read_text(encoding="utf-8"))
@@ -178,11 +178,11 @@ class TestWorkerMac:
         assert dev["bound_worker_id"] == "worker-01"
         assert f"{MAC_B},worker-01" in settings.dnsmasq_hosts_file.read_text(encoding="utf-8")
 
-    def test_update_mac_reads_ledger_not_dnsmasq(self, client, auth_headers):
+    def test_update_mac_reads_ledger_not_dnsmasq(self, client, auth_headers, claimed_manual_device):
         """旧设备从设备台账反查：dnsmasq 绑定丢失时仍能正确回池旧设备并补写新绑定。"""
         from control_plane.app.core.config import settings
-        client.post("/devices", json={"mac": MAC_A}, headers=auth_headers)
-        client.post("/devices", json={"mac": MAC_B}, headers=auth_headers)
+        claimed_manual_device(MAC_A)
+        claimed_manual_device(MAC_B)
         client.post("/workers", json={"worker_id": "worker-01", "mac": MAC_A}, headers=auth_headers)
         settings.dnsmasq_hosts_file.write_text("", encoding="utf-8")  # 模拟投影丢失
 
@@ -195,10 +195,10 @@ class TestWorkerMac:
         hosts = settings.dnsmasq_hosts_file.read_text(encoding="utf-8")
         assert f"{MAC_B},worker-01" in hosts and MAC_A not in hosts
 
-    def test_update_mac_same_repairs_missing_binding(self, client, auth_headers):
+    def test_update_mac_same_repairs_missing_binding(self, client, auth_headers, claimed_manual_device):
         """台账已绑定、dnsmasq 投影缺失时，同 MAC 调用补写投影而不是 409。"""
         from control_plane.app.core.config import settings
-        client.post("/devices", json={"mac": MAC_A}, headers=auth_headers)
+        claimed_manual_device(MAC_A)
         client.post("/workers", json={"worker_id": "worker-01", "mac": MAC_A}, headers=auth_headers)
         settings.dnsmasq_hosts_file.write_text("", encoding="utf-8")
 
@@ -206,17 +206,25 @@ class TestWorkerMac:
         assert res.status_code == 200, res.text
         assert f"{MAC_A},worker-01" in settings.dnsmasq_hosts_file.read_text(encoding="utf-8")
 
-    def test_update_mac_not_in_pool_409(self, client, auth_headers):
-        client.post("/devices", json={"mac": MAC_A}, headers=auth_headers)
+    def test_update_mac_requires_tpm_identity(self, client, auth_headers):
+        """换绑同样受身份前置约束：无 AK 设备不得经 MAC 换绑端点绑定。"""
+        client.post("/devices", json={"mac": MAC_B}, headers=auth_headers)
+        client.post("/workers", json={"worker_id": "worker-01"}, headers=auth_headers)
+        res = client.put("/workers/worker-01/mac", json={"mac": MAC_B}, headers=auth_headers)
+        assert res.status_code == 409
+        assert "TPM identity" in res.json()["detail"]
+
+    def test_update_mac_not_in_pool_409(self, client, auth_headers, claimed_manual_device):
+        claimed_manual_device(MAC_A)
         client.post("/workers", json={"worker_id": "worker-01", "mac": MAC_A}, headers=auth_headers)
         res = client.put("/workers/worker-01/mac", json={"mac": MAC_C}, headers=auth_headers)
         assert res.status_code == 409
 
-    def test_update_mac_projects_full_tag_for_new_device(self, client, auth_headers):
+    def test_update_mac_projects_full_tag_for_new_device(self, client, auth_headers, claimed_manual_device):
         """换绑到 full 设备时，dnsmasq 投影带 set:full 标签（首跳固件随设备走）。"""
         from control_plane.app.core.config import settings
-        client.post("/devices", json={"mac": MAC_A}, headers=auth_headers)
-        client.post("/devices", json={"mac": MAC_B, "boot_firmware": "full"}, headers=auth_headers)
+        claimed_manual_device(MAC_A)
+        claimed_manual_device(MAC_B, boot_firmware="full")
         client.post("/workers", json={"worker_id": "worker-01", "mac": MAC_A}, headers=auth_headers)
 
         res = client.put("/workers/worker-01/mac", json={"mac": MAC_B}, headers=auth_headers)
@@ -489,8 +497,8 @@ class TestDefaultBoot:
 class TestWorkerDelete:
     """删除：台账移除 + 设备回池 + dnsmasq 清理；批量逐项独立。"""
 
-    def test_delete_worker(self, client, auth_headers):
-        client.post("/devices", json={"mac": MAC_A}, headers=auth_headers)
+    def test_delete_worker(self, client, auth_headers, claimed_manual_device):
+        claimed_manual_device(MAC_A)
         client.post("/workers", json={"worker_id": "worker-01", "mac": MAC_A}, headers=auth_headers)
         res = client.delete("/workers/worker-01", headers=auth_headers)
         assert res.status_code == 200

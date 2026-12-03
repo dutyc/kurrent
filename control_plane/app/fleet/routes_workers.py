@@ -269,6 +269,11 @@ def update_worker_mac(worker_id: str, req: UpdateWorkerMacRequest, request: Requ
             bound_worker = new_dev.get("bound_worker_id") if new_state == "bound" else None
             if bound_worker and bound_worker != worker_id:
                 raise HTTPException(409, f"device already bound to {bound_worker}: {new_mac}")
+            # 身份前置（与 _bind_device 同口径）：新绑定要求设备已有 TPM 身份；
+            # 已是本 worker 的幂等路径不拦（允许补写丢失的投影）
+            if bound_worker != worker_id and not (new_dev.get("identity") or {}).get("ak_public"):
+                raise HTTPException(409, f"device has no TPM identity: {new_mac}; "
+                                         "boot once to claim it before binding")
 
             old_mac = next((mac for mac, dev in devs.items()
                             if dev.get("state") == "bound" and dev.get("bound_worker_id") == worker_id), None)

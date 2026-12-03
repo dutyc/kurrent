@@ -161,7 +161,7 @@ iPXE device info reporting endpoint (**no auth**; `boot.ipxe.cfg` chains it befo
 
 Behavior:
 
-- Registered device: updates the fingerprint (non-empty fields overwrite) + `last_seen`; `state` unchanged; while the window is open, a valid AK fills in `identity` (AK claim, not constrained by the admission quota); an AK mismatch is rejected (only audited as `device.claim rejected`)
+- Registered device: updates the fingerprint (non-empty fields overwrite) + `last_seen`; `state` unchanged. With the window open, a valid AK and `sb=1`, only a `pooled` device has `identity` filled in (AK claim, not constrained by the admission quota). An AK mismatch is rejected (`device.claim rejected`, reason `ak_mismatch`); a bound / revoked device is refused (reason `not_pooled`); `sb!=1` is refused (reason `sb_disabled`). Binding is authorization, so the identity must exist before binding; the device can only be claimed again after it returns to the pool
 - Revoked device: ignored (not updated, not resurrected)
 - Unknown MAC + window open + quota left + valid AK + `sb=1`: enters the pool (`state=pooled`, `identity` written, `source=ipxe`, audited as `device.ak.register`)
 - Unknown MAC + window closed / quota used up / no valid AK / `sb!=1`: no pool entry and no ledger write (audited as `device.register rejected` with reason `window_closed` / `no_tpm` / `sb_disabled`; enrollment only during the window and bounded by the admission quota, see [Boot chain](./boot.md))
@@ -176,14 +176,14 @@ curl "https://<host>/devices/report?mac=000c29b98b2d&uuid=4c4c4544-...&manufactu
 
 ### POST /devices/{mac}/bind
 
-Binds a device to a Worker (one-to-one authorization). **409** by default when the device or the Worker is already bound; `force=true` performs an **atomic rebind**: pre-check → new binding persisted → old binding cleared (old device back to the pool) → on failure the ledger snapshot is restored and dnsmasq is best-effort restored (see “Implementation Boundaries”, §17). Idempotent: re-binding the same device to the same Worker returns `200` without changes.
+Binds a device to a Worker (one-to-one authorization). The device must already have a TPM identity (`identity.ak_public`), otherwise **409** — boot the device once to claim its AK during the window, then bind. **409** by default when the device or the Worker is already bound; `force=true` performs an **atomic rebind**: pre-check → new binding persisted → old binding cleared (old device back to the pool) → on failure the ledger snapshot is restored and dnsmasq is best-effort restored (see “Implementation Boundaries”, §17). Idempotent: re-binding the same device to the same Worker returns `200` without changes.
 
 | Query Parameter | Required | Default | Description |
 |---|---:|---|---|
 | `worker_id` | Yes | — | Target Worker. |
 | `force` | No | `false` | Atomic rebind when device or Worker is already bound. |
 
-**404**: device or Worker not found. **409**: device revoked / already bound (without `force`) / Worker already bound (without `force`) / dnsmasq conflict.
+**404**: device or Worker not found. **409**: device has no TPM identity / device revoked / already bound (without `force`) / Worker already bound (without `force`) / dnsmasq conflict.
 
 Rebind scenarios with `force=true`:
 
@@ -231,8 +231,8 @@ Bulk bind **preview** (read-only, no writes): pairs the manifest into a pairing 
 
 Classification per entry (independent, no whole-batch rejection):
 
-- `matched`: device pooled + Worker exists + Worker unbound (includes `device_state`, `worker_state`, `fingerprint_mismatch`)
-- `conflicts`: device already bound / Worker already bound / duplicate MAC in manifest / Worker not found
+- `matched`: device pooled with a TPM identity + Worker exists + Worker unbound (includes `device_state`, `worker_state`, `fingerprint_mismatch`)
+- `conflicts`: device has no TPM identity (boot once to claim before binding) / device already bound / Worker already bound / duplicate MAC in manifest / Worker not found
 - `not_found`: device out of pool (`device not in pool`), revoked, or invalid MAC
 
 `fingerprint_mismatch` is `null` when consistent; otherwise `{"fields": ["serial", ...]}` — declaration values that differ from reported values (both non-empty). It is advisory and does not block binding.
@@ -244,7 +244,7 @@ Classification per entry (independent, no whole-batch rejection):
 Bulk bind **execution** (idempotent, per-entry independent; failures of one entry do not affect the rest). Same request body as the batch-bind preview. Classification:
 
 - `succeeded`: bound now (with `fingerprint_mismatch` marker if declared values differ)
-- `skipped`: already bound (same Worker) / device already bound to another Worker / Worker already bound / duplicate MAC in manifest
+- `skipped`: already bound (same Worker) / device has no TPM identity / device already bound to another Worker / Worker already bound / duplicate MAC in manifest
 - `failed`: device not found (out-of-pool — import first via `POST /devices` or bulk import) / invalid MAC
 
 **Audit**: besides the `device.bind.batch` summary, every `succeeded` entry also records a per-device `device.bind` (`mac` / `worker_id`), keeping device binding history (`GET /operations?mac=`) complete; `skipped` / `failed` are only counted in the summary.

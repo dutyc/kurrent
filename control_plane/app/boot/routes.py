@@ -168,6 +168,13 @@ def device_report(
                     if old_ak != ak_hex:
                         # AK 不一致：拒绝覆盖（恢复走删登记流程），仅审计
                         record("device.claim", "rejected", mac=normalized, reason="ak_mismatch")
+                elif not sb_ok:
+                    # 与入池口径对齐：认领同样要求 sb=1（自报值，仅一致性门禁）
+                    record("device.claim", "rejected", mac=normalized, reason="sb_disabled")
+                elif existing.get("state") != "pooled":
+                    # 状态门禁：匿名认领只对池中设备开放；已绑定/已吊销设备身份
+                    # 不可被网络上报改写（绑定即授权，identity 须在绑定前建立）
+                    record("device.claim", "rejected", mac=normalized, reason="not_pooled")
                 else:
                     existing["identity"] = identity
                     existing["attestation"] = {

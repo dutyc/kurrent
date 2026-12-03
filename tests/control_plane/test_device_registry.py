@@ -81,6 +81,36 @@ class TestDeviceReport:
         ops = client.get("/operations", headers=auth_headers).json()["entries"]
         assert any(e["op"] == "device.claim" and e["status"] == "ok" and e.get("mac") == MAC_A for e in ops)
 
+    def test_claim_rejects_non_pooled_device(self, client, auth_headers, tpm_identity):
+        """状态门禁：已绑定设备（无 AK）不得被匿名认领——绑定即授权，身份须先建立。"""
+        from control_plane.app.storage import devices as device_rows
+
+        client.post("/devices", json={"mac": MAC_A}, headers=auth_headers)
+        client.post("/workers", json={"worker_id": "worker-01"}, headers=auth_headers)
+        dev = device_rows.get(MAC_A)
+        dev["state"] = "bound"
+        dev["bound_worker_id"] = "worker-01"
+        device_rows.upsert(dev)  # 存量形态：新绑定已被身份前置拦下，直造台账
+        client.post("/settings/registration-window", json={"ttl_minutes": 30}, headers=auth_headers)
+        assert _report(client, MAC_A, tpm_identity).status_code == 200
+        after = client.get(f"/devices/{MAC_A}", headers=auth_headers).json()
+        assert after["identity"] is None
+        assert after["state"] == "bound"
+        ops = client.get("/operations", headers=auth_headers).json()["entries"]
+        assert any(e["op"] == "device.claim" and e["status"] == "rejected"
+                   and e.get("reason") == "not_pooled" and e.get("mac") == MAC_A for e in ops)
+
+    def test_claim_requires_secure_boot(self, client, auth_headers, tpm_identity):
+        """与入池口径对齐：存量认领同样要求 sb=1。"""
+        client.post("/devices", json={"mac": MAC_A}, headers=auth_headers)
+        client.post("/settings/registration-window", json={"ttl_minutes": 30}, headers=auth_headers)
+        assert _report(client, MAC_A, tpm_identity, sb="0").status_code == 200
+        dev = client.get(f"/devices/{MAC_A}", headers=auth_headers).json()
+        assert dev["identity"] is None
+        ops = client.get("/operations", headers=auth_headers).json()["entries"]
+        assert any(e["op"] == "device.claim" and e["status"] == "rejected"
+                   and e.get("reason") == "sb_disabled" and e.get("mac") == MAC_A for e in ops)
+
     def test_ak_mismatch_rejected(self, client, auth_headers, tpm_identity, register_claimed_device):
         register_claimed_device(MAC_A)
         # 另一把 AK → 拒绝覆盖（identity 不变 + 审计 rejected）
