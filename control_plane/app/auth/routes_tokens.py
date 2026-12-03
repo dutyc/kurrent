@@ -66,7 +66,12 @@ def issue_token(request: Request, req: IssueTokenRequest | None = None):
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
     else:
-        agent_id = (req.agent_id if req else "").strip() or pki.generate_agent_id()
+        requested_agent_id = (req.agent_id if req else "").strip()
+        # 显式给已有身份发 token（恢复/重发）是管理员动作：enroll-scope 自动化
+        # 只能让控制面分配新身份，避免把「给任意 agent_id 补证」变成低权能力。
+        if requested_agent_id and not ident.is_admin:
+            raise HTTPException(403, "explicit agent_id requires admin credentials")
+        agent_id = requested_agent_id or pki.generate_agent_id()
         try:
             token = pki.issue_bootstrap_token(
                 config.settings.pki_dir, agent_id=agent_id,

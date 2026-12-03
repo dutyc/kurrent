@@ -34,8 +34,8 @@ class AgentAPIError(Exception):
 class _AgentHTTPSConnection(http.client.HTTPSConnection):
     """在 TLS 握手后、发送请求前校验对端 serving 证书的 CN。
 
-    SAN 只证明地址；base_url 由节点声明自报，恶意节点可声明他人地址换到
-    一张 SAN 匹配的证书。CN 绑定台账里的 agent 身份才能挡住这种冒用。
+    SAN 只证明地址；base_url 由管理员维护，但不法节点仍可冒用他人地址。
+    CN 绑定台账里的 agent 身份才能挡住这种冒用。
     """
 
     def __init__(self, host: str, port: int, *, context: ssl.SSLContext,

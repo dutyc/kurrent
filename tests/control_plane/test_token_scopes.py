@@ -58,15 +58,25 @@ def test_readonly_token_is_read_only(client, secure):
     assert client.post("/pki/tokens", json={"usage": "admin"}, headers=headers).status_code == 403
 
 
-def test_enroll_token_can_only_issue_bootstrap_tokens(client, secure):
+def test_enroll_token_can_only_issue_new_identities(client, secure):
     out = _issue(client, scopes=["enroll"])
     token = out["token"]
     headers = {"Authorization": f"Bearer {token}"}
 
-    created = client.post("/pki/tokens", json={"usage": "bootstrap", "agent_id": "456789abcdea"},
-                          headers=headers)
+    # 只能让控制面分配新身份；给显式 agent_id 补证属于管理员恢复动作
+    created = client.post("/pki/tokens", json={"usage": "bootstrap"}, headers=headers)
     assert created.status_code == 201, created.text
-    assert created.json()["agent_id"] == "456789abcdea"
+    assert created.json()["agent_id"]
+    denied = client.post("/pki/tokens",
+                         json={"usage": "bootstrap", "agent_id": "456789abcdea"},
+                         headers=headers)
+    assert denied.status_code == 403
+    assert "admin" in denied.json()["detail"]
+    # 管理员仍可给已有身份签发（恢复）
+    admin_created = client.post("/pki/tokens",
+                                json={"usage": "bootstrap", "agent_id": "456789abcdea"},
+                                headers=cert_headers(ADMIN_DN))
+    assert admin_created.status_code == 201, admin_created.text
     # 提权：enroll token 不得签发 admin token，也不得做其他写操作
     assert client.post("/pki/tokens", json={"usage": "admin"}, headers=headers).status_code == 403
     assert client.post("/devices", json={"mac": TEST_MAC}, headers=headers).status_code == 403

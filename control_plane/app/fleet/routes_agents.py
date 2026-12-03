@@ -66,24 +66,17 @@ def create_agent(req: CreateAgentRequest, request: Request):
 def update_agent(agent_id: str, req: UpdateAgentRequest, request: Request):
     """更新已有 Agent：覆盖 agents 表 中对应条目（id 不可改，走路径参数）。
     enabled=false 停用（排空语义：不接新增盘，存量盘照常服务）。
-    base_url 归属：自动登记（tags 含 auto）的节点其地址由节点声明管理——
-    控制面侧改动会在下次 renew 被声明值冲掉，故拒绝并指路；手工登记节点仍可改。"""
+    base_url 是控制面投递凭据的锚点，由管理员在此显式维护；节点 enroll/renew
+    不再自动改写（声明地址漂移只报告）。"""
     agent_id = agent_id.strip()
     base_url = req.base_url.strip().rstrip("/")
     if not base_url.startswith(("http://", "https://")):
         raise HTTPException(400, "base_url must start with http:// or https://")
     storager_ip = canonical_storager_ip(req.storager_ip)
     try:
-        current = agents.get(agent_id)
+        agents.get(agent_id)
     except KeyError:
         raise HTTPException(404, f"agent not found: {agent_id}") from None
-    if base_url != current.base_url and "auto" in current.tags:
-        raise HTTPException(
-            409,
-            f"base_url is managed by the node declaration (storager/kurrent.yaml "
-            f"spec.agent.advertiseUrl): edit the declaration on the node and re-run "
-            f"'kurrent join'; renew will sync it (current: {current.base_url})",
-        )
 
     agents.update(
         agent_id,
@@ -103,8 +96,8 @@ def update_agent(agent_id: str, req: UpdateAgentRequest, request: Request):
 def delete_agent(agent_id: str, request: Request):
     """删除 Agent 台账：移除 agents 表 条目 + 清理其母盘标签（控制面台账）。
     仅台账删除：不触碰节点上的证书/盘文件。
-    语义（A2 裁定推论）：删除是**软删除**——节点仍带声明在跑，下次 renew 会按声明
-    自动重新登记；真正下线一台节点须在节点侧操作（停容器/撤声明）。
+    语义（A2 裁定推论）：删除是**软删除**——节点仍在运行时，下次 renew 发现身份
+    缺失会自动重新登记（地址取节点上报值）；真正下线一台节点须在节点侧操作（停容器/撤声明）。
     响应附 disks_hosted / affected_workers（仅告知，不拦截）：登记删除后，这些 Worker
     挂在该节点上的盘在节点重新登记前无法投影引导地址（登记即认知）。"""
     agent_id = agent_id.strip().lower()

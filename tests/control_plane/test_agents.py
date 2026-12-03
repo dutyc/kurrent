@@ -70,9 +70,8 @@ class TestAgentCrud:
         assert body["storager_ip"] is None
         assert body["remark"] == "standby storage node"
 
-    def test_update_base_url_refused_for_auto_registered(self, client, auth_headers):
-        """自动登记（tags 含 auto）节点：base_url 由节点声明管理，PUT 改地址 → 409 并指路
-        （改了也会在下次 renew 被声明值冲掉）；同址提交（WebUI 编辑保存的常规形态）不受限。"""
+    def test_update_base_url_allowed_for_auto_registered(self, client, auth_headers):
+        """地址归管理面：自动登记节点也可由管理员改 base_url（节点请求不再自动改写）。"""
         client.post("/agents", json={
             "id": "c3d4e5f60123", "base_url": "http://c3d4e5f60123:8000",
             "role": {"disk": True, "cd": False}, "tags": ["auto", "storage"],
@@ -81,13 +80,8 @@ class TestAgentCrud:
             "base_url": "http://c3d4e5f60123-moved:9000",
             "role": {"disk": True, "cd": False}, "tags": ["auto", "storage"],
         }, headers=auth_headers)
-        assert res.status_code == 409
-        assert "node declaration" in res.json()["detail"]
-        res = client.put("/agents/c3d4e5f60123", json={
-            "base_url": "http://c3d4e5f60123:8000",
-            "role": {"disk": True, "cd": False}, "tags": ["auto", "storage"],
-        }, headers=auth_headers)
         assert res.status_code == 200
+        assert res.json()["base_url"] == "http://c3d4e5f60123-moved:9000"
 
     def test_update_base_url_allowed_for_manual_agent(self, client, auth_headers, agent_payload):
         """手工登记节点（无 auto 标签）：无节点声明可依，地址归控制面，仍可改。"""
