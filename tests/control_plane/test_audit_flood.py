@@ -53,3 +53,18 @@ class TestAnonymousDenialSampling:
         for _ in range(12):
             assert client.get(path).status_code == 404
         assert len([r for r in _audit_rows() if r["route"] in {f"GET {path}", path}]) == 4
+
+
+class TestGlobalAuditCeiling:
+    def test_distributed_failures_hit_global_cap(self, client, monkeypatch):
+        """多 IP 轮换也绕不过全局上限：超出后只留一条全局告警。"""
+        monkeypatch.setenv("KURRENT_CP_RATE_LIMIT_AUDIT_DENY", "1000")
+        monkeypatch.setenv("KURRENT_CP_RATE_LIMIT_AUDIT_DENY_GLOBAL", "3")
+        monkeypatch.setenv("KURRENT_CP_RATE_LIMIT_AUDIT_DENY_GLOBAL_ALARM", "1")
+        path = "/definitely-not-a-route"
+        for i in range(10):
+            res = client.get(path, headers={"x-real-ip": f"10.0.0.{i}"})
+            assert res.status_code == 404
+        rows = [r for r in _audit_rows() if r["route"] in {f"GET {path}", path}]
+        assert len(rows) == 4
+        assert len([r for r in rows if r["reason"] == "auth_deny_suppressed"]) == 1

@@ -54,13 +54,22 @@ def install(app) -> None:
             response.headers["X-Request-Id"] = request_id
             return response
         # 匿名失败请求按来源采样：保留前 N 条证据，超出只发一条节流告警。
-        if ident is None and status >= 400 and ratelimit.check("audit_deny", client_ip):
-            if ratelimit.check("audit_deny_alarm", client_ip) is None:
-                audit.alarm("auth_deny_suppressed",
-                            detail="unauthenticated failure audit sampled per source",
-                            route=path)
-            response.headers["X-Request-Id"] = request_id
-            return response
+        # 另有全局限：多 IP 洪泛也不能按来源数线性放大审计写入。
+        if ident is None and status >= 400:
+            if ratelimit.check("audit_deny_global", "*") is not None:
+                if ratelimit.check("audit_deny_global_alarm", "*") is None:
+                    audit.alarm("auth_deny_suppressed",
+                                detail="unauthenticated failure audit globally capped",
+                                route=path)
+                response.headers["X-Request-Id"] = request_id
+                return response
+            if ratelimit.check("audit_deny", client_ip) is not None:
+                if ratelimit.check("audit_deny_alarm", client_ip) is None:
+                    audit.alarm("auth_deny_suppressed",
+                                detail="unauthenticated failure audit sampled per source",
+                                route=path)
+                response.headers["X-Request-Id"] = request_id
+                return response
 
         cert_issuer = (request.headers.get("X-Client-Cert-Issuer", "")
                        or request.headers.get("X-Client-Cert-Raw-Issuer", ""))

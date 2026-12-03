@@ -6,7 +6,8 @@
 
 - enroll：POST /enroll 的引导尝试（无匹配 token 的请求每次都会写审计行）；
 - audit_deny：匿名请求 4xx 的审计写入（超出后只保留告警，不逐条落库）；
-- *_alarm：对应限速的告警节流（同一来源每分钟一次）。
+- audit_deny_global：全部来源合计的匿名失败上限（防多 IP 洪泛仍线性写库）；
+- *_alarm：对应限速的告警节流（同一来源每分钟一次，global 为全局限一次）。
 
 阈值可用 KURRENT_CP_RATE_LIMIT_<SCOPE> 覆盖（每分钟次数，<=0 关闭）。
 """
@@ -20,7 +21,8 @@ WINDOW_SECONDS = 60.0
 DEFAULT_LIMITS = {"report": 120, "challenge": 120, "rotate": 10, "boot_vars": 240,
                   "boot_phase": 240, "enroll_report": 60,
                   "enroll": 30, "enroll_alarm": 1,
-                  "audit_deny": 60, "audit_deny_alarm": 1}
+                  "audit_deny": 60, "audit_deny_alarm": 1,
+                  "audit_deny_global": 600, "audit_deny_global_alarm": 1}
 # 上限防护：来源 IP 很多时清掉窗口内已无请求的桶（正常规模远低于此）
 _MAX_BUCKETS = 4096
 
