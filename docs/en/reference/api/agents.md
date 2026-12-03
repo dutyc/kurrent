@@ -198,13 +198,13 @@ curl -s -X POST "$BASE_URL/agents/probe" \
 
 Updates an existing Agent: overwrites the corresponding entry in the `agents` table in `state/kurrent.db` and takes effect immediately (disk creation / mount scheduling uses the new configuration). The `id` cannot be changed (taken from the path parameter).
 
-Use cases: disable/enable a node (drain), data-plane address migration, remark and role adjustments. **For auto-registered nodes (tags containing `auto`), `base_url` is managed by the node declaration** (declaration authority, see [Identity and PKI](./identity.md)): submitting the current value succeeds (the regular shape of a WebUI edit save); submitting a different value returns `409` — after a node move, edit `spec.agent.advertiseUrl` in the node’s `storager/kurrent.yaml` and re-run `kurrent join`; renewal syncs it automatically. Manually registered nodes can still change the address from the control plane.
+Use cases: disable/enable a node (drain), data-plane address migration, remark and role adjustments. `base_url` is maintained by an administrator (auto-registered nodes included): it is the target for credential delivery and serving-certificate verification, and the control plane switches to the new address immediately after `PUT`; the serving certificate SAN is re-signed from the registered value at the node's next enroll/renew. The address reported by the node on enroll/renew is **not written back to the registry**; a mismatch with the registered host only records an `agent.address.drift` audit entry (see [Identity and PKI](./identity.md)).
 
 ### Request Body Fields
 
 | Field | Required | Description |
 |---|---:|---|
-| `base_url` | Yes | Agent Control Plane API address. Must start with `http://` or `https://`. Trailing `/` is removed automatically. **Not editable for auto-registered nodes** (managed by the node declaration, see the description). |
+| `base_url` | Yes | Agent Control Plane API address. Must start with `http://` or `https://`. Trailing `/` is removed automatically. |
 | `storager_ip` | No | Data-plane address. Falls back to the hostname of `base_url` if omitted. |
 | `role` | No | Roles: `disk` = can create system disks, `cd` = can mount ISOs. Default `{disk: false, cd: false}`. |
 | `tags` | No | Free-form tag array (human annotations only). |
@@ -247,9 +247,9 @@ curl -s -X PUT "$BASE_URL/agents/c3d4e5f60123" \
 |---|---|
 | `400` | `base_url` does not start with http(s) |
 | `404` | Agent `id` not found |
-| `409` | Changing `base_url` of an auto-registered node (tags contain `auto`; the address is managed by the node declaration — the error message explains how to change it) |
+| `404` | Agent not found |
 
-> **Probing during edit**: In edit scenarios, it is recommended to first call `POST /agents/probe` to verify the address is reachable before saving. The probe authenticates with the Control Plane’s mTLS client certificate (identity bound to the component CA) — no token is required. For auto-registered nodes the address is read-only and the probe runs against the current value.
+> **Probing during edit**: In edit scenarios, it is recommended to first call `POST /agents/probe` to verify the address is reachable before saving. The probe authenticates with the Control Plane’s mTLS client certificate (identity bound to the component CA) — no token is required.
 
 ---
 
@@ -311,7 +311,7 @@ Returns `{ "agent": ..., "name": ..., "removed": true|false }` (`removed=false` 
 
 Removes the Agent’s registry entry (the `agents` table in `state/kurrent.db`) and cleans up its master tags (the `masters` table in `state/kurrent.db`). **Control-plane records only — nothing is blocked and no certificates/running LUNs on the node are touched**.
 
-Semantics (a corollary of declaration authority): the deletion is **soft** — the node still runs with its declaration and re-registers automatically at the next renewal (re-joining requires no new bootstrap token); to truly decommission a node, act on the **node side** (stop the containers / remove the declaration). Side effect: after the registry entry is removed, disks still hosted on that node cannot have their boot addresses projected until the node re-registers (the registry is the knowledge); the response reports this via `disks_hosted` / `affected_workers` (informational only, not blocking).
+Semantics: the deletion is **soft** — while the node keeps running, the next renewal re-registers a missing identity (the address comes from the value the node reports); to truly decommission a node, act on the **node side** (stop the containers / remove the declaration). Side effect: after the registry entry is removed, disks still hosted on that node cannot have their boot addresses projected until the node re-registers (the registry is the knowledge); the response reports this via `disks_hosted` / `affected_workers` (informational only, not blocking).
 
 ### curl
 

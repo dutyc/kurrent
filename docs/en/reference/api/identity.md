@@ -10,7 +10,7 @@ Management identities are issued by three CA roots. The endpoints below cover on
 
 ### Description
 
-The control plane issues a **node-bound bootstrap token** (`<6-hex>.<16-hex>`, only the sha256 hash is stored, TTL defaults to **60 minutes**, max 24 hours): issuance may specify `agent_id` (only 12 lowercase hex characters); when omitted the control plane allocates a new identity, and enroll only accepts that identity. Tokens are **single-use by default**: an allowance is reserved atomically before issuance and released if issuance fails; bulk onboarding uses `max_uses` (`--uses N`, 1..1000 and no higher than `spec.pki.bootstrapTokenMaxUses`, default 100) explicitly instead of unlimited reuse. Every issuance is a new token (plaintext unrecoverable); **revocation is supported** (`DELETE /pki/tokens/{token_id}`, deletion takes effect immediately); unrevoked tokens expire naturally.
+The control plane issues a **node-bound bootstrap token** (`<6-hex>.<16-hex>`, only the sha256 hash is stored, TTL defaults to **60 minutes**, max 24 hours): issuance may specify `agent_id` (only 12 lowercase hex characters, requires admin credentials); when omitted the control plane allocates a new identity, and enroll only accepts that identity. Tokens are **single-use by default**: an allowance is reserved atomically before issuance and released if issuance fails; bulk onboarding uses `max_uses` (`--uses N`, 1..1000 and no higher than `spec.pki.bootstrapTokenMaxUses`, default 100) explicitly instead of unlimited reuse. Every issuance is a new token (plaintext unrecoverable); **revocation is supported** (`DELETE /pki/tokens/{token_id}`, deletion takes effect immediately); unrevoked tokens expire naturally.
 
 The node identity is a machine identity and accepts only 12 lowercase hex characters. The control plane allocates it when a bootstrap token is issued (a new identity when `agent_id` is omitted, or the supplied existing identity for recovery) and returns it in the response and the printed join command; `kurrent token create` and the WebUI only call this endpoint and consume the returned `agent_id`. Join writes it to `storager/state/agent.id` under the node state root, which is not part of the node declaration. Nicknames belong to the control-plane ledger.
 
@@ -19,14 +19,16 @@ The `nvmet-host` component credential is **not issued here**: when an agent enro
 ### POST /pki/tokens
 
 Request body: `{"usage": "bootstrap", "agent_id": "<existing node id, optional>", "component": "agent", "max_uses": 1}`
-(bootstrap is the default; omitting `agent_id` makes the control plane allocate a new identity; `component` is `agent` | `nvmet-host`; `max_uses` is 1..1000,
+(bootstrap is the default; omitting `agent_id` makes the control plane allocate a new identity; an explicit `agent_id` binds an existing identity for recovery and requires admin credentials; `component` is `agent` | `nvmet-host`; `max_uses` is 1..1000,
 default 1, and no higher than `spec.pki.bootstrapTokenMaxUses`), or
 `{"usage": "admin", "scopes": ["readonly"], "ttl_hours": 24}`
 (management token for the authenticator chain Bearer path; scope is `admin` | `readonly` |
 `enroll`, default `admin`; TTL is 1 hour up to `spec.auth.tokenMaxTtlHours` (default 720),
 default 24). Scopes cap authority:
 `readonly` is read-only, `enroll` may only issue bootstrap tokens (every other read or
-write endpoint and session exchange returns `403`); `readonly` / `enroll` tokens may not
+write endpoint and session exchange returns `403`), and an `enroll` token can only have
+the control plane allocate a new identity (a bootstrap token with an explicit `agent_id`
+requires admin credentials); `readonly` / `enroll` tokens may not
 issue admin tokens.
 
 #### curl
@@ -127,7 +129,7 @@ First-report auto-registration: when an `agent` component enrolls (`POST /enroll
 - The response includes `renew_threshold` (`spec.pki.renewThreshold`, default 0.2): components persist it as `policy.json` and renew when the certificate's remaining lifetime drops below it; legacy components ignore the field (keep the built-in default)
 - `nvmet-host` components are **not auto-registered** (they share the agent_id; the agent component must be registered first — otherwise 400, container restart retries; the allowance is not consumed)
 - A non-empty `base_url` must start with `http://` / `https://`, otherwise 400 (no auto-registration)
-- When an already-registered agent enrolls/renews again, `base_url` / `role.cd` are **refreshed from the node declaration** (declaration authority: the node’s file wins — after a node move, the next renewal aligns the registry, no reinstall needed); control-plane attributes `enabled` / `storager_ip` / `tags` / `remark` are **left untouched**, and fields the node does not report keep their current values
+- When an already-registered agent enrolls/renews again, only `role.cd` is refreshed; **`base_url` is not written back to the registry** (the registered value is maintained by an administrator via `PUT /agents/{id}`), and a reported host that differs from the registered one only records an `agent.address.drift` audit entry (report-only, never rewritten); control-plane attributes `enabled` / `storager_ip` / `tags` / `remark` are **left untouched**, and fields the node does not report keep their current values
 - An agent reporting `backend=nvmet` gets an extra `nvmet_token` field in the response (derived nvmet-host credential); stgt/lio backends and legacy agents have no such field
 - The response also carries `nodes_crl` / `control_crl` (PEM) and `next_update`, which components persist for inbound/outbound revocation checks; if CRL generation fails these fields are omitted (best effort) and the component fetches them via `/enroll/crl` after startup
 

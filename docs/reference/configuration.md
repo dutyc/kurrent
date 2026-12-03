@@ -169,7 +169,7 @@ spec:
 | 字段 | 类型 | 必填 | 约束 | 说明 |
 | --- | --- | --- | --- | --- |
 | `backend` | string | 否 | `nvmet` / `stgt` / `lio`，默认 `nvmet` | 数据面后端 |
-| `advertiseUrl` | string | 否 | http(s) URL，可空 | 控制面可达的 Agent 地址，用于登记与续签 |
+| `advertiseUrl` | string | 否 | http(s) URL，可空 | 控制面可达的 Agent 地址；首次 enroll 时写入登记表，之后改地址在控制面经 `PUT /agents/{id}` 操作 |
 | `diskDir` | string | 是 | 宿主绝对路径 | 盘镜像目录；join 以 `KURRENT_DISK_DIR` 注入 compose 挂载源 |
 | `nqnBase` | string | 是 | `nqn.<yyyy-mm>.<reverse-domain>` | Host NQN 与盘 NQN 的命名域 |
 
