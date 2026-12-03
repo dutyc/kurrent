@@ -785,3 +785,68 @@ class TestTransactionBoundaries:
         assert len(res.json()["succeeded"]) == 2
         assert {"push", "delete"} <= {label for label, _ in seen}
         assert all(conn is None for _, conn in seen)
+
+
+class TestDiskCreateSerialization:
+    """同一 (worker, os, version) 的并发建盘不得各建一份 target 再靠补偿回滚。"""
+
+    def test_concurrent_create_is_serialized(self, client, auth_headers,
+                                             register_agent, mock_agent_client, monkeypatch):
+        import threading
+        import time
+        from fastapi.testclient import TestClient
+
+        from control_plane.app.main import app
+
+        client.post("/workers", json={"worker_id": "worker-01"}, headers=auth_headers)
+        entered = threading.Event()
+        release = threading.Event()
+        calls: list[str] = []
+        real = mock_agent_client.create_disk
+
+        def slow_create(iqn, filename, **kwargs):
+            calls.append(iqn)
+            entered.set()
+            release.wait(5)
+            return real(iqn, filename, **kwargs)
+
+        monkeypatch.setattr(mock_agent_client, "create_disk", slow_create)
+        results: dict[str, int] = {}
+        body = {"type": "master", "os": "ubuntu", "name": "m"}
+
+        def hit(name, http):
+            results[name] = http.post("/workers/worker-01/luns/disk",
+                                      json=body, headers=auth_headers).status_code
+
+        with TestClient(app) as other:
+            first = threading.Thread(target=hit, args=("first", client))
+            first.start()
+            assert entered.wait(5)
+            second = threading.Thread(target=hit, args=("second", other))
+            second.start()
+            time.sleep(0.3)
+            # 第二个请求被同一把锁挡住，尚未调用 create_disk
+            assert len(calls) == 1
+            release.set()
+            first.join(5)
+            second.join(5)
+
+        assert results == {"first": 201, "second": 409}
+        assert len(calls) == 1
+        assert len(client.get("/workers/worker-01", headers=auth_headers).json()["disks"]) == 1
+
+
+def test_discard_failure_is_recorded(client, auth_headers, monkeypatch):
+    """补偿删 target 失败不能只有日志：孤儿盘要进运营审计。"""
+    from db_helpers import operations_text
+
+    from control_plane.app.fleet import routes_worker_disks as rwd
+
+    class _Broken:
+        def delete_lun(self, iqn, delete_file=False):
+            raise RuntimeError("agent offline")
+
+    rwd._discard_created_disk(_Broken(), "iqn.test:x", "worker-01", "a1b2c3d4e5f6")
+    text = operations_text()
+    assert "agent.discard_disk" in text
+    assert "agent offline" in text
