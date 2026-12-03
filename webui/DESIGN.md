@@ -254,8 +254,8 @@ Tab 切换：Identity / Disks / Boot / CD（条件展示）/ NVMe-oF Credential�
   - 克隆方式 / 新建磁盘方式（中文翻译映射）
   - 标签（tags）、备注（remark）
 - 工具栏：`+ 加入节点`（节点接入入口）、`在线探测` 开关（开启时实时访问 Agent /healthz）、`页面介绍`
-- 卡片上的 `编辑` 弹窗可改备注 / 角色 / 启用（排空：停用后不再接新增盘）等台账字段；
-  自动登记节点（tags 含 `auto`）的 API 地址由节点声明管理，编辑弹窗中只读并附灰字提示
+- 卡片上的 `编辑` 弹窗可改备注 / 角色 / 启用（排空：停用后不再接新增盘）与 API 地址等台账字段；
+  API 地址（`base_url`）由管理员维护，节点 enroll/renew 上报的地址漂移只记审计、不自动改写
 - 点击卡片进入 `/agents/:id`（Agent 详情：Targets / Masters 两个 Tab）
 
 ### Identity（身份与访问）
