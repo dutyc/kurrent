@@ -240,6 +240,13 @@ def device_enroll_report(request: Request, mac: str, result: str):
            mac=normalized, result=result, client=client_host(request))
     if result != "ok":
         return Response("#!ipxe\n", media_type="text/plain")
+    # 窗口门禁：只有平台注册窗口开启时才受理「注册成功」并写台账。
+    # 否则匿名上报可在任意时刻把 MAC 标成已注册，污染清单并抑制真机首次
+    # 注册后的重启（该重启是进入 Secure Boot 强制模式的保险）。
+    if not platform_window_open():
+        record("platform.enroll", "rejected", mac=normalized, reason="window_closed",
+               client=client_host(request))
+        return Response("#!ipxe\n", media_type="text/plain")
     reboot = False
     with tx() as conn:
         enrolled = settings_repo.get(PLATFORM_ENROLLED_KEY, conn=conn)

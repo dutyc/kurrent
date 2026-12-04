@@ -3,6 +3,8 @@
 窗口/开关状态逻辑在 trust 域（被 boot 证明链路共用），本模块仅 HTTP 壳。
 """
 
+import datetime as _dt
+
 from fastapi import Depends, HTTPException, Request
 
 from ..auth.auth import authenticate, authorize_request
@@ -10,7 +12,7 @@ from ..core.config import REGISTRATION_WINDOW_TTL_MIN_MINUTES, settings
 from ..core.models import OpenRegistrationWindowRequest, SetEnforcementRequest
 from ..storage import settings as runtime_settings
 from ..storage.operations import record
-from ..trust.trust import PLATFORM_ENROLLMENT_KEY, enforcement_enabled, platform_enrolled, platform_window, platform_window_open, window_open, window_record, window_status
+from ..trust.trust import PLATFORM_ENROLLMENT_KEY, PLATFORM_WINDOW_TTL_MINUTES, enforcement_enabled, platform_enrolled, platform_window, platform_window_open, window_open, window_record, window_status
 from ..core.utils import client_host, now_iso
 
 from ..auth.principal import PrincipalRouter
@@ -77,8 +79,11 @@ def close_registration_window(request: Request):
 
 
 def _platform_payload() -> dict:
-    """平台注册窗口 + 已完成密钥注册的 MAC 清单（按注册时间新到旧）。"""
+    """平台注册窗口 + 已完成密钥注册的 MAC 清单（按注册时间新到旧）。
+
+    窗口自开启起 60 分钟自动关闭；closes_at / remaining_seconds 供管理端展示。"""
     window = platform_window()
+    is_open = platform_window_open()
     enrolled = [
         {"mac": mac, "at": entry.get("at")}
         for mac, entry in sorted(
@@ -88,9 +93,21 @@ def _platform_payload() -> dict:
         )
         if isinstance(entry, dict)
     ]
+    closes_at = None
+    remaining = 0
+    if window and is_open:
+        try:
+            closes = _dt.datetime.fromisoformat(window["opened_at"]) + _dt.timedelta(
+                minutes=PLATFORM_WINDOW_TTL_MINUTES)
+            closes_at = closes.isoformat()
+            remaining = max(0, int((closes - _dt.datetime.now().astimezone()).total_seconds()))
+        except (ValueError, TypeError):
+            closes_at = None
     return {
-        "open": window is not None,
+        "open": is_open,
         "opened_at": window.get("opened_at") if window else None,
+        "closes_at": closes_at,
+        "remaining_seconds": remaining,
         "enrolled": enrolled,
     }
 
@@ -105,7 +122,8 @@ def get_platform_enrollment():
 @router.post("/settings/platform-enrollment", status_code=201)
 def open_platform_enrollment(request: Request):
     """开启平台注册窗口：未注册的机器下次引导会写入平台密钥并重启；
-    已注册的机器重复执行不会改动变量。已开启 → 409（先关闭再开）。"""
+    已注册的机器重复执行不会改动变量。窗口自开启起 60 分钟自动关闭；
+    已开启 → 409（先关闭再开）。"""
     if platform_window_open():
         raise HTTPException(409, "platform enrollment window already open")
     runtime_settings.set(PLATFORM_ENROLLMENT_KEY, {"opened_at": now_iso()})
@@ -115,8 +133,9 @@ def open_platform_enrollment(request: Request):
 
 @router.delete("/settings/platform-enrollment")
 def close_platform_enrollment(request: Request):
-    """关闭平台注册窗口：引导脚本不再下发密钥注册流程；已注册设备不受影响。"""
-    if not platform_window_open():
+    """关闭平台注册窗口：引导脚本不再下发密钥注册流程；已注册设备不受影响。
+    已到期但未清理的记录也可手动清除。"""
+    if platform_window() is None:
         raise HTTPException(409, "platform enrollment window is not open")
     runtime_settings.set(PLATFORM_ENROLLMENT_KEY, None)
     record("settings.platform_enrollment", "close", client=client_host(request))

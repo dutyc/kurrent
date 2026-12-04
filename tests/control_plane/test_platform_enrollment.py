@@ -8,7 +8,8 @@ class TestPlatformEnrollment:
 
     def test_window_closed_by_default(self, client, auth_headers):
         body = client.get("/settings/platform-enrollment", headers=auth_headers).json()
-        assert body == {"open": False, "opened_at": None, "enrolled": []}
+        assert body == {"open": False, "opened_at": None, "closes_at": None,
+                        "remaining_seconds": 0, "enrolled": []}
 
     def test_open_and_close_window(self, client, auth_headers):
         res = client.post("/settings/platform-enrollment", headers=auth_headers)
@@ -16,6 +17,8 @@ class TestPlatformEnrollment:
         body = res.json()
         assert body["open"] is True
         assert body["opened_at"]
+        assert body["closes_at"]
+        assert body["remaining_seconds"] > 0
         assert client.post("/settings/platform-enrollment", headers=auth_headers).status_code == 409
 
         assert client.delete("/settings/platform-enrollment", headers=auth_headers).status_code == 200
@@ -60,6 +63,42 @@ class TestPlatformEnrollment:
         body = client.get("/settings/platform-enrollment", headers=auth_headers).json()
         assert body["open"] is False
         assert [item["mac"] for item in body["enrolled"]] == [MAC]
+
+    def test_ok_report_outside_window_rejected(self, client, auth_headers):
+        """窗口关闭时匿名 ok 上报不得写台账（防污染清单与抑制真机首次重启）。"""
+        res = client.get("/devices/enroll-report", params={"mac": MAC, "result": "ok"})
+        assert res.status_code == 200
+        assert res.text.strip() == "#!ipxe"
+        body = client.get("/settings/platform-enrollment", headers=auth_headers).json()
+        assert body["enrolled"] == []
+        ops = client.get("/operations", params={"op": "platform.enroll"},
+                         headers=auth_headers).json()["entries"]
+        assert any(entry["status"] == "rejected" and entry.get("reason") == "window_closed"
+                   and entry.get("mac") == MAC for entry in ops)
+
+    def test_window_expires_after_hard_ttl(self, client, auth_headers):
+        """平台注册窗口 60 分钟硬上限：到期自动关闭，phase/上报随之为空；可重新开启。"""
+        import datetime as dt
+
+        from control_plane.app.storage import settings as settings_repo
+        from control_plane.app.trust.trust import PLATFORM_ENROLLMENT_KEY, PLATFORM_WINDOW_TTL_MINUTES
+
+        client.post("/settings/platform-enrollment", headers=auth_headers)
+        expired = (dt.datetime.now().astimezone()
+                   - dt.timedelta(minutes=PLATFORM_WINDOW_TTL_MINUTES + 1))
+        settings_repo.set(PLATFORM_ENROLLMENT_KEY, {"opened_at": expired.isoformat()})
+
+        body = client.get("/settings/platform-enrollment", headers=auth_headers).json()
+        assert body["open"] is False
+        assert body["remaining_seconds"] == 0
+        assert client.get("/boot/phase").text.strip() == "#!ipxe"
+        assert client.get("/devices/enroll-report",
+                          params={"mac": MAC, "result": "ok"}).text.strip() == "#!ipxe"
+        assert client.get("/settings/platform-enrollment",
+                          headers=auth_headers).json()["enrolled"] == []
+        # 到期后允许重新开启、也可清理旧记录
+        assert client.post("/settings/platform-enrollment", headers=auth_headers).status_code == 201
+        assert client.delete("/settings/platform-enrollment", headers=auth_headers).status_code == 200
 
     def test_failed_report_does_not_register(self, client, auth_headers):
         for result in ("foreign", "failed"):

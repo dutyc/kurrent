@@ -229,7 +229,7 @@ const en = {
       closeBtn: 'Close window',
       count: '{n} enrolled',
       countHint: 'Devices that completed Secure Boot key enrollment; reported by the devices themselves',
-      hint: 'While open, unenrolled machines write the platform keys on their next boot and reboot; running it again on an enrolled machine changes nothing. Machines locked to vendor keys cannot use this flow.',
+      hint: 'While open, unenrolled machines write the platform keys on their next boot and reboot; running it again on an enrolled machine changes nothing. The window closes automatically 60 minutes after it is opened. Machines locked to vendor keys cannot use this flow.',
       openHint: 'Window open: unenrolled machines write the platform keys on boot, then reboot into verified boot.',
     },
     attest: {

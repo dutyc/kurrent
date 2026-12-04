@@ -390,7 +390,7 @@ Quote validation runs before the nonce is consumed: a malformed quote or bad sig
 
 ### Platform key enrollment (/boot/phase, /devices/enroll-report, /settings/platform-enrollment)
 
-The signed image's embedded script requests `/boot/phase` early in boot. While the platform enrollment window is open, the control plane returns an enrollment script: the firmware runs `sbenroll` to write the Secure Boot keys (PK / KEK / db, embedded at build time) and then reports the result to `/devices/enroll-report`. Only the first successful enrollment reboots (the machine then boots the same image with signature verification); running it again on an enrolled machine changes nothing and boot continues. When the window is closed, `/boot/phase` returns an empty script (`#!ipxe`) and boot continues.
+The signed image's embedded script requests `/boot/phase` early in boot. While the platform enrollment window is open, the control plane returns an enrollment script: the firmware runs `sbenroll` to write the Secure Boot keys (PK / KEK / db, embedded at build time) and then reports the result to `/devices/enroll-report`. Only the first successful enrollment reboots (the machine then boots the same image with signature verification); running it again on an enrolled machine changes nothing and boot continues. The window closes automatically **60 minutes** after it is opened; once closed, `/boot/phase` returns an empty script (`#!ipxe`) and boot continues.
 
 Precondition: the target must be in Setup Mode or have Secure Boot disabled. Machines locked to vendor keys cannot be enrolled this way and must use the vendor's own management flow. During the window, any host on the same segment could enroll its own keys on a Setup Mode machine, so enrollment must run on a controlled network segment.
 
@@ -413,7 +413,7 @@ Precondition: the target must be in Setup Mode or have Secure Boot disabled. Mac
 | `result` | Yes | `sbenroll` result: `ok` / `foreign` (another PK installed) / `failed` |
 
 - Every report writes an audit entry `platform.enroll` (`ok` → `ok`, otherwise `failed`, with the cause kept in `result`).
-- First `ok`: the MAC is recorded as platform-enrolled (the `kv_settings` table in `state/kurrent.db`) and the response is `#!ipxe` + `reboot`.
+- An `ok` is accepted only while the platform enrollment window is open: the first report records the MAC as platform-enrolled (the `kv_settings` table in `state/kurrent.db`) and responds with `#!ipxe` + `reboot`; with the window closed it is rejected (audited as `platform.enroll rejected`, reason `window_closed`) with no ledger write and no reboot.
 - Repeated `ok` or non-`ok`: empty script; boot continues (no reboot loop on machines locked to vendor keys).
 - Being recorded grants nothing: admission still depends on the TPM AK, `sb=1`, and the registration window.
 
@@ -421,9 +421,10 @@ Precondition: the target must be in Setup Mode or have Secure Boot disabled. Mac
 
 Platform enrollment window switch and enrolled list (management endpoints, `Authorization: Bearer` required).
 
-- `GET`: `{"open": bool, "opened_at": str|null, "enrolled": [{"mac": str, "at": str}]}`; `enrolled` is newest first and survives window closure.
+- `GET`: `{"open": bool, "opened_at": str|null, "closes_at": str|null, "remaining_seconds": int, "enrolled": [{"mac": str, "at": str}]}`; `enrolled` is newest first and survives window closure.
+- The window has a hard 60-minute limit and closes automatically (it cannot be made permanent); the record remains after expiry and can be reopened.
 - `POST`: open the window (201); already open → 409.
-- `DELETE`: close the window; not open → 409.
+- `DELETE`: close the window (including an expired record); no record → 409.
 - Open/close is audited as `settings.platform_enrollment`.
 
 ```bash
