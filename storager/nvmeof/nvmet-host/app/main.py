@@ -552,6 +552,28 @@ class NvmetManager:
         if os.path.islink(link):
             os.unlink(link)
 
+    def kick_subsystem(self, nqn: str) -> list[str]:
+        """踢断子系统的既有数据面连接：对每个已挂载端口做 detach + attach。
+
+        内核 nvmet 对 TCP 没有 per-host 断开接口；摘除端口挂载会终止该子系统的
+        全部已建立连接，再挂回使后续通过认证的新连接可用。子系统即单盘，不会
+        影响同端口上的其他 Worker。返回被踢的端口 id 列表（无挂载端口 → 空）。"""
+        nqn = _safe_nqn(nqn)
+        if not os.path.isdir(self._sub_path(nqn)):
+            raise ValueError(f"subsystem not found: {nqn}")
+        ports_dir = os.path.join(self.root, "ports")
+        if not os.path.isdir(ports_dir):
+            return []
+        kicked: list[str] = []
+        for pid in sorted(os.listdir(ports_dir)):
+            link = os.path.join(ports_dir, pid, "subsystems", nqn)
+            if not os.path.islink(link):
+                continue
+            os.unlink(link)
+            self.attach_port(nqn, pid)
+            kicked.append(pid)
+        return kicked
+
     def set_tls_key(self, hostnqn: str, nqn: str, psk: bytes) -> int:
         """登记目标端 PSK（= 该 hostnqn 连该子系统的凭据），返回 key serial。"""
         if not self.tls_enabled:
@@ -738,6 +760,20 @@ def delete_host(nqn: str, hostnqn: str):
     except InvalidInput as exc:
         raise HTTPException(400, str(exc)) from exc
     return {"nqn": nqn, "hostnqn": hostnqn, "deleted": True}
+
+
+@app.post("/subsystems/{nqn}/kick", dependencies=[Depends(verify_client_cert)])
+def kick_subsystem(nqn: str):
+    """踢断子系统既有连接（换绑围栏）：逐端口 detach + attach，幂等。
+    未挂载端口时为空操作；子系统不存在 → 404（调用方视为已踢）。"""
+    try:
+        nqn = _safe_nqn(nqn)
+        ports = manager.kick_subsystem(nqn)
+    except InvalidInput as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    return {"nqn": nqn, "kicked_ports": ports}
 
 
 @app.put("/subsystems/{nqn}/tls", dependencies=[Depends(verify_client_cert)])
