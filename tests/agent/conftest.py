@@ -80,6 +80,7 @@ def fake_host():
             self.unreachable = False
             self.configfs = True
             self.tls_ready = True  # 置 False 模拟宿主服务无 TLS 端口（PUT /tls → 409）
+            self.kick_error = ""  # 非空模拟 kick 端点失败（吊销踢连接重试路径）
 
         def _check(self):
             if self.unreachable:
@@ -141,6 +142,15 @@ def fake_host():
                 raise NvmetHostError(404, f"subsystem not found: {nqn}")
             self.calls.append(("delete_tls_key", nqn, hostnqn))
             self.tls_keys.pop((nqn, hostnqn), None)
+
+        def kick(self, nqn):
+            self._check()
+            if nqn not in self.subsystems:
+                raise NvmetHostError(404, f"subsystem not found: {nqn}")
+            if self.kick_error:
+                raise NvmetHostError(500, self.kick_error)
+            self.calls.append(("kick", nqn))
+            return {"nqn": nqn, "kicked_ports": ["1"]}
 
         def get_tls_key(self, nqn, hostnqn):
             self._check()
