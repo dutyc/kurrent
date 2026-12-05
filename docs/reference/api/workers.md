@@ -105,6 +105,8 @@ set menu-timeout 1
 
 改完后 Worker 需重新获取 DHCP 租约（重启网卡 / 重新 PXE 启动）才会使用新 MAC 对应身份。
 
+换设备（旧设备存在且 MAC 改变）时，本端点围栏该 Worker：吊销凭据并推送吊销（Agent 摘除 host 准入、删除目标端 PSK 并踢断既有连接），审计 `device.fence`；新设备引导前须用 `PUT /workers/{worker_id}/credential` 重新签发凭据。
+
 ### Body 参数
 
 | 参数 | 必填 | 说明 |

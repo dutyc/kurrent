@@ -155,6 +155,29 @@ class TestWorkerMac:
         hosts = settings.dnsmasq_hosts_file.read_text(encoding="utf-8")
         assert MAC_B in hosts and MAC_A not in hosts
 
+    def test_update_mac_fences_old_device_credential(self, client, auth_headers,
+                                                     claimed_manual_device):
+        """换设备围栏：旧机器仍握有本 Worker 的 PSK，凭据吊销并审计。"""
+        import json
+        from control_plane.app.fleet.credentials import _generate_dhhc1
+        from db_helpers import operations_text
+
+        claimed_manual_device(MAC_A)
+        claimed_manual_device(MAC_B)
+        client.post("/workers", json={"worker_id": "worker-01", "mac": MAC_A},
+                    headers=auth_headers)
+        res = client.put("/workers/worker-01/credential",
+                         json={"secret": _generate_dhhc1()}, headers=auth_headers)
+        assert res.status_code == 200, res.text
+        res = client.put("/workers/worker-01/mac", json={"mac": MAC_B}, headers=auth_headers)
+        assert res.status_code == 200, res.text
+        assert client.get("/workers/worker-01/credential",
+                          headers=auth_headers).json()["exists"] is False
+        ops = [json.loads(line) for line in operations_text().splitlines()]
+        assert any(e["op"] == "device.fence" and e["status"] == "ok"
+                   and e.get("worker_id") == "worker-01" and e.get("mac") == MAC_A
+                   for e in ops)
+
     def test_update_mac_same_unchanged(self, client, auth_headers, claimed_manual_device):
         claimed_manual_device(MAC_A)
         client.post("/workers", json={"worker_id": "worker-01", "mac": MAC_A}, headers=auth_headers)

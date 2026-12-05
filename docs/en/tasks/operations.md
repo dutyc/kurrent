@@ -144,13 +144,13 @@ The nvmet backend issues the credential at disk creation; these commands are for
 
 - **Register a device** — WebUI → Devices → open registration window; only devices with a valid TPM AK are admitted while the window is open.
 - **Bind** — Devices / Workers page; one-to-one; an already-bound device needs an explicit rebind.
-- **Rebind (cold migration)** — Devices page with `force`; new binding is written before the old one is cleared; system disks stay on the original Worker.
+- **Rebind (cold migration)** — power off the original device cleanly, then rebind with `force` on the Devices page; the new binding is written before the old one is cleared, and the old Worker is fenced (credential revoked, established connections dropped); system disks stay on the original Worker.
 - **Unbind** — Devices page; the device returns to the pool; the Worker keeps its system disks.
 - **Drain a storage node** — Agents page → disable; no new disks; existing disks keep serving.
 - **Delete a Worker** — Workers page; unbinds devices, removes credential entries and push records; disk files handled by option.
 - **Purge revoked devices** — Devices page / `DELETE /devices/revoked`; removes `revoked` entries only.
 
-Before rebinding, confirm that the target Worker's system disks already have usable credentials, and that the original device is powered off or isolated from the data plane. The control plane does not validate target credentials during a rebind and does not fence the original device; Kurrent provides no live migration or data-plane fencing, so the same system disk must not be attached to two devices at once.
+Before rebinding, confirm that the target Worker's system disks already have usable credentials and that the original device is powered off cleanly. A successful rebind fences the old Worker: its credential is deleted and the revocation is pushed, so the Agent removes the host ACL and target-side PSK and drops the established connections of that Worker's subsystems. If the original device is still running, its connections are dropped immediately and unwritten data may be lost. The old Worker's system disks cannot boot until a credential is issued again with `kurrent workers credential set <worker> --generate`. Kurrent provides no live migration, so the same system disk must not be attached to two devices at once.
 
 ## Upgrade and Rollback
 

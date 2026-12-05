@@ -188,7 +188,15 @@ kurrent workers credential set storage-worker-01 --secret-file /secure/dhhc1.key
 kurrent workers credential revoke storage-worker-01
 ```
 
-`--generate` 就地生成 32 字节密钥，不打印明文；已有密钥用 `--secret-file`（须 0600）或 `--secret-stdin` 传入，不接受命令行明文 `--secret`。`set` 输出逐 Agent 推送状态；未送达项由对账线程自动重试。吊销后设备下次引导被拒绝。
+`--generate` 就地生成 32 字节密钥，不打印明文；已有密钥用 `--secret-file`（须 0600）或 `--secret-stdin` 传入，不接受命令行明文 `--secret`。`set` 输出逐 Agent 推送状态；未送达项由对账线程自动重试。吊销后设备下次引导被拒绝，既有数据面连接被踢断。
+
+## 设备台账
+
+```bash
+kurrent devices set-mac 00:0c:29:b9:8b:2d 00:0c:29:b9:8b:2e
+```
+
+换网卡后把设备记录迁到新 MAC：TPM 身份、绑定与证明基线随记录保留，已绑定设备的 DHCP 投影同步重写。新旧 MAC 相同、参数缺失均按用法错误处理（退出码 2，不发起请求）。
 
 ## 输出与退出码
 

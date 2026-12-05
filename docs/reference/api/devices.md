@@ -12,7 +12,7 @@ title: "设备池"
 
 绑定关系权威在设备侧（`bound_worker_id`），Worker 侧只投影不存储。
 
-**绑定语义**：设备 ↔ Worker 严格**一对一**。绑定走 `POST /devices/{mac}/bind`；`force=true` 原子换绑（预校验 → 新绑定落盘 → 旧绑定清除 → 失败回滚）。
+**绑定语义**：设备 ↔ Worker 严格**一对一**。绑定走 `POST /devices/{mac}/bind`；`force=true` 原子换绑（预校验 → 新绑定落盘 → 旧绑定清除 → 失败回滚），同时围栏旧 Worker（吊销凭据并踢断既有连接）。
 
 解绑（`DELETE /devices/{mac}/bind`）后设备回池，Worker 的系统盘保留。删除 Worker 联动解绑（见 [Worker](./workers.md)）。`POST /workers` 传 `mac` 也直接完成绑定。
 
@@ -182,6 +182,30 @@ iPXE 设备信息上报入口（**不鉴权**，由 `boot.ipxe.cfg` 在请求 `/
 curl "https://<host>/devices/report?mac=000c29b98b2d&uuid=4c4c4544-...&manufacturer=ASUSTeK%20COMPUTER%20INC.&product=ROG%20Zephyrus%20G15&cpumodel=Intel(R)%20Core(TM)%20Ultra%207%20155H&mem-total=0x8000&mem-type=DDR5&mem-speed=5600&chip=RTL8125&busid=0110ec8125&ak_public=<SPKI-DER-hex>&ak_name=<TPM2B-NAME-hex>&ak_type=ecc_p256&sb=1"
 ```
 
+### PUT /devices/{mac}/mac
+
+变更设备 MAC（网卡更换）。台账按新 MAC 重建，TPM 身份、绑定关系、证明基线与指纹随记录迁移；已绑定设备同步重写 dnsmasq 投影。设备身份来自 TPM AK，与 MAC 无关，因此本操作不触发数据面围栏。
+
+| 参数 | 位置 | 必填 | 说明 |
+|---|---|---:|---|
+| `mac`（路径） | path | 是 | 当前设备 MAC |
+| `mac`（请求体） | body | 是 | 新 MAC，格式 `XX:XX:XX:XX:XX:XX`（大小写均可，统一规范化） |
+
+**404**：当前设备不存在。**409**：设备已吊销，或新 MAC 已在台账中。新旧 MAC 相同时幂等返回当前记录。
+
+**curl**：
+
+```bash
+curl -X PUT "$BASE_URL/devices/00:0c:29:b9:8b:2d/mac" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"mac": "00:0c:29:b9:8b:2e"}'
+```
+
+**成功返回（200）**：迁移后的设备记录（`mac` 为新值，其余字段保留）。
+
+审计记录 `device.mac`（含 `old_mac` / `mac`）。
+
 ### POST /devices/{mac}/bind
 
 绑定设备到 Worker（一对一授权）。设备或 Worker 已绑定时默认 **409**。
@@ -189,6 +213,8 @@ curl "https://<host>/devices/report?mac=000c29b98b2d&uuid=4c4c4544-...&manufactu
 **身份前置**：设备必须已有 TPM 身份（`identity.ak_public` 非空），否则 **409**——先让设备启动一次完成窗口期 AK 认领，再绑定。
 
 `force=true` 执行**原子换绑**：预校验 → 新绑定落盘 → 旧绑定清除（旧设备回池）→ 失败时恢复台账快照并尽力恢复 dnsmasq。
+
+换绑成功后围栏旧 Worker：删除其凭据条目并推送吊销，Agent 摘除 host 准入、删除目标端 PSK，并踢断该 Worker 各子系统已建立的数据面连接；审计 `device.fence`。原设备未关机时连接立即断开，未落盘数据可能丢失，换绑前应先正常关机。旧 Worker 的系统盘在重新签发凭据（`PUT /workers/{worker_id}/credential`）前不可引导。
 
 幂等：同一设备重复绑定同一 Worker 返回 `200` 且不改动。
 

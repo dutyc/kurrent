@@ -8,7 +8,7 @@ from fastapi import Depends, HTTPException, Query, Request
 
 from ..trust.attestation import PCR_SELECTION
 from ..auth.auth import authenticate, authorize_request
-from ..core.models import BatchBindRequest, BindPair, CreateDeviceRequest, ImportDevicesRequest, SetDeviceBootFirmwareRequest
+from ..core.models import BatchBindRequest, BindPair, CreateDeviceRequest, ImportDevicesRequest, SetDeviceBootFirmwareRequest, UpdateDeviceMacRequest
 from ..boot.dnsmasq import DnsmasqHosts
 from ..core.config import settings
 from ..core.ops import record
@@ -90,6 +90,41 @@ def create_device(req: CreateDeviceRequest, request: Request):
     return copy.deepcopy(dev)
 
 
+@router.put("/devices/{mac}/mac")
+def update_device_mac(mac: str, req: UpdateDeviceMacRequest, request: Request):
+    """变更设备 MAC（网卡更换）：台账按新 MAC 重建，保留 TPM 身份、绑定、证明基线与指纹；
+    已绑定设备的 dnsmasq 投影同步换 MAC。新 MAC 已入池 → 409。"""
+    old_mac = canonical_mac(mac)
+    new_mac = canonical_mac(req.mac)
+    if old_mac == new_mac:
+        return _device_record(old_mac)
+    client_ip = client_host(request)
+    with tx() as conn:
+        dev = devices_repo.get(old_mac, conn)
+        if not dev:
+            raise HTTPException(404, f"device not found: {old_mac}")
+        if dev.get("state") == "revoked":
+            raise HTTPException(409, f"device revoked: {old_mac}")
+        if devices_repo.get(new_mac, conn) is not None:
+            raise HTTPException(409, f"device already exists: {new_mac}")
+        hostname = None
+        if dev.get("state") == "bound" and dev.get("bound_worker_id"):
+            worker = workers_repo.get(dev["bound_worker_id"], conn)
+            if worker:
+                hostname = str(worker["hostname"])
+        moved = copy.deepcopy(dev)
+        moved["mac"] = new_mac
+        devices_repo.upsert(moved, conn)
+        devices_repo.delete(old_mac, conn)
+        if hostname:
+            try:
+                dnsmasq.set_binding(new_mac, hostname, _boot_tag(moved.get("boot_firmware")))
+            except Exception as exc:
+                raise HTTPException(500, f"dnsmasq binding failed: {exc}") from exc
+    record("device.mac", "ok", mac=new_mac, old_mac=old_mac, client=client_ip)
+    return _device_record(new_mac)
+
+
 @router.post("/devices/import")
 def import_devices(req: ImportDevicesRequest, request: Request):
     """批量导入设备清单（MAC 清单预导入）：逐项独立，重复跳过，非法/吊销计 failed。"""
@@ -155,11 +190,14 @@ def bind_device(
            client=client_host(request))
     # 凭据推送：host NQN/PSK 按 worker 派生、与设备无关；换绑后重放一次，
     # 保证节点侧 hosts 登记与台账一致（旧 worker 的设备已回池，一并推送）
+    # 围栏旧 Worker：吊销凭据并踢断既有连接（未关机的旧机器不得继续读写）；
+    # 新 Worker 侧照常推送其绑定凭据。
     from .routes_workers import _push_credentials
-    _push_credentials(worker_id)
+    from .credentials import fence_worker
     old_worker = result.get("old_worker_id")
     if old_worker and old_worker != worker_id:
-        _push_credentials(old_worker)
+        fence_worker(old_worker, mac=mac, reason="device_rebind")
+    _push_credentials(worker_id)
     return _device_record(mac)
 
 

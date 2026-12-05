@@ -1,5 +1,7 @@
 """设备池域（Bearer 鉴权）：CRUD / 导入 / 绑定 / 换绑 / 批量 / 撤销。"""
 
+import json
+
 import pytest
 import yaml
 
@@ -159,6 +161,46 @@ class TestDeviceBinding:
         res = client.post(f"/devices/{MAC_B}/bind", params={"worker_id": "worker-01"}, headers=auth_headers)
         assert res.status_code == 200
 
+    def test_bind_force_rebind_fences_old_worker(self, client, auth_headers, worker, claimed_manual_device):
+        """换绑围栏：旧 Worker 凭据被吊销（删密钥库条目），审计留 device.fence。"""
+        from control_plane.app.fleet.credentials import _generate_dhhc1
+
+        claimed_manual_device(MAC_A)
+        worker("worker-01")
+        worker("worker-02")
+        client.post(f"/devices/{MAC_A}/bind", params={"worker_id": "worker-01"}, headers=auth_headers)
+        res = client.put("/workers/worker-01/credential",
+                         json={"secret": _generate_dhhc1()}, headers=auth_headers)
+        assert res.status_code == 200, res.text
+        assert client.get("/workers/worker-01/credential",
+                          headers=auth_headers).json()["exists"] is True
+        res = client.post(f"/devices/{MAC_A}/bind",
+                          params={"worker_id": "worker-02", "force": "true"},
+                          headers=auth_headers)
+        assert res.status_code == 200
+        assert client.get("/workers/worker-01/credential",
+                          headers=auth_headers).json()["exists"] is False
+        from db_helpers import operations_text
+        ops = [json.loads(line) for line in operations_text().splitlines()]
+        assert any(e["op"] == "device.fence" and e["status"] == "ok"
+                   and e.get("worker_id") == "worker-01" for e in ops)
+
+    def test_bind_force_rebind_without_credential_skips_fence(self, client, auth_headers, worker,
+                                                             claimed_manual_device):
+        """旧 Worker 无凭据条目：围栏记 skipped，不产生吊销。"""
+        claimed_manual_device(MAC_A)
+        worker("worker-01")
+        worker("worker-02")
+        client.post(f"/devices/{MAC_A}/bind", params={"worker_id": "worker-01"}, headers=auth_headers)
+        res = client.post(f"/devices/{MAC_A}/bind",
+                          params={"worker_id": "worker-02", "force": "true"},
+                          headers=auth_headers)
+        assert res.status_code == 200
+        from db_helpers import operations_text
+        ops = [json.loads(line) for line in operations_text().splitlines()]
+        assert any(e["op"] == "device.fence" and e["status"] == "skipped"
+                   and e.get("worker_id") == "worker-01" for e in ops)
+
     def test_bind_idempotent(self, client, auth_headers, worker, claimed_manual_device):
         claimed_manual_device(MAC_A)
         worker("worker-01")
@@ -186,6 +228,55 @@ class TestDeviceBinding:
         client.post("/devices", json={"mac": MAC_A}, headers=auth_headers)
         res = client.delete(f"/devices/{MAC_A}/bind", headers=auth_headers)
         assert res.status_code == 409
+
+
+class TestDeviceMac:
+    """网卡更换：台账换 MAC，身份/绑定/基线随记录迁移。"""
+
+    def test_change_mac_preserves_identity(self, client, auth_headers, claimed_manual_device):
+        claimed_manual_device(MAC_A)
+        before = client.get(f"/devices/{MAC_A}", headers=auth_headers).json()
+        res = client.put(f"/devices/{MAC_A}/mac", json={"mac": MAC_B}, headers=auth_headers)
+        assert res.status_code == 200, res.text
+        assert res.json()["mac"] == MAC_B
+        assert res.json()["identity"] == before["identity"]
+        assert client.get(f"/devices/{MAC_A}", headers=auth_headers).status_code == 404
+        ops = [json.loads(line) for line in operations_text().splitlines()]
+        assert any(e["op"] == "device.mac" and e.get("old_mac") == MAC_A
+                   and e.get("mac") == MAC_B for e in ops)
+
+    def test_change_mac_reprojects_bound_device(self, client, auth_headers, worker,
+                                                claimed_manual_device):
+        claimed_manual_device(MAC_A)
+        worker("worker-01")
+        client.post(f"/devices/{MAC_A}/bind", params={"worker_id": "worker-01"}, headers=auth_headers)
+        res = client.put(f"/devices/{MAC_A}/mac", json={"mac": MAC_B}, headers=auth_headers)
+        assert res.status_code == 200, res.text
+        assert res.json()["state"] == "bound"
+        assert res.json()["bound_worker_id"] == "worker-01"
+        assert client.get("/workers/worker-01",
+                          headers=auth_headers).json()["bound_device"] == MAC_B
+        hosts = settings.dnsmasq_hosts_file.read_text(encoding="utf-8")
+        assert MAC_B in hosts and MAC_A not in hosts
+
+    def test_change_mac_conflict_409(self, client, auth_headers, claimed_manual_device):
+        claimed_manual_device(MAC_A)
+        claimed_manual_device(MAC_B)
+        res = client.put(f"/devices/{MAC_A}/mac", json={"mac": MAC_B}, headers=auth_headers)
+        assert res.status_code == 409
+        assert "already exists" in res.json()["detail"]
+
+    def test_change_mac_revoked_409(self, client, auth_headers, claimed_manual_device):
+        claimed_manual_device(MAC_A)
+        assert client.delete(f"/devices/{MAC_A}", headers=auth_headers).status_code == 200
+        res = client.put(f"/devices/{MAC_A}/mac", json={"mac": MAC_B}, headers=auth_headers)
+        assert res.status_code == 409
+
+    def test_change_mac_same_is_noop(self, client, auth_headers, claimed_manual_device):
+        claimed_manual_device(MAC_A)
+        res = client.put(f"/devices/{MAC_A}/mac", json={"mac": MAC_A}, headers=auth_headers)
+        assert res.status_code == 200
+        assert res.json()["mac"] == MAC_A
 
 
 class TestBatchBinding:
