@@ -22,17 +22,13 @@ AI is an extraordinarily powerful construction crew, but it has no intentionalit
 
 This is the core principle of AI assistance in this project, and our baseline requirement for community contributors.
 
-We do not require you to master every line of iPXE script syntax, nor to be able to hand-write data-plane login messages (iSCSI Login / NVMe-oF Connect)—this "bricklaying" work can be confidently delegated to AI.
+We do not require you to master every line of iPXE script syntax, nor to hand-write data-plane login messages—this "bricklaying" work can be confidently delegated to AI.
 
-**But we do require that you deeply understand the project's overall architecture.**
+**But we do require that you develop premised on understanding the project's overall architecture.**
 
-When you submit a Pull Request, you must be able to articulate the following questions clearly using your own human brain:
+Concrete implementations change from release to release; any "list of questions you must answer" we publish today would be stale tomorrow. So we do not quiz you on the details of a particular subsystem. We ask one thing: when you submit a Pull Request, you can explain in your own human terms where the change sits in the load-bearing structure, which boundaries it touches, and why this way rather than another. The blueprint must be in your head before the wall goes to the crew.
 
-- Why must the control plane be separated from the data plane? Does your change violate this boundary?
-- What is the complete timing sequence of the iPXE boot chain from DHCP to kernel handoff? Does your code assume that an operating system is already running?
-- Where do state and configuration live, and which side is authoritative versus derived? Does your change introduce unnecessary databases or implicit state?
-- How does the dynamic variable transmission chain run through the entire boot cycle?
-- What is the position and impact of data-plane session keep-alive and handoff (iSCSI NOP / NVMe/TCP Keep-Alive Timer) in the whole chain?
+AI is a tool, not a contributor. Bringing your AI crew is fine, but the change is owned by the person directing the work: before submitting, you must run the actual builds and tests and report measured results. Unattended, purely automated submissions are not accepted.
 
 **If the design logic behind a PR cannot be clearly articulated by the contributor themselves, we will refuse to merge it—no matter how beautifully the AI wrote the code or how perfectly the tests pass.**
 
