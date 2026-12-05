@@ -119,3 +119,20 @@ def test_corrupt_key_regenerated(tmp_path: Path):
     result = ensure_server_cert(tmp_path)
     assert result["generated"] is True
     assert inspect_server_cert(tmp_path, "IP:127.0.0.1,DNS:localhost", 3650)["present"] is True
+
+
+def test_server_key_created_with_0600_at_open(tmp_path: Path, monkeypatch):
+    """不许先按 umask 建文件再 chmod：私钥从 open 起就是 0600。"""
+    import control_plane.app.auth.cert_bootstrap as cert_bootstrap
+
+    modes: list[int] = []
+    real_open = os.open
+
+    def spy(path, flags, mode=0o777):
+        if str(path).endswith("server.key"):
+            modes.append(mode)
+        return real_open(path, flags, mode)
+
+    monkeypatch.setattr(cert_bootstrap.os, "open", spy)
+    ensure_server_cert(tmp_path)
+    assert modes == [0o600]

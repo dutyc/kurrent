@@ -152,6 +152,24 @@ def test_write_crls_validates_issuer_and_updates_store(tmp_path):
         }, store)
 
 
+@pytest.mark.parametrize("mod", [agent_security, nvmet_security])
+def test_write_crls_rejects_forged_signature(mod, tmp_path):
+    """issuer 名称可伪造：签名必须用本地信任锚公钥验过才落盘。"""
+    nodes_key, nodes_ca = _ca("kurrent-ca-nodes")
+    control_key, control_ca = _ca("kurrent-ca-control")
+    (tmp_path / "ca-nodes.crt").write_bytes(nodes_ca.public_bytes(serialization.Encoding.PEM))
+    (tmp_path / "ca-control.crt").write_bytes(control_ca.public_bytes(serialization.Encoding.PEM))
+    forged_key, _ = _ca("kurrent-ca-nodes")
+    store = mod.CrlStore()
+    with pytest.raises(ValueError, match="signature mismatch"):
+        mod.write_crls(tmp_path, {
+            "nodes_crl": _crl(forged_key, nodes_ca),
+            "control_crl": _crl(control_key, control_ca),
+        }, store)
+    assert store.snapshot("nodes") is None
+    assert not (tmp_path / "nodes.crl").exists()
+
+
 def test_write_crls_aligns_owner_to_state_directory(tmp_path, monkeypatch):
     """CRL 由 root 容器写入宿主挂载：每次落盘后都要把属主对齐状态目录。"""
     nodes_key, nodes_ca = _ca("kurrent-ca-nodes")

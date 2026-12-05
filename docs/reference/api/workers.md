@@ -15,7 +15,7 @@ Worker 是计算身份。Worker 的创建、查询、状态、删除、换绑与
 `mac` 现为**可选**：
 
 - 不传 `mac` → 纯空转 Worker（仅 hostname 绑定，不授权任何设备），后续可用 `POST /devices/{mac}/bind` 绑定设备
-- 传 `mac` → 设备须已在设备池中（`state=pooled`），校验后直接绑定（一对一授权）；设备池外或已绑定 → `409`——**先注册，后绑定**
+- 传 `mac` → 设备须已在设备池中（`state=pooled`）且已有 TPM 身份，校验后直接绑定（一对一授权）；设备池外、无 TPM 身份或已绑定 → `409`——**先注册并启动认领，后绑定**
 
 控制面会：
 
@@ -96,7 +96,7 @@ set menu-timeout 1
 修改指定 Worker 的 **MAC 地址绑定**（hostname 不变），内部映射为**设备换绑**。绑定关系以设备台账 `state/kurrent.db 的 devices 表` 为权威，`dnsmasq/dhcp-hosts.conf` 只是派生投影。控制面会：
 
 1. 校验 Worker 存在（不存在时返回 `404`）
-2. 校验新 MAC 格式（非法返回 `400`）与设备状态：新 MAC 须已登记，且为池中设备（`pooled`）或已绑定到本 Worker（幂等，`changed=false`）；未登记、已吊销或已绑定其他 Worker 返回 `409`
+2. 校验新 MAC 格式（非法返回 `400`）与设备状态：新 MAC 须已登记、已有 TPM 身份，且为池中设备（`pooled`）或已绑定到本 Worker（幂等，`changed=false`）；未登记、无 TPM 身份、已吊销或已绑定其他 Worker 返回 `409`
 3. 从设备台账反查当前绑定到该 Worker 的旧设备（**不依赖 dnsmasq 绑定**）：旧设备回池，新设备绑定到该 Worker
 4. 写 `dnsmasq/dhcp-hosts.conf`：该 hostname 已有绑定则替换，没有则补写（dnsmasq 自监听文件变化，无需 HUP）；投影写入失败则回滚台账
 5. **审计记录 `worker.mac.update`（含 `old_mac` / `new_mac` / `changed` / `client`）**——即修改历史，可通过 `GET /operations` 查询；台账未发生绑定变更（如重复设置同一 MAC）时 `changed=false`，此时只做投影补写
@@ -145,7 +145,7 @@ curl -s -X PUT "$BASE_URL/workers/worker-01/mac" \
 按 `name_prefix` + 序号生成 `worker_id`（`worker-01`、`worker-02` …，序号从 `01` 起，位宽随 `count` 自适应——`count=100` 时生成 `worker-001` … `worker-100`）。
 
 - 不传 `macs` → 全部为**纯空转** Worker（仅 hostname 绑定，不授权任何设备），后续可用 `POST /devices/{mac}/bind` 绑定
-- 传 `macs`（须与 `count` 等长）→ 逐项校验设备池并直接绑定（语义同 `POST /workers` 传 `mac`：设备须 `state=pooled`，池外 / 已绑定 → 该项 `failed` 且**该项不创建**，可修正后重试）
+- 传 `macs`（须与 `count` 等长）→ 逐项校验设备池并直接绑定（语义同 `POST /workers` 传 `mac`：设备须 `state=pooled` 且已有 TPM 身份，池外 / 无身份 / 已绑定 → 该项 `failed` 且**该项不创建**，可修正后重试）
 
 ### 请求体字段
 

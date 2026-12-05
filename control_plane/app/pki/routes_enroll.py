@@ -22,12 +22,13 @@ from fastapi import Header, HTTPException, Request
 from pydantic import BaseModel, field_validator
 
 from ..auth import audit
-from ..core import config
+from ..core import config, ratelimit
+from ..core.ops import record
 from .. import pki
 from ..fleet.registry import registry as agents
 from ..auth.auth import settings
 from ..auth.principal import PrincipalRouter, principal
-from ..core.utils import AGENT_ID_RE, client_host
+from ..core.utils import AGENT_ID_RE, client_host, client_source
 
 log = logging.getLogger("control-plane")
 
@@ -98,25 +99,27 @@ def _issue(agent_id: str, component: str, req: EnrollReq) -> dict:
         log.info("enroll: auto-registered agent %s (base_url=%s, backend=%s)",
                  agent_id, base_url, backend or "-")
     else:
-        # 已在册：按节点声明刷新声明拥有的字段（A2 裁定：声明权威——storager/kurrent.yaml
-        # 是节点事实的来源，enroll/renew 同路径覆盖，节点改地址后对齐不再依赖重装）。
-        # 控制面属性（enabled/storager_ip/tags）与昵称不碰。
-        # 仅 agent 组件刷新（nvmet-host 的请求体不承载节点声明字段）。
+        # 已在册：地址归管理面，不再按请求改写——否则持有该 agent_id 的 token 或
+        # 证书的人可以把明文凭据的投递目标改到自己的主机。声明与登记不一致时只
+        # 报告漂移，由管理员显式更新（PUT /agents）。其余声明字段照旧刷新。
         if component == "agent":
+            current = agents.get(agent_id)
+            registered_host = _base_url_host(current.base_url)
+            if base_url_host and base_url_host != registered_host:
+                record("agent.address.drift", "reported", agent=agent_id,
+                       declared=base_url_host, registered=registered_host)
             changed = agents.refresh_from_declaration(
                 agent_id,
-                base_url=req.base_url,
                 role_cd=bool(req.capabilities["cd"]) if "cd" in req.capabilities else None,
             )
             if changed:
-                log.info("enroll: refreshed agent %s from node declaration "
-                         "(base_url/role.cd)", agent_id)
+                log.info("enroll: refreshed agent %s declaration fields (role.cd)", agent_id)
 
     ca_set = pki.ensure_ca_set(config.settings.pki_dir)
     ca_cert, ca_key = ca_set["nodes"]
-    record = agents.get(agent_id)
+    agent_record = agents.get(agent_id)
     sans = _serving_sans(
-        component, _base_url_host(record.base_url) if component == "agent" else "")
+        component, _base_url_host(agent_record.base_url) if component == "agent" else "")
     try:
         certs = pki.sign_component_certs(
             ca_cert, ca_key, agent_id, component,
@@ -158,6 +161,17 @@ def _issue(agent_id: str, component: str, req: EnrollReq) -> dict:
 @principal("anonymous", "automation")
 def enroll(req: EnrollReq, request: Request, authorization: str = Header("", alias="Authorization")):
     """首次引导：Bearer bootstrap token → 原子占额度 → 签发；签发失败退回额度。"""
+    # 无匹配 token 的引导尝试也会写审计行：按来源限速，超限直接 429 且不落库。
+    client_ip = client_source(request)
+    wait = ratelimit.check("enroll", client_ip)
+    if wait is not None:
+        request.state.skip_audit = True
+        if ratelimit.check("enroll_alarm", client_ip) is None:
+            audit.alarm("enroll_rate_limited",
+                        detail="enrollment attempts rate limited per source",
+                        route="POST /enroll")
+        raise HTTPException(429, "too many enrollment attempts",
+                            headers={"Retry-After": str(int(wait))})
     token = authorization[len("Bearer "):].strip() if authorization.startswith("Bearer ") else ""
     # nvmet-host 与 agent 共享 agent_id：agent 未在册时先拒绝（不消耗额度，
     # 部署序保证 agent 先引导；nvmet-host 容器 restart 重试即可）

@@ -101,8 +101,8 @@ class TestDeviceImport:
 class TestDeviceBinding:
     """绑定/解绑/换绑：设备↔worker 一对一授权。"""
 
-    def test_bind_unbind(self, client, auth_headers, worker):
-        client.post("/devices", json={"mac": MAC_A}, headers=auth_headers)
+    def test_bind_unbind(self, client, auth_headers, worker, claimed_manual_device):
+        claimed_manual_device(MAC_A)
         worker("worker-01")
         res = client.post(f"/devices/{MAC_A}/bind", params={"worker_id": "worker-01"}, headers=auth_headers)
         assert res.status_code == 200
@@ -129,9 +129,9 @@ class TestDeviceBinding:
         res = client.post(f"/devices/{MAC_A}/bind", params={"worker_id": "worker-01"}, headers=auth_headers)
         assert res.status_code == 404
 
-    def test_bind_conflict_409(self, client, auth_headers, worker):
-        client.post("/devices", json={"mac": MAC_A}, headers=auth_headers)
-        client.post("/devices", json={"mac": MAC_B}, headers=auth_headers)
+    def test_bind_conflict_409(self, client, auth_headers, worker, claimed_manual_device):
+        claimed_manual_device(MAC_A)
+        claimed_manual_device(MAC_B)
         worker("worker-01")
         worker("worker-02")
         client.post(f"/devices/{MAC_A}/bind", params={"worker_id": "worker-01"}, headers=auth_headers)
@@ -142,9 +142,9 @@ class TestDeviceBinding:
         res = client.post(f"/devices/{MAC_B}/bind", params={"worker_id": "worker-01"}, headers=auth_headers)
         assert res.status_code == 409
 
-    def test_bind_force_rebind(self, client, auth_headers, worker):
-        client.post("/devices", json={"mac": MAC_A}, headers=auth_headers)
-        client.post("/devices", json={"mac": MAC_B}, headers=auth_headers)
+    def test_bind_force_rebind(self, client, auth_headers, worker, claimed_manual_device):
+        claimed_manual_device(MAC_A)
+        claimed_manual_device(MAC_B)
         worker("worker-01")
         worker("worker-02")
         client.post(f"/devices/{MAC_A}/bind", params={"worker_id": "worker-01"}, headers=auth_headers)
@@ -159,12 +159,28 @@ class TestDeviceBinding:
         res = client.post(f"/devices/{MAC_B}/bind", params={"worker_id": "worker-01"}, headers=auth_headers)
         assert res.status_code == 200
 
-    def test_bind_idempotent(self, client, auth_headers, worker):
-        client.post("/devices", json={"mac": MAC_A}, headers=auth_headers)
+    def test_bind_idempotent(self, client, auth_headers, worker, claimed_manual_device):
+        claimed_manual_device(MAC_A)
         worker("worker-01")
         client.post(f"/devices/{MAC_A}/bind", params={"worker_id": "worker-01"}, headers=auth_headers)
         res = client.post(f"/devices/{MAC_A}/bind", params={"worker_id": "worker-01"}, headers=auth_headers)
         assert res.status_code == 200  # 幂等：重复绑定同 worker 直接返回
+
+    def test_bind_requires_tpm_identity(self, client, auth_headers, worker, tpm_identity):
+        """身份前置：无 AK 设备不得绑定；窗口期认领后可绑。"""
+        client.post("/devices", json={"mac": MAC_A}, headers=auth_headers)
+        worker("worker-01")
+        res = client.post(f"/devices/{MAC_A}/bind", params={"worker_id": "worker-01"},
+                          headers=auth_headers)
+        assert res.status_code == 409
+        assert "TPM identity" in res.json()["detail"]
+        client.post("/settings/registration-window", json={"ttl_minutes": 30}, headers=auth_headers)
+        assert client.get("/devices/report",
+                          params={"mac": MAC_A, **tpm_identity["report_params"]}).status_code == 200
+        res = client.post(f"/devices/{MAC_A}/bind", params={"worker_id": "worker-01"},
+                          headers=auth_headers)
+        assert res.status_code == 200
+        assert res.json()["bound_worker_id"] == "worker-01"
 
     def test_unbind_not_bound_409(self, client, auth_headers):
         client.post("/devices", json={"mac": MAC_A}, headers=auth_headers)
@@ -175,9 +191,9 @@ class TestDeviceBinding:
 class TestBatchBinding:
     """批量绑定预览 + 执行（manifest / sequential）。"""
 
-    def test_batch_preview_matched(self, client, auth_headers, worker):
-        client.post("/devices", json={"mac": MAC_A}, headers=auth_headers)
-        client.post("/devices", json={"mac": MAC_B}, headers=auth_headers)
+    def test_batch_preview_matched(self, client, auth_headers, worker, claimed_manual_device):
+        claimed_manual_device(MAC_A)
+        claimed_manual_device(MAC_B)
         worker("worker-01")
         worker("worker-02")
         res = client.post("/devices/bind/batch/preview", json={
@@ -192,28 +208,32 @@ class TestBatchBinding:
         # 预览无写入副作用
         assert len(client.get("/devices", params={"state": "bound"}, headers=auth_headers).json()) == 0
 
-    def test_batch_preview_conflicts_and_not_found(self, client, auth_headers, worker):
-        client.post("/devices", json={"mac": MAC_A}, headers=auth_headers)
+    def test_batch_preview_conflicts_and_not_found(self, client, auth_headers, worker, claimed_manual_device):
+        claimed_manual_device(MAC_A)
+        client.post("/devices", json={"mac": MAC_C}, headers=auth_headers)  # 无 AK：身份前置冲突
         worker("worker-01")
         res = client.post("/devices/bind/batch/preview", json={
             "mode": "manifest",
             "pairs": [
                 {"mac": MAC_A, "worker_id": "worker-01"},
                 {"mac": MAC_A, "worker_id": "worker-01"},  # 清单内重复
+                {"mac": MAC_C, "worker_id": "worker-01"},  # 无 TPM 身份：绑定前置冲突
                 {"mac": MAC_B, "worker_id": "worker-01"},  # 设备不在池
                 {"mac": "bad", "worker_id": "worker-01"},  # 非法 mac
             ],
         }, headers=auth_headers)
         body = res.json()
         assert len(body["matched"]) == 1
-        assert len(body["conflicts"]) == 1
+        assert len(body["conflicts"]) == 2
+        assert body["conflicts"][0]["reason"] == "duplicate in manifest"
+        assert body["conflicts"][1]["reason"] == "device has no TPM identity; boot once to claim it before binding"
         assert len(body["not_found"]) == 2
         assert body["not_found"][0]["reason"] == "device not in pool"
         assert body["not_found"][1]["reason"] == "invalid mac"
 
-    def test_batch_bind_execute_and_idempotent(self, client, auth_headers, worker):
-        client.post("/devices", json={"mac": MAC_A}, headers=auth_headers)
-        client.post("/devices", json={"mac": MAC_B}, headers=auth_headers)
+    def test_batch_bind_execute_and_idempotent(self, client, auth_headers, worker, claimed_manual_device):
+        claimed_manual_device(MAC_A)
+        claimed_manual_device(MAC_B)
         worker("worker-01")
         worker("worker-02")
         res = client.post("/devices/bind/batch", json={
@@ -262,8 +282,8 @@ class TestDeviceRevoke:
         register_claimed_device(MAC_A)
         assert f"{MAC_A},ignore" not in settings.dnsmasq_hosts_file.read_text(encoding="utf-8")
 
-    def test_revoke_bound_409(self, client, auth_headers, worker):
-        client.post("/devices", json={"mac": MAC_A}, headers=auth_headers)
+    def test_revoke_bound_409(self, client, auth_headers, worker, claimed_manual_device):
+        claimed_manual_device(MAC_A)
         worker("worker-01")
         client.post(f"/devices/{MAC_A}/bind", params={"worker_id": "worker-01"}, headers=auth_headers)
         res = client.delete(f"/devices/{MAC_A}", headers=auth_headers)
@@ -311,8 +331,8 @@ class TestDeviceRevoke:
         assert client.delete("/devices/revoked", params={"mac": "zzz"},
                              headers=auth_headers).status_code == 400
 
-    def test_purge_leaves_bound_devices(self, client, auth_headers, worker):
-        client.post("/devices", json={"mac": MAC_A}, headers=auth_headers)
+    def test_purge_leaves_bound_devices(self, client, auth_headers, worker, claimed_manual_device):
+        claimed_manual_device(MAC_A)
         client.post("/devices", json={"mac": MAC_B}, headers=auth_headers)
         worker("worker-01")
         client.post(f"/devices/{MAC_A}/bind", params={"worker_id": "worker-01"},
@@ -354,16 +374,16 @@ class TestDeviceBootFirmware:
         assert devs[MAC_A]["boot_firmware"] == "full"
         assert devs[MAC_B]["boot_firmware"] == "snponly"
 
-    def test_bind_projects_full_tag(self, client, auth_headers, worker):
-        client.post("/devices", json={"mac": MAC_A, "boot_firmware": "full"}, headers=auth_headers)
+    def test_bind_projects_full_tag(self, client, auth_headers, worker, claimed_manual_device):
+        claimed_manual_device(MAC_A, boot_firmware="full")
         worker("worker-01")
         res = client.post(f"/devices/{MAC_A}/bind", params={"worker_id": "worker-01"}, headers=auth_headers)
         assert res.status_code == 200
         hosts = settings.dnsmasq_hosts_file.read_text(encoding="utf-8")
         assert f"{MAC_A},set:full,worker-01" in hosts
 
-    def test_switch_repaints_projection_both_ways(self, client, auth_headers, worker):
-        client.post("/devices", json={"mac": MAC_A}, headers=auth_headers)
+    def test_switch_repaints_projection_both_ways(self, client, auth_headers, worker, claimed_manual_device):
+        claimed_manual_device(MAC_A)
         worker("worker-01")
         client.post(f"/devices/{MAC_A}/bind", params={"worker_id": "worker-01"}, headers=auth_headers)
         assert f"{MAC_A},worker-01" in settings.dnsmasq_hosts_file.read_text(encoding="utf-8")
@@ -413,12 +433,12 @@ class TestDeviceBootFirmware:
         detail = client.get(f"/devices/{MAC_A}", headers=auth_headers).json()
         assert detail["boot_firmware"] == "snponly"
 
-    def test_rebind_failure_restores_firmware_tags(self, client, auth_headers, worker, monkeypatch):
+    def test_rebind_failure_restores_firmware_tags(self, client, auth_headers, worker, monkeypatch, claimed_manual_device):
         """换绑失败回滚按各自设备的 boot_firmware 重投影标签，不得写回无标签绑定。"""
         from control_plane.app.fleet import routes_devices as devices_router
 
-        client.post("/devices", json={"mac": MAC_A, "boot_firmware": "full"}, headers=auth_headers)
-        client.post("/devices", json={"mac": MAC_B, "boot_firmware": "full"}, headers=auth_headers)
+        claimed_manual_device(MAC_A, boot_firmware="full")
+        claimed_manual_device(MAC_B, boot_firmware="full")
         worker("worker-01")
         worker("worker-02")
         client.post(f"/devices/{MAC_A}/bind", params={"worker_id": "worker-01"}, headers=auth_headers)
@@ -441,13 +461,13 @@ class TestDeviceBootFirmware:
         assert f"{MAC_B},set:full,worker-02" in hosts
 
 
-def test_projection_rebuilds_from_ledger(client, auth_headers, worker):
+def test_projection_rebuilds_from_ledger(client, auth_headers, worker, claimed_manual_device):
     """dhcp-hosts.conf 丢失后由台账重建：绑定与 full 标签恢复，已吊销设备写 ignore。"""
     from control_plane.app.boot.dnsmasq import DnsmasqHosts
     from control_plane.app.storage import devices as device_rows, workers as worker_rows
 
     worker("worker-01")
-    client.post("/devices", json={"mac": MAC_A, "boot_firmware": "full"}, headers=auth_headers)
+    claimed_manual_device(MAC_A, boot_firmware="full")
     client.post("/devices", json={"mac": MAC_B}, headers=auth_headers)
     client.post(f"/devices/{MAC_A}/bind", params={"worker_id": "worker-01"}, headers=auth_headers)
     client.delete(f"/devices/{MAC_B}", headers=auth_headers)

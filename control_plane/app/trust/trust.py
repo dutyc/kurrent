@@ -158,6 +158,9 @@ def window_status() -> dict[str, Any]:
 
 PLATFORM_ENROLLMENT_KEY = "platform_enrollment"
 PLATFORM_ENROLLED_KEY = "platform_enrolled"
+# 平台注册窗口硬上限：与设备注册窗口同量级，到期自动关闭（不可配置为永久），
+# 避免忘了关导致零接触注册面无限期敞开
+PLATFORM_WINDOW_TTL_MINUTES = 60
 
 
 def platform_window() -> dict[str, Any] | None:
@@ -169,8 +172,16 @@ def platform_window() -> dict[str, Any] | None:
 
 
 def platform_window_open() -> bool:
-    """窗口开启判定：部署期显式开关，不随时间自动关闭。"""
-    return platform_window() is not None
+    """窗口开启判定：部署期显式开关，自开启起 60 分钟硬上限，到期自动关闭。"""
+    rec = platform_window()
+    if rec is None:
+        return False
+    try:
+        opened = _dt.datetime.fromisoformat(rec["opened_at"])
+    except (ValueError, TypeError):
+        return False
+    return (_dt.datetime.now().astimezone() - opened
+            < _dt.timedelta(minutes=PLATFORM_WINDOW_TTL_MINUTES))
 
 
 def platform_enrolled() -> dict[str, Any]:

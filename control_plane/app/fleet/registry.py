@@ -65,17 +65,14 @@ class AgentRegistry:
             _agents.upsert(agent_id, self._entry(base_url, role_disk, role_cd, storager_ip,
                                                  enabled, tags, remark), conn)
 
-    def refresh_from_declaration(self, agent_id: str, *, base_url: str,
+    def refresh_from_declaration(self, agent_id: str,
                                  role_cd: bool | None) -> bool:
+        """按节点声明刷新非地址字段（地址归管理面，不随请求变化）。"""
         with tx() as conn:
             entry = _agents.get(agent_id, conn)
             if entry is None:
                 raise KeyError(agent_id)
             changed = False
-            base_url = base_url.strip().rstrip("/")
-            if base_url and entry.get("base_url") != base_url:
-                entry["base_url"] = base_url
-                changed = True
             if role_cd is not None and bool((entry.get("role") or {}).get("cd", False)) != role_cd:
                 entry.setdefault("role", {})["cd"] = role_cd
                 changed = True

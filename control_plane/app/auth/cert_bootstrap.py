@@ -165,15 +165,17 @@ def _generate(cert_dir: Path, san_spec: str, days: int) -> str:
         .add_extension(x509.SubjectAlternativeName(parse_san(san_spec)), critical=False)
         .sign(private_key=key, algorithm=hashes.SHA256())
     )
-    # 私钥 0600：仅属主可读写（与 openssl genrsa 权限一致）
+    # 私钥 0600：从创建瞬间就是 0600，不留写后 chmod 的宽权限窗口
     key_path = cert_dir / KEY_FILENAME
-    key_path.write_bytes(
-        key.private_bytes(
+    fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, key.private_bytes(
             encoding=serialization.Encoding.PEM,
             format=serialization.PrivateFormat.TraditionalOpenSSL,
             encryption_algorithm=serialization.NoEncryption(),
-        )
-    )
+        ))
+    finally:
+        os.close(fd)
     os.chmod(key_path, 0o600)
     cert_path = cert_dir / CERT_FILENAME
     cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))

@@ -1,5 +1,7 @@
 """Worker 系统盘与默认启动端点：单盘/批量建删、默认盘切换（含菜单覆盖）。"""
 
+import logging
+import threading
 from typing import Any
 
 from fastapi import Depends, HTTPException, Query, Request
@@ -16,7 +18,18 @@ from .placement import PlacementError, resolve as resolve_placement
 from ..auth.principal import PrincipalRouter
 
 from .credentials import _issue_credential, _push_credentials
-from .worker_state import MENU_ITEMS, _batch_default_decision, _delete_one_disk, _enrich_worker, _match_disk
+from .worker_state import MENU_ITEMS, _batch_default_decision, _delete_target, _enrich_worker, _match_disk, _remove_disk_from_record
+
+log = logging.getLogger("control-plane")
+
+# 同一 (worker, os, os_version) 的建盘在进程内串行：网络调用已移出写事务，
+# 不加锁会让两个并发请求各建一个 target（后者落账冲突才补偿）。控制面单实例，
+# 分条带锁避免按 key 无限增长；跨进程互斥不在本机制范围内。
+_CREATE_LOCKS = tuple(threading.Lock() for _ in range(256))
+
+
+def _create_lock(worker_id: str, os_name: str, os_version: str) -> threading.Lock:
+    return _CREATE_LOCKS[hash((worker_id, os_name, os_version)) % len(_CREATE_LOCKS)]
 
 router = PrincipalRouter(
     dependencies=[Depends(authenticate), Depends(authorize_request)],
@@ -32,6 +45,21 @@ def _validated_base_nqn(agent, caps: dict[str, Any]) -> str:
     return base_nqn
 
 
+def _discard_created_disk(client, iqn: str, worker_id: str, agent_id: str) -> None:
+    """台账提交失配（并发建盘/登记消失）时回收刚建的 target，避免留下孤儿盘。"""
+    if client is None or not iqn:
+        return
+    try:
+        client.delete_lun(iqn, delete_file=True)
+    except Exception as exc:
+        log.warning("failed to discard orphan disk %s: %s", iqn, exc)
+        record("agent.discard_disk", "failed", worker_id=worker_id,
+               agent=agent_id, iqn=iqn, error=str(exc))
+    else:
+        record("agent.discard_disk", "ok", worker_id=worker_id,
+               agent=agent_id, iqn=iqn)
+
+
 @router.post("/workers/{worker_id}/luns/disk", status_code=201)
 def create_worker_disk(worker_id: str, req: CreateWorkerDiskRequest, request: Request):
     """给指定 Worker 创建系统盘 LUN：传 master 走母盘克隆，传 size 建空白盘。
@@ -41,87 +69,105 @@ def create_worker_disk(worker_id: str, req: CreateWorkerDiskRequest, request: Re
     worker_id = canonical_id(worker_id)
     os_name = canonical_os(req.os)
     os_version = canonical_os_version(req.os_version)
+    with _create_lock(worker_id, os_name, os_version):
+        return _create_worker_disk_locked(worker_id, os_name, os_version, req, request)
+
+
+def _create_worker_disk_locked(worker_id: str, os_name: str, os_version: str,
+                               req: CreateWorkerDiskRequest, request: Request):
     validate_disk(req.type, req.name, req.size)
 
-    with tx() as conn:
-        data = {"workers": workers_repo.load(conn)}
-        record_ = data["workers"].get(worker_id)
-        if not record_:
-            raise HTTPException(404, f"worker not found: {worker_id}")
-        if find_disk_by_os_version(record_, os_name, os_version):
-            label = f"{os_name} {os_version}".strip()
-            raise HTTPException(409, f"worker already has a {label} system disk: {worker_id}")
+    record_ = workers_repo.load().get(worker_id)
+    if not record_:
+        raise HTTPException(404, f"worker not found: {worker_id}")
+    if find_disk_by_os_version(record_, os_name, os_version):
+        label = f"{os_name} {os_version}".strip()
+        raise HTTPException(409, f"worker already has a {label} system disk: {worker_id}")
 
-        client_ip = client_host(request)
-        record("worker.disk.create", "started", worker_id=worker_id, client=client_ip)
+    client_ip = client_host(request)
+    record("worker.disk.create", "started", worker_id=worker_id, client=client_ip)
 
+    disk_client = None
+    disk_iqn = ""
+    try:
+        if req.disk_agent:
+            disk_agent = agents.get(req.disk_agent)
+            if not disk_agent.role_disk:
+                raise HTTPException(400, f"agent {req.disk_agent} not configured for disk role")
+            if not disk_agent.enabled:
+                # enabled = 排空语义（只拦新增，不碰存量：已有盘照常服务/引导）
+                raise HTTPException(409, f"agent {req.disk_agent} disabled: not accepting new disks")
+            client = agents.client(disk_agent)
+            try:
+                client.healthz()
+                disk_caps = client.capabilities()
+            except Exception as exc:
+                raise HTTPException(503, f"agent {req.disk_agent} not reachable: {exc}") from exc
+        else:
+            # 未点名节点 → 交给放置策略（候选须启用、磁盘角色、数据面就绪，且母盘在该节点本地存在）
+            try:
+                plan = resolve_placement(agents, [worker_id], disk_type=req.type, master=req.name)
+            except PlacementError as exc:
+                raise HTTPException(503, {"error": exc.detail, "excluded": exc.excluded}) from exc
+            chosen = plan.candidates[plan.assignments[worker_id]]
+            disk_agent, disk_caps = chosen.agent, chosen.caps
+
+        # 盘标识权威 = NQN（NVMe-oF 首选）：build_nqn 生成盘 NQN（后缀带 os_tag，
+        # 同系统多版本/多盘靠随机标识区分），IQN 由其派生（不参与定义）
+        os_tag = gen_os_tag()
+        disk_nqn = build_nqn(_validated_base_nqn(disk_agent, disk_caps), worker_id, f"{os_name}.{os_tag}")
+        disk_iqn = nqn_to_iqn(disk_nqn)
+        disk_filename = build_disk_filename(worker_id, os_name, os_tag)
+        disk_client = agents.client(disk_agent)
+        if req.type == "master":
+            disk_result = disk_client.create_disk(disk_iqn, disk_filename, master=req.name)
+        else:
+            disk_result = disk_client.create_disk(disk_iqn, disk_filename, size=req.size)
+        disk_record = {
+            "agent": disk_agent.id,
+            "nqn": disk_nqn,                              # NVMe-oF 数据面标识（权威）
+            "iqn": nqn_to_iqn(disk_nqn),                  # iSCSI 数据面标识（由 NQN 派生）
+            "filename": disk_filename,
+            "backing": disk_result.get("backing"),
+            "os": os_name,                                # 系统备注（人类理解用）
+            "os_version": os_version,                     # 版本备注（'' = 无版本）
+            "os_tag": os_tag,                             # 盘级随机标识（数据面唯一键）
+            "remark": req.remark,                          # 盘备注（自由文本，可空）
+            "source": disk_source(req.type, req.name, req.size),
+        }
+        record("agent.create_disk", "ok", worker_id=worker_id, agent=disk_agent.id, iqn=disk_record["iqn"])
+
+        # 台账只做短事务：写锁不覆盖上面的网络步骤；提交前重查并发冲突
         try:
-            if req.disk_agent:
-                disk_agent = agents.get(req.disk_agent)
-                if not disk_agent.role_disk:
-                    raise HTTPException(400, f"agent {req.disk_agent} not configured for disk role")
-                if not disk_agent.enabled:
-                    # enabled = 排空语义（只拦新增，不碰存量：已有盘照常服务/引导）
-                    raise HTTPException(409, f"agent {req.disk_agent} disabled: not accepting new disks")
-                client = agents.client(disk_agent)
-                try:
-                    client.healthz()
-                    disk_caps = client.capabilities()
-                except Exception as exc:
-                    raise HTTPException(503, f"agent {req.disk_agent} not reachable: {exc}") from exc
-            else:
-                # 未点名节点 → 交给放置策略（候选须启用、磁盘角色、数据面就绪，且母盘在该节点本地存在）
-                try:
-                    plan = resolve_placement(agents, [worker_id], disk_type=req.type, master=req.name)
-                except PlacementError as exc:
-                    raise HTTPException(503, {"error": exc.detail, "excluded": exc.excluded}) from exc
-                chosen = plan.candidates[plan.assignments[worker_id]]
-                disk_agent, disk_caps = chosen.agent, chosen.caps
-
-            # 盘标识权威 = NQN（NVMe-oF 首选）：build_nqn 生成盘 NQN（后缀带 os_tag，
-            # 同系统多版本/多盘靠随机标识区分），IQN 由其派生（不参与定义）
-            os_tag = gen_os_tag()
-            disk_nqn = build_nqn(_validated_base_nqn(disk_agent, disk_caps), worker_id, f"{os_name}.{os_tag}")
-            disk_iqn = nqn_to_iqn(disk_nqn)
-            disk_filename = build_disk_filename(worker_id, os_name, os_tag)
-            disk_client = agents.client(disk_agent)
-            if req.type == "master":
-                disk_result = disk_client.create_disk(disk_iqn, disk_filename, master=req.name)
-            else:
-                disk_result = disk_client.create_disk(disk_iqn, disk_filename, size=req.size)
-            disk_record = {
-                "agent": disk_agent.id,
-                "nqn": disk_nqn,                              # NVMe-oF 数据面标识（权威）
-                "iqn": nqn_to_iqn(disk_nqn),                  # iSCSI 数据面标识（由 NQN 派生）
-                "filename": disk_filename,
-                "backing": disk_result.get("backing"),
-                "os": os_name,                                # 系统备注（人类理解用）
-                "os_version": os_version,                     # 版本备注（'' = 无版本）
-                "os_tag": os_tag,                             # 盘级随机标识（数据面唯一键）
-                "remark": req.remark,                          # 盘备注（自由文本，可空）
-                "source": disk_source(req.type, req.name, req.size),
-            }
-            record("agent.create_disk", "ok", worker_id=worker_id, agent=disk_agent.id, iqn=disk_record["iqn"])
-
-            add_worker_disk(record_, disk_record)
-            if record_.get("state") == "registered":
-                record_["state"] = "ready"
-            workers_repo.upsert(worker_id, record_, conn)
-            record("workers.disk.write", "ok", worker_id=worker_id, iqn=disk_record["iqn"])
-
-            record("worker.disk.create", "succeeded", worker_id=worker_id, client=client_ip)
-            # 建盘即签发：nvmet 子系统与其认证密钥同时就位（已有密钥保留，不轮换）
-            _issue_credential(worker_id, disk_caps.get("backend", ""))
-            _push_credentials(worker_id)  # 新子系统须登记 hosts（有密钥即注入）
-            return _enrich_worker(worker_id, record_)
+            with tx() as conn:
+                current = workers_repo.load(conn).get(worker_id)
+                if not current:
+                    raise HTTPException(404, f"worker not found: {worker_id}")
+                if find_disk_by_os_version(current, os_name, os_version):
+                    label = f"{os_name} {os_version}".strip()
+                    raise HTTPException(409, f"worker already has a {label} system disk: {worker_id}")
+                add_worker_disk(current, disk_record)
+                if current.get("state") == "registered":
+                    current["state"] = "ready"
+                workers_repo.upsert(worker_id, current, conn)
+                record("workers.disk.write", "ok", worker_id=worker_id, iqn=disk_record["iqn"])
         except HTTPException:
-            raise  # 校验类错误（agent 角色/排空 4xx）原样透出，不落 500
-        except AgentAPIError as exc:
-            record("worker.disk.create", "failed", worker_id=worker_id, client=client_ip, error=exc.detail)
-            raise HTTPException(exc.status_code, {"agent": exc.agent_id, "error": exc.detail}) from exc
-        except Exception as exc:
-            record("worker.disk.create", "failed", worker_id=worker_id, client=client_ip, error=str(exc))
-            raise HTTPException(500, str(exc)) from exc
+            _discard_created_disk(disk_client, disk_iqn, worker_id, disk_agent.id)
+            raise
+
+        record("worker.disk.create", "succeeded", worker_id=worker_id, client=client_ip)
+        # 建盘即签发：nvmet 子系统与其认证密钥同时就位（已有密钥保留，不轮换）
+        _issue_credential(worker_id, disk_caps.get("backend", ""))
+        _push_credentials(worker_id)  # 新子系统须登记 hosts（有密钥即注入）
+        return _enrich_worker(worker_id, workers_repo.get(worker_id) or record_)
+    except HTTPException:
+        raise  # 校验类错误（agent 角色/排空 4xx）原样透出，不落 500
+    except AgentAPIError as exc:
+        record("worker.disk.create", "failed", worker_id=worker_id, client=client_ip, error=exc.detail)
+        raise HTTPException(exc.status_code, {"agent": exc.agent_id, "error": exc.detail}) from exc
+    except Exception as exc:
+        record("worker.disk.create", "failed", worker_id=worker_id, client=client_ip, error=str(exc))
+        raise HTTPException(500, str(exc)) from exc
 
 
 def _resolve_batch_targets(
@@ -201,11 +247,11 @@ def batch_create_worker_disks(req: BatchCreateWorkerDiskRequest, request: Reques
     skipped: list[dict[str, Any]] = []
     failed: list[dict[str, Any]] = []
 
-    with tx() as conn:
-        data = {"workers": workers_repo.load(conn)}
-        for target in targets:
-            worker_id = canonical_id(target.worker_id)
-            record_ = data["workers"].get(worker_id)
+    for target in targets:
+        worker_id = canonical_id(target.worker_id)
+        # 预检、建盘与落账在同一 worker/os 锁内：并发请求不会各建一份再互相回滚
+        with _create_lock(worker_id, os_name, os_version):
+            record_ = workers_repo.load().get(worker_id)
             if not record_:
                 failed.append({"worker_id": worker_id, "error": f"worker not found: {worker_id}"})
                 continue
@@ -215,6 +261,9 @@ def batch_create_worker_disks(req: BatchCreateWorkerDiskRequest, request: Reques
                 continue
 
             record("worker.disk.create", "started", worker_id=worker_id, client=client_ip)
+            disk_client = None
+            disk_iqn = ""
+            backend = ""
             try:
                 if target.agent in validated:
                     # 放置阶段已 healthz/capabilities：同一请求内复用，免去逐项重复探测
@@ -261,32 +310,49 @@ def batch_create_worker_disks(req: BatchCreateWorkerDiskRequest, request: Reques
                     "source": disk_source(req.type, req.name, req.size),
                 }
                 record("agent.create_disk", "ok", worker_id=worker_id, agent=disk_agent.id, iqn=disk_record["iqn"])
-
-                add_worker_disk(record_, disk_record)
-                if record_.get("state") == "registered":
-                    record_["state"] = "ready"
-                # 批量部署约定：创建成功即设为默认启动盘（单盘接口在首块盘时同样自动设置）
-                record_["default_disk"] = os_tag
-                workers_repo.upsert(worker_id, record_, conn)
-                record("workers.disk.write", "ok", worker_id=worker_id, iqn=disk_record["iqn"])
-                record(
-                    "worker.boot.set",
-                    "ok",
-                    worker_id=worker_id,
-                    client=client_ip,
-                    changes=f"default_disk:{os_tag}",
-                )
-                record("worker.disk.create", "succeeded", worker_id=worker_id, client=client_ip)
-                succeeded.append({"worker_id": worker_id, "agent": disk_agent.id, "iqn": disk_record["iqn"]})
-                # 建盘即签发：批量 N 台 = N 份密钥一次到位，无需逐台手工设置
-                _issue_credential(worker_id, disk_caps.get("backend", ""))
-                _push_credentials(worker_id)  # 批量建盘后同步 hosts 登记
+                try:
+                    with tx() as conn:
+                        current = workers_repo.load(conn).get(worker_id)
+                        if not current:
+                            raise HTTPException(404, f"worker not found: {worker_id}")
+                        if find_disk_by_os_version(current, os_name, os_version):
+                            label = f"{os_name} {os_version}".strip()
+                            raise HTTPException(409, f"worker already has a {label} system disk: {worker_id}")
+                        add_worker_disk(current, disk_record)
+                        if current.get("state") == "registered":
+                            current["state"] = "ready"
+                        # 批量部署约定：创建成功即设为默认启动盘（单盘接口在首块盘时同样自动设置）
+                        current["default_disk"] = os_tag
+                        workers_repo.upsert(worker_id, current, conn)
+                        record("workers.disk.write", "ok", worker_id=worker_id, iqn=disk_record["iqn"])
+                        record(
+                            "worker.boot.set",
+                            "ok",
+                            worker_id=worker_id,
+                            client=client_ip,
+                            changes=f"default_disk:{os_tag}",
+                        )
+                except HTTPException:
+                    _discard_created_disk(disk_client, disk_iqn, worker_id, disk_agent.id)
+                    raise
+                backend = disk_caps.get("backend", "")
             except Exception as exc:
                 detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
                 if isinstance(detail, dict):
                     detail = detail.get("error") or str(detail)
                 record("worker.disk.create", "failed", worker_id=worker_id, client=client_ip, error=str(detail))
                 failed.append({"worker_id": worker_id, "agent": target.agent, "error": str(detail)})
+                continue
+
+            record("worker.disk.create", "succeeded", worker_id=worker_id, client=client_ip)
+            succeeded.append({"worker_id": worker_id, "agent": disk_agent.id, "iqn": disk_record["iqn"]})
+
+        # 建盘即签发：批量 N 台 = N 份密钥一次到位，无需逐台手工设置
+        try:
+            _issue_credential(worker_id, backend)
+            _push_credentials(worker_id)  # 批量建盘后同步 hosts 登记
+        except Exception as exc:
+            record("credential.push", "failed", worker_id=worker_id, error=str(exc))
 
     return {"succeeded": succeeded, "skipped": skipped, "failed": failed}
 
@@ -304,35 +370,43 @@ def delete_worker_disk(
     它成为默认启动盘；无盘时状态回退 registered。"""
     worker_id = canonical_id(worker_id)
     os_tag = canonical_os_tag(os_tag)
-    with tx() as conn:
-        data = {"workers": workers_repo.load(conn)}
-        record_ = data["workers"].get(worker_id)
-        if not record_:
-            raise HTTPException(404, f"worker not found: {worker_id}")
-        disk = find_disk_by_tag(record_, os_tag)
-        if not disk:
-            raise HTTPException(404, f"worker {worker_id} has no system disk with os_tag {os_tag}")
-        os_name = str(disk.get("os", ""))
+    record_ = workers_repo.load().get(worker_id)
+    if not record_:
+        raise HTTPException(404, f"worker not found: {worker_id}")
+    disk = find_disk_by_tag(record_, os_tag)
+    if not disk:
+        raise HTTPException(404, f"worker {worker_id} has no system disk with os_tag {os_tag}")
+    os_name = str(disk.get("os", ""))
 
-        client_ip = client_host(request)
-        record("worker.disk.delete", "started", worker_id=worker_id, client=client_ip, os=os_name, os_tag=os_tag)
+    client_ip = client_host(request)
+    record("worker.disk.delete", "started", worker_id=worker_id, client=client_ip, os=os_name, os_tag=os_tag)
 
-        try:
-            info = _delete_one_disk(data, worker_id, os_tag,
-                                    delete_file=delete_file, ignore_missing=ignore_missing_target)
-            record("agent.delete_disk", "ok", worker_id=worker_id, agent=info["agent"],
-                   iqn=info["iqn"], delete_file=delete_file)
-            workers_repo.upsert(worker_id, record_, conn)
-            record("workers.disk.delete", "ok", worker_id=worker_id, os=info["os"], os_tag=os_tag)
-            record("worker.disk.delete", "succeeded", worker_id=worker_id, client=client_ip)
-            _push_credentials(worker_id)  # 盘已删：同步移除 Agent 侧 hosts 登记
-            return _enrich_worker(worker_id, record_)
-        except AgentAPIError as exc:
-            record("worker.disk.delete", "failed", worker_id=worker_id, client=client_ip, error=exc.detail)
-            raise HTTPException(exc.status_code, {"agent": exc.agent_id, "error": exc.detail}) from exc
-        except Exception as exc:
-            record("worker.disk.delete", "failed", worker_id=worker_id, client=client_ip, error=str(exc))
-            raise HTTPException(500, str(exc)) from exc
+    try:
+        _delete_target(disk, delete_file=delete_file, ignore_missing=ignore_missing_target)
+        record("agent.delete_disk", "ok", worker_id=worker_id, agent=disk.get("agent"),
+               iqn=disk.get("iqn"), delete_file=delete_file)
+        # 台账只做短事务：Agent 调用已在写锁之外完成
+        with tx() as conn:
+            current = workers_repo.load(conn).get(worker_id)
+            if not current:
+                raise HTTPException(404, f"worker not found: {worker_id}")
+            current_disk = find_disk_by_tag(current, os_tag)
+            if not current_disk:
+                raise HTTPException(404, f"worker {worker_id} has no system disk with os_tag {os_tag}")
+            _remove_disk_from_record(current, current_disk)
+            workers_repo.upsert(worker_id, current, conn)
+            record("workers.disk.delete", "ok", worker_id=worker_id, os=os_name, os_tag=os_tag)
+        record("worker.disk.delete", "succeeded", worker_id=worker_id, client=client_ip)
+        _push_credentials(worker_id)  # 盘已删：同步移除 Agent 侧 hosts 登记
+        return _enrich_worker(worker_id, current)
+    except AgentAPIError as exc:
+        record("worker.disk.delete", "failed", worker_id=worker_id, client=client_ip, error=exc.detail)
+        raise HTTPException(exc.status_code, {"agent": exc.agent_id, "error": exc.detail}) from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        record("worker.disk.delete", "failed", worker_id=worker_id, client=client_ip, error=str(exc))
+        raise HTTPException(500, str(exc)) from exc
 
 
 @router.post("/workers/luns/disk/batch-delete")
@@ -381,28 +455,56 @@ def batch_delete_worker_disks(req: BatchDeleteWorkerDiskRequest, request: Reques
     skipped: list[dict[str, Any]] = list(worker_missing)
     failed: list[dict[str, Any]] = []
     touched: set[str] = set()
-    with tx() as conn:
-        data = {"workers": workers_repo.load(conn)}
-        for wid, tag in items:
-            try:
-                info = _delete_one_disk(data, wid, tag, delete_file=req.delete_file,
-                                        ignore_missing=req.ignore_missing_target)
-            except HTTPException as exc:
-                skipped.append({"worker_id": wid, "os_tag": tag, "reason": str(exc.detail)})
-                continue
-            except AgentAPIError as exc:
-                failed.append({"worker_id": wid, "os_tag": tag, "error": exc.detail})
-                continue
-            except Exception as exc:
-                failed.append({"worker_id": wid, "os_tag": tag, "error": str(exc)})
-                continue
-            record("agent.delete_disk", "ok", worker_id=wid, agent=info["agent"],
-                   iqn=info["iqn"], delete_file=req.delete_file)
-            workers_repo.upsert(wid, data["workers"][wid], conn)
-            record("workers.disk.delete", "ok", worker_id=wid, os=info["os"], os_tag=tag)
-            record("worker.disk.delete", "batch", worker_id=wid, os_tag=tag, client=client_ip)
-            touched.add(wid)
-            succeeded.append({"worker_id": wid, "os_tag": tag, "os": info["os"]})
+    snapshot = workers_repo.load()
+    pending: list[dict[str, Any]] = []
+
+    for wid, tag in items:
+        record_ = snapshot.get(wid)
+        if not record_:
+            skipped.append({"worker_id": wid, "os_tag": tag, "reason": f"worker not found: {wid}"})
+            continue
+        disk = find_disk_by_tag(record_, tag)
+        if not disk:
+            skipped.append({"worker_id": wid, "os_tag": tag,
+                            "reason": f"worker {wid} has no system disk with os_tag {tag}"})
+            continue
+        try:
+            _delete_target(disk, delete_file=req.delete_file,
+                           ignore_missing=req.ignore_missing_target)
+        except AgentAPIError as exc:
+            failed.append({"worker_id": wid, "os_tag": tag, "error": exc.detail})
+            continue
+        except Exception as exc:
+            failed.append({"worker_id": wid, "os_tag": tag, "error": str(exc)})
+            continue
+        record("agent.delete_disk", "ok", worker_id=wid, agent=disk.get("agent"),
+               iqn=disk.get("iqn"), delete_file=req.delete_file)
+        pending.append({"worker_id": wid, "os_tag": tag, "disk": disk})
+
+    # 台账短事务：Agent 删除已在写锁外逐项完成
+    for item in pending:
+        wid, tag = item["worker_id"], item["os_tag"]
+        try:
+            with tx() as conn:
+                current = workers_repo.load(conn).get(wid)
+                if not current:
+                    raise HTTPException(404, f"worker not found: {wid}")
+                current_disk = find_disk_by_tag(current, tag)
+                if not current_disk:
+                    raise HTTPException(
+                        404, f"worker {wid} has no system disk with os_tag {tag}")
+                os_name = _remove_disk_from_record(current, current_disk)
+                workers_repo.upsert(wid, current, conn)
+                record("workers.disk.delete", "ok", worker_id=wid, os=os_name, os_tag=tag)
+        except HTTPException as exc:
+            skipped.append({"worker_id": wid, "os_tag": tag, "reason": str(exc.detail)})
+            continue
+        except Exception as exc:
+            failed.append({"worker_id": wid, "os_tag": tag, "error": str(exc)})
+            continue
+        record("worker.disk.delete", "batch", worker_id=wid, os_tag=tag, client=client_ip)
+        touched.add(wid)
+        succeeded.append({"worker_id": wid, "os_tag": tag, "os": os_name})
     for wid in touched:
         _push_credentials(wid)
     record("workers.disk.delete.batch", "ok", succeeded=len(succeeded),

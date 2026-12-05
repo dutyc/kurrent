@@ -22,17 +22,13 @@ AI is an extraordinarily powerful construction crew, but it has no intentionalit
 
 This is the core principle of AI assistance in this project, and our baseline requirement for community contributors.
 
-We do not require you to master every line of iPXE script syntax, nor to be able to hand-write data-plane login messages (iSCSI Login / NVMe-oF Connect)—this "bricklaying" work can be confidently delegated to AI.
+We do not require you to master every line of iPXE script syntax, nor to hand-write data-plane login messages—this "bricklaying" work can be confidently delegated to AI.
 
-**But we do require that you deeply understand the project's overall architecture.**
+**But we do require that you develop premised on understanding the project's overall architecture.**
 
-When you submit a Pull Request, you must be able to articulate the following questions clearly using your own human brain:
+Concrete implementations change from release to release; any "list of questions you must answer" we publish today would be stale tomorrow. So we do not quiz you on the details of a particular subsystem. We ask one thing: when you submit a Pull Request, you can explain in your own human terms where the change sits in the load-bearing structure, which boundaries it touches, and why this way rather than another. The blueprint must be in your head before the wall goes to the crew.
 
-- Why must the control plane be separated from the data plane? Does your change violate this boundary?
-- What is the complete timing sequence of the iPXE boot chain from DHCP to kernel handoff? Does your code assume that an operating system is already running?
-- Where do state and configuration live, and which side is authoritative versus derived? Does your change introduce unnecessary databases or implicit state?
-- How does the dynamic variable transmission chain run through the entire boot cycle?
-- What is the position and impact of data-plane session keep-alive and handoff (iSCSI NOP / NVMe/TCP Keep-Alive Timer) in the whole chain?
+AI is a tool, not a contributor. Bringing your AI crew is fine, but the change is owned by the person directing the work: before submitting, you must run the actual builds and tests and report measured results. Unattended, purely automated submissions are not accepted.
 
 **If the design logic behind a PR cannot be clearly articulated by the contributor themselves, we will refuse to merge it—no matter how beautifully the AI wrote the code or how perfectly the tests pass.**
 
@@ -82,12 +78,7 @@ Our control plane is Python + FastAPI, and the file it modified was `main.py`.
 
 When I saw the report, I admit I was intimidated for a second—because I have deep respect for production environments, and any "high" severity deserves attention. Then I looked at that `+1 -1` diff. Two seconds later, I knew exactly what was wrong. Three seconds total.
 
-In those three seconds, what I saw was not the code; I saw the entire construction site:
-
-- `/boot-vars` is consumed by iPXE at boot time, before any operating system is running. The boot firmware has no keystore and nowhere to carry credentials. Adding authentication would silently 401 the boot chain of every Worker—directly killing zero-touch registration and dynamic boot variable injection, the two core features.
-- The boot chain runs over plaintext HTTP. Even if you stuff a token into the iPXE menu script, anyone who can reach that endpoint can intercept it on the wire. Authentication here does not raise the bar; it only adds a credential worth stealing.
-- This is a controlled internal network project. The endpoint returns the iSCSI server address, base IQN, and default menu—precisely the information that must be sent to booting clients, and which is already observable at the network layer (DHCP, ARP, iSCSI login). It does not constitute "sensitive information disclosure."
-- The true abuse vector (malicious bulk admission into the device pool via MAC) cannot be prevented by adding a token, because the token itself is observable. The real mitigation lies at the network layer (LAN isolation, switch ACL); and this surface already has a switch of its own — the **registration window is closed by default**, so an unknown MAC is admitted only while a window is explicitly open (TTL 1–60 minutes, auto-closing on expiry) and carries a valid TPM AK with Secure Boot enabled; the identity-TPM attestation enforcement switch works the same way (persisted in `state/settings.json`, on by default, toggled from the Devices page). And admission is not authorization — authorization comes from binding.
+In those three seconds, what I saw was not the code; I saw the entire construction site: `/boot-vars` is an endpoint the boot firmware consumes before any operating system runs, device identity is established by TPM attestation and binding, and admission is gated by a registration window that is closed by default—these are the load-bearing walls of this building. Adding a shared token to an anonymous boot endpoint would both kill zero-touch boot and conjure a credential that anyone can read out of the anonymous script. The scanner had the whole structure backwards.
 
 **This was a construction worker standing in front of a load-bearing wall, saying: "There is no door here; that’s a risk. Let me open one." They knew how to install a door (syntax), but they did not understand the building (architecture).**
 

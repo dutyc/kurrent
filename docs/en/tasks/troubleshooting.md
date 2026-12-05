@@ -125,6 +125,7 @@ Device identity is a TPM 2.0 AK, and attestation is submitted with `/boot-vars`.
 - **TLS handshake fails** — server TLS is above 1.2 or uses incompatible suites; limit the server to TLS 1.2.
 - **`${quote}` / `${quote-sig}` is empty** — the TPM command failed or the device has no TPM; check firmware logs; devices without a TPM are not admitted.
 - **`device.claim rejected reason=ak_mismatch`** — the registered AK differs from this report; the AK cannot be replaced online, so delete the ledger entry and admit the device again during the registration window.
+- **`device.claim rejected reason=not_pooled`** — the device is bound or revoked; anonymous claims are open to pooled devices only. Unbind it back to the pool, then boot it to claim. Reason `sb_disabled` means Secure Boot was off at report time; binding a device without a TPM identity returns 409, so boot it to claim first.
 
 ## Collect evidence
 

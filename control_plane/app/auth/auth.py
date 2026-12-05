@@ -271,10 +271,13 @@ async def authenticate(request: Request, response: Response) -> Identity:
 
 
 def _check_origin(request: Request) -> None:
-    """Cookie 认证的写请求必须同源：Origin 与 Host 不一致即拒绝（CSRF 防线）。"""
+    """Cookie 认证的写请求必须同源：缺 Origin 或与 Host 不一致即拒绝（CSRF 防线）。
+
+    浏览器对非 GET/HEAD 请求一定发送 Origin；非浏览器客户端应改用 Bearer/证书。
+    """
     origin = request.headers.get("origin", "").strip()
     if not origin:
-        return
+        raise HTTPException(status_code=403, detail="forbidden: missing origin header")
     host = request.headers.get("host", "").strip()
     if urlparse(origin).netloc != host:
         raise HTTPException(status_code=403, detail="forbidden: cross-origin write")

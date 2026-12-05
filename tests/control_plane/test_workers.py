@@ -44,8 +44,8 @@ class TestWorkerCreate:
         assert body["arch"] == "x86_64"
         assert body["boot"] == {"menu_default": "config", "menu_timeout": 5}
 
-    def test_create_with_mac_binds_device(self, client, auth_headers):
-        client.post("/devices", json={"mac": MAC_A}, headers=auth_headers)
+    def test_create_with_mac_binds_device(self, client, auth_headers, claimed_manual_device):
+        claimed_manual_device(MAC_A)
         res = client.post("/workers", json={"worker_id": "worker-01", "mac": MAC_A}, headers=auth_headers)
         assert res.status_code == 201, res.text
         assert res.json()["bound_device"] == MAC_A
@@ -99,9 +99,9 @@ class TestWorkerBatch:
         assert len(body["succeeded"]) == 0
         assert all(i["reason"] == "already exists" for i in body["skipped"])
 
-    def test_batch_create_with_macs(self, client, auth_headers):
+    def test_batch_create_with_macs(self, client, auth_headers, claimed_manual_device):
         for mac in (MAC_A, MAC_B, MAC_C):
-            client.post("/devices", json={"mac": mac}, headers=auth_headers)
+            claimed_manual_device(mac)
         res = client.post("/workers/batch", json={
             "count": 3, "name_prefix": "worker-",
             "macs": [MAC_A, MAC_B, MAC_C],
@@ -116,10 +116,10 @@ class TestWorkerBatch:
         }, headers=auth_headers)
         assert res.status_code == 400
 
-    def test_batch_device_conflict_item_failed(self, client, auth_headers):
+    def test_batch_device_conflict_item_failed(self, client, auth_headers, claimed_manual_device):
         # 设备已被其他 worker 占用 → 该项 failed 且不创建（worker 重名则 skipped，不在此用例范围）
-        client.post("/devices", json={"mac": MAC_A}, headers=auth_headers)
-        client.post("/devices", json={"mac": MAC_B}, headers=auth_headers)
+        claimed_manual_device(MAC_A)
+        claimed_manual_device(MAC_B)
         client.post("/workers", json={"worker_id": "worker-01", "mac": MAC_A}, headers=auth_headers)
         res = client.post("/workers/batch", json={
             "count": 2, "name_prefix": "node-",
@@ -136,9 +136,9 @@ class TestWorkerBatch:
 class TestWorkerMac:
     """MAC 换绑：hostname 不变，旧设备回池，新设备绑定。"""
 
-    def test_update_mac_rebind(self, client, auth_headers):
-        client.post("/devices", json={"mac": MAC_A}, headers=auth_headers)
-        client.post("/devices", json={"mac": MAC_B}, headers=auth_headers)
+    def test_update_mac_rebind(self, client, auth_headers, claimed_manual_device):
+        claimed_manual_device(MAC_A)
+        claimed_manual_device(MAC_B)
         client.post("/workers", json={"worker_id": "worker-01", "mac": MAC_A}, headers=auth_headers)
 
         res = client.put("/workers/worker-01/mac", json={"mac": MAC_B}, headers=auth_headers)
@@ -155,17 +155,17 @@ class TestWorkerMac:
         hosts = settings.dnsmasq_hosts_file.read_text(encoding="utf-8")
         assert MAC_B in hosts and MAC_A not in hosts
 
-    def test_update_mac_same_unchanged(self, client, auth_headers):
-        client.post("/devices", json={"mac": MAC_A}, headers=auth_headers)
+    def test_update_mac_same_unchanged(self, client, auth_headers, claimed_manual_device):
+        claimed_manual_device(MAC_A)
         client.post("/workers", json={"worker_id": "worker-01", "mac": MAC_A}, headers=auth_headers)
         res = client.put("/workers/worker-01/mac", json={"mac": MAC_A}, headers=auth_headers)
         assert res.status_code == 200
         assert res.json()["mac"] == MAC_A
 
-    def test_update_mac_without_dnsmasq_binding(self, client, auth_headers):
+    def test_update_mac_without_dnsmasq_binding(self, client, auth_headers, claimed_manual_device):
         """回归：全新 Worker 尚无 dnsmasq 绑定也能直接换绑（绑定是派生投影，不参与判定）。"""
         from control_plane.app.core.config import settings
-        client.post("/devices", json={"mac": MAC_B}, headers=auth_headers)
+        claimed_manual_device(MAC_B)
         client.post("/workers", json={"worker_id": "worker-01"}, headers=auth_headers)
         assert (not settings.dnsmasq_hosts_file.exists()
                 or "worker-01" not in settings.dnsmasq_hosts_file.read_text(encoding="utf-8"))
@@ -178,11 +178,11 @@ class TestWorkerMac:
         assert dev["bound_worker_id"] == "worker-01"
         assert f"{MAC_B},worker-01" in settings.dnsmasq_hosts_file.read_text(encoding="utf-8")
 
-    def test_update_mac_reads_ledger_not_dnsmasq(self, client, auth_headers):
+    def test_update_mac_reads_ledger_not_dnsmasq(self, client, auth_headers, claimed_manual_device):
         """旧设备从设备台账反查：dnsmasq 绑定丢失时仍能正确回池旧设备并补写新绑定。"""
         from control_plane.app.core.config import settings
-        client.post("/devices", json={"mac": MAC_A}, headers=auth_headers)
-        client.post("/devices", json={"mac": MAC_B}, headers=auth_headers)
+        claimed_manual_device(MAC_A)
+        claimed_manual_device(MAC_B)
         client.post("/workers", json={"worker_id": "worker-01", "mac": MAC_A}, headers=auth_headers)
         settings.dnsmasq_hosts_file.write_text("", encoding="utf-8")  # 模拟投影丢失
 
@@ -195,10 +195,10 @@ class TestWorkerMac:
         hosts = settings.dnsmasq_hosts_file.read_text(encoding="utf-8")
         assert f"{MAC_B},worker-01" in hosts and MAC_A not in hosts
 
-    def test_update_mac_same_repairs_missing_binding(self, client, auth_headers):
+    def test_update_mac_same_repairs_missing_binding(self, client, auth_headers, claimed_manual_device):
         """台账已绑定、dnsmasq 投影缺失时，同 MAC 调用补写投影而不是 409。"""
         from control_plane.app.core.config import settings
-        client.post("/devices", json={"mac": MAC_A}, headers=auth_headers)
+        claimed_manual_device(MAC_A)
         client.post("/workers", json={"worker_id": "worker-01", "mac": MAC_A}, headers=auth_headers)
         settings.dnsmasq_hosts_file.write_text("", encoding="utf-8")
 
@@ -206,17 +206,25 @@ class TestWorkerMac:
         assert res.status_code == 200, res.text
         assert f"{MAC_A},worker-01" in settings.dnsmasq_hosts_file.read_text(encoding="utf-8")
 
-    def test_update_mac_not_in_pool_409(self, client, auth_headers):
-        client.post("/devices", json={"mac": MAC_A}, headers=auth_headers)
+    def test_update_mac_requires_tpm_identity(self, client, auth_headers):
+        """换绑同样受身份前置约束：无 AK 设备不得经 MAC 换绑端点绑定。"""
+        client.post("/devices", json={"mac": MAC_B}, headers=auth_headers)
+        client.post("/workers", json={"worker_id": "worker-01"}, headers=auth_headers)
+        res = client.put("/workers/worker-01/mac", json={"mac": MAC_B}, headers=auth_headers)
+        assert res.status_code == 409
+        assert "TPM identity" in res.json()["detail"]
+
+    def test_update_mac_not_in_pool_409(self, client, auth_headers, claimed_manual_device):
+        claimed_manual_device(MAC_A)
         client.post("/workers", json={"worker_id": "worker-01", "mac": MAC_A}, headers=auth_headers)
         res = client.put("/workers/worker-01/mac", json={"mac": MAC_C}, headers=auth_headers)
         assert res.status_code == 409
 
-    def test_update_mac_projects_full_tag_for_new_device(self, client, auth_headers):
+    def test_update_mac_projects_full_tag_for_new_device(self, client, auth_headers, claimed_manual_device):
         """换绑到 full 设备时，dnsmasq 投影带 set:full 标签（首跳固件随设备走）。"""
         from control_plane.app.core.config import settings
-        client.post("/devices", json={"mac": MAC_A}, headers=auth_headers)
-        client.post("/devices", json={"mac": MAC_B, "boot_firmware": "full"}, headers=auth_headers)
+        claimed_manual_device(MAC_A)
+        claimed_manual_device(MAC_B, boot_firmware="full")
         client.post("/workers", json={"worker_id": "worker-01", "mac": MAC_A}, headers=auth_headers)
 
         res = client.put("/workers/worker-01/mac", json={"mac": MAC_B}, headers=auth_headers)
@@ -489,8 +497,8 @@ class TestDefaultBoot:
 class TestWorkerDelete:
     """删除：台账移除 + 设备回池 + dnsmasq 清理；批量逐项独立。"""
 
-    def test_delete_worker(self, client, auth_headers):
-        client.post("/devices", json={"mac": MAC_A}, headers=auth_headers)
+    def test_delete_worker(self, client, auth_headers, claimed_manual_device):
+        claimed_manual_device(MAC_A)
         client.post("/workers", json={"worker_id": "worker-01", "mac": MAC_A}, headers=auth_headers)
         res = client.delete("/workers/worker-01", headers=auth_headers)
         assert res.status_code == 200
@@ -674,3 +682,179 @@ class TestWorkerDiskOps:
         }, headers=auth_headers)
         body = res.json()
         assert body["failed"][0]["error"] == "no such disk"
+
+
+class TestTransactionBoundaries:
+    """Agent 网络调用（探测/建删盘/凭据推送）不得发生在 SQLite 写事务内。"""
+
+    @staticmethod
+    def _spy(monkeypatch, owner, name, label, seen):
+        from control_plane.app.storage.tx import active_conn
+
+        real = getattr(owner, name)
+
+        def wrapper(*args, **kwargs):
+            seen.append((label, active_conn()))
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(owner, name, wrapper)
+        return real
+
+    def test_single_disk_create_network_outside_tx(self, client, auth_headers,
+                                                   register_agent, mock_agent_client, monkeypatch):
+        from control_plane.app.fleet import routes_worker_disks as rwd
+
+        client.post("/workers", json={"worker_id": "worker-01"}, headers=auth_headers)
+        seen: list[tuple[str, object]] = []
+        self._spy(monkeypatch, mock_agent_client, "create_disk", "create", seen)
+        self._spy(monkeypatch, rwd, "_push_credentials", "push", seen)
+
+        res = client.post("/workers/worker-01/luns/disk", json={
+            "type": "master", "os": "ubuntu", "name": "m",
+        }, headers=auth_headers)
+        assert res.status_code == 201, res.text
+        assert {"create", "push"} <= {label for label, _ in seen}
+        assert all(conn is None for _, conn in seen)
+
+    def test_batch_disk_create_network_outside_tx(self, client, auth_headers,
+                                                  register_agent, mock_agent_client, monkeypatch):
+        from control_plane.app.fleet import routes_worker_disks as rwd
+
+        for wid in ("worker-01", "worker-02"):
+            client.post("/workers", json={"worker_id": wid}, headers=auth_headers)
+        seen: list[tuple[str, object]] = []
+        self._spy(monkeypatch, mock_agent_client, "create_disk", "create", seen)
+        self._spy(monkeypatch, rwd, "_push_credentials", "push", seen)
+
+        res = client.post("/workers/luns/disk/batch", json={
+            "workers": ["worker-01", "worker-02"], "type": "master", "os": "ubuntu", "name": "m",
+        }, headers=auth_headers)
+        assert res.status_code == 200, res.text
+        assert len(res.json()["succeeded"]) == 2
+        assert [label for label, _ in seen].count("create") == 2
+        assert all(conn is None for _, conn in seen)
+
+    def test_disk_delete_network_outside_tx(self, client, auth_headers,
+                                            register_agent, mock_agent_client, monkeypatch):
+        from control_plane.app.fleet import routes_worker_disks as rwd
+
+        client.post("/workers", json={"worker_id": "worker-01"}, headers=auth_headers)
+        disk = client.post("/workers/worker-01/luns/disk", json={
+            "type": "master", "os": "ubuntu", "name": "m",
+        }, headers=auth_headers).json()["disks"][0]
+        seen: list[tuple[str, object]] = []
+        self._spy(monkeypatch, rwd, "_delete_target", "delete", seen)
+        self._spy(monkeypatch, rwd, "_push_credentials", "push", seen)
+
+        res = client.delete(f"/workers/worker-01/luns/disk/{disk['os_tag']}",
+                            headers=auth_headers)
+        assert res.status_code == 200, res.text
+        assert {"delete", "push"} <= {label for label, _ in seen}
+        assert all(conn is None for _, conn in seen)
+
+    def test_batch_disk_delete_network_outside_tx(self, client, auth_headers,
+                                                  register_agent, mock_agent_client, monkeypatch):
+        from control_plane.app.fleet import routes_worker_disks as rwd
+
+        for wid in ("worker-01", "worker-02"):
+            client.post("/workers", json={"worker_id": wid}, headers=auth_headers)
+            client.post(f"/workers/{wid}/luns/disk", json={
+                "type": "master", "os": "ubuntu", "name": "m",
+            }, headers=auth_headers)
+        seen: list[tuple[str, object]] = []
+        self._spy(monkeypatch, rwd, "_delete_target", "delete", seen)
+        self._spy(monkeypatch, rwd, "_push_credentials", "push", seen)
+
+        res = client.post("/workers/luns/disk/batch-delete", json={
+            "workers": ["worker-01", "worker-02"], "delete_file": True,
+        }, headers=auth_headers)
+        assert res.status_code == 200, res.text
+        assert len(res.json()["succeeded"]) == 2
+        assert [label for label, _ in seen].count("delete") == 2
+        assert all(conn is None for _, conn in seen)
+
+    def test_batch_worker_delete_network_outside_tx(self, client, auth_headers,
+                                                    register_agent, mock_agent_client, monkeypatch):
+        from control_plane.app.fleet import routes_workers as rw
+
+        for wid in ("worker-01", "worker-02"):
+            client.post("/workers", json={"worker_id": wid}, headers=auth_headers)
+            client.post(f"/workers/{wid}/luns/disk", json={
+                "type": "master", "os": "ubuntu", "name": "m",
+            }, headers=auth_headers)
+        seen: list[tuple[str, object]] = []
+        self._spy(monkeypatch, rw, "_push_credentials", "push", seen)
+        self._spy(monkeypatch, rw, "_delete_target", "delete", seen)
+
+        res = client.post("/workers/delete/batch", json={
+            "worker_ids": ["worker-01", "worker-02"],
+        }, headers=auth_headers)
+        assert res.status_code == 200, res.text
+        assert len(res.json()["succeeded"]) == 2
+        assert {"push", "delete"} <= {label for label, _ in seen}
+        assert all(conn is None for _, conn in seen)
+
+
+class TestDiskCreateSerialization:
+    """同一 (worker, os, version) 的并发建盘不得各建一份 target 再靠补偿回滚。"""
+
+    def test_concurrent_create_is_serialized(self, client, auth_headers,
+                                             register_agent, mock_agent_client, monkeypatch):
+        import threading
+        import time
+        from fastapi.testclient import TestClient
+
+        from control_plane.app.main import app
+
+        client.post("/workers", json={"worker_id": "worker-01"}, headers=auth_headers)
+        entered = threading.Event()
+        release = threading.Event()
+        calls: list[str] = []
+        real = mock_agent_client.create_disk
+
+        def slow_create(iqn, filename, **kwargs):
+            calls.append(iqn)
+            entered.set()
+            release.wait(5)
+            return real(iqn, filename, **kwargs)
+
+        monkeypatch.setattr(mock_agent_client, "create_disk", slow_create)
+        results: dict[str, int] = {}
+        body = {"type": "master", "os": "ubuntu", "name": "m"}
+
+        def hit(name, http):
+            results[name] = http.post("/workers/worker-01/luns/disk",
+                                      json=body, headers=auth_headers).status_code
+
+        with TestClient(app) as other:
+            first = threading.Thread(target=hit, args=("first", client))
+            first.start()
+            assert entered.wait(5)
+            second = threading.Thread(target=hit, args=("second", other))
+            second.start()
+            time.sleep(0.3)
+            # 第二个请求被同一把锁挡住，尚未调用 create_disk
+            assert len(calls) == 1
+            release.set()
+            first.join(5)
+            second.join(5)
+
+        assert results == {"first": 201, "second": 409}
+        assert len(calls) == 1
+        assert len(client.get("/workers/worker-01", headers=auth_headers).json()["disks"]) == 1
+
+
+def test_discard_failure_is_recorded(client, auth_headers, monkeypatch):
+    """补偿删 target 失败不能只有日志：孤儿盘要进运营审计。"""
+    from db_helpers import operations_text
+
+    from control_plane.app.fleet import routes_worker_disks as rwd
+
+    class _Broken:
+        def delete_lun(self, iqn, delete_file=False):
+            raise RuntimeError("agent offline")
+
+    rwd._discard_created_disk(_Broken(), "iqn.test:x", "worker-01", "a1b2c3d4e5f6")
+    text = operations_text()
+    assert "agent.discard_disk" in text
+    assert "agent offline" in text

@@ -435,7 +435,7 @@ quote 校验先于 nonce 消费：格式或签名错误不会消耗本次 nonce�
 
 ### 平台密钥注册（/boot/phase、/devices/enroll-report、/settings/platform-enrollment）
 
-签名镜像的内嵌脚本在启动时先请求 `/boot/phase`。平台注册窗口开启期间，控制面返回一段注册脚本：执行固件命令 `sbenroll` 写入 Secure Boot 密钥（PK / KEK / db，镜像构建时内嵌），随后向 `/devices/enroll-report` 上报结果。首次注册成功才重启（重启后固件验签进入生产引导）；已注册设备重复执行不会改动变量，继续引导。窗口关闭时 `/boot/phase` 返回空脚本（`#!ipxe`），引导直接继续。
+签名镜像的内嵌脚本在启动时先请求 `/boot/phase`。平台注册窗口开启期间，控制面返回一段注册脚本：执行固件命令 `sbenroll` 写入 Secure Boot 密钥（PK / KEK / db，镜像构建时内嵌），随后向 `/devices/enroll-report` 上报结果。首次注册成功才重启（重启后固件验签进入生产引导）；已注册设备重复执行不会改动变量，继续引导。窗口自开启起 **60 分钟自动关闭**；窗口关闭后 `/boot/phase` 返回空脚本（`#!ipxe`），引导直接继续。
 
 条件：目标机必须处于 Setup Mode 或 Secure Boot 关闭状态。出厂已锁厂商密钥的机型无法写入，须按其厂商管理流程处理。注册窗口期间 Setup Mode 机器可被同网段攻击者抢先写入密钥，注册须在受控网段执行。
 
@@ -458,7 +458,7 @@ quote 校验先于 nonce 消费：格式或签名错误不会消耗本次 nonce�
 | `result` | 是 | `sbenroll` 的结果：`ok` / `foreign`（已有其他 PK）/ `failed` |
 
 - 每次上报写审计 `platform.enroll`（`ok` 记 `ok`，其余记 `failed`，`result` 字段保留原因）。
-- `ok` 首次上报：登记该 MAC 为已完成平台注册（`state/kurrent.db 的 kv_settings 表`），返回 `#!ipxe` + `reboot`。
+- `ok` 只在平台注册窗口开启时受理：首次上报登记该 MAC 为已完成平台注册（`state/kurrent.db 的 kv_settings 表`），返回 `#!ipxe` + `reboot`；窗口关闭时拒绝（审计 `platform.enroll rejected`，reason=`window_closed`），不写台账、不返回重启。
 - 重复 `ok` 或非 `ok`：返回空脚本，继续引导（已锁厂商密钥的设备不会形成重启循环）。
 - 登记不代表授权：入池仍由 TPM AK、`sb=1` 与注册窗口决定。
 
@@ -466,9 +466,10 @@ quote 校验先于 nonce 消费：格式或签名错误不会消耗本次 nonce�
 
 平台注册窗口开关与已注册清单（管理端点，需 `Authorization: Bearer`）。
 
-- `GET`：`{"open": bool, "opened_at": str|null, "enrolled": [{"mac": str, "at": str}]}`；`enrolled` 按注册时间新到旧，关闭窗口后保留。
+- `GET`：`{"open": bool, "opened_at": str|null, "closes_at": str|null, "remaining_seconds": int, "enrolled": [{"mac": str, "at": str}]}`；`enrolled` 按注册时间新到旧，关闭窗口后保留。
+- 窗口自开启起 60 分钟硬上限、到期自动关闭（不可配置为永久）；到期后记录仍在，可重新开启。
 - `POST`：开启窗口（201）；已开启 → 409。
-- `DELETE`：关闭窗口；未开启 → 409。
+- `DELETE`：关闭窗口（含已到期记录）；无记录 → 409。
 - 开启/关闭写操作日志 `settings.platform_enrollment`。
 
 ```bash

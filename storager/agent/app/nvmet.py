@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from cryptography import x509
+from cryptography.x509.oid import NameOID
 from fastapi import HTTPException
 
 from .runtime import nqn_to_iqn
@@ -59,13 +60,26 @@ def _http_detail(payload: bytes, status: int) -> str:
     return f"HTTP {status}"
 
 
-class _UnixHTTPSConnection(http.client.HTTPConnection):
-    """AF_UNIX + TLS 连接：同机 UDS，无 TCP 面；服务端身份仍按 nodes CA + SAN 校验。"""
+def _peer_cn_from_client_cert(pem: bytes) -> str:
+    """由本组件 client 证书 CN（agent-<id>）派生 nvmet-host 应出示的 CN。"""
+    cert = x509.load_pem_x509_certificate(pem)
+    names = cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME)
+    cn = names[0].value if names else ""
+    prefix, _, agent_id = cn.partition("-")
+    if prefix != "agent" or not agent_id:
+        raise NvmetHostError(0, f"unexpected agent client certificate cn: {cn!r}")
+    return f"nvmet-{agent_id}"
 
-    def __init__(self, socket_path: str, context: ssl.SSLContext, timeout: float):
+
+class _UnixHTTPSConnection(http.client.HTTPConnection):
+    """AF_UNIX + TLS 连接：同机 UDS，无 TCP 面；服务端身份仍按 nodes CA + SAN + CN 校验。"""
+
+    def __init__(self, socket_path: str, context: ssl.SSLContext, timeout: float,
+                 expected_cn: str):
         super().__init__("127.0.0.1", timeout=timeout)
         self._socket_path = socket_path
         self._context = context
+        self._expected_cn = expected_cn
 
     def connect(self) -> None:
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -73,6 +87,12 @@ class _UnixHTTPSConnection(http.client.HTTPConnection):
         try:
             sock.connect(self._socket_path)
             self.sock = self._context.wrap_socket(sock, server_hostname="127.0.0.1")
+            peer = self.sock.getpeercert() or {}
+            cn = next((value for rdn in peer.get("subject", ())
+                       for key, value in rdn if key == "commonName"), "")
+            if cn != self._expected_cn:
+                raise NvmetHostError(
+                    0, f"nvmet host certificate cn mismatch: {cn!r} != {self._expected_cn!r}")
         except BaseException:
             sock.close()
             raise
@@ -90,6 +110,7 @@ class NvmetHostClient:
         self.socket_path = str(socket_path)
         self.pki_dir = Path(pki_dir)
         self.timeout = timeout
+        self._peer_cn: str | None = None
 
     def _context(self) -> ssl.SSLContext:
         """每次请求新建上下文：CRL 刷新后立即生效；缺失/过期 fail-closed。"""
@@ -107,6 +128,17 @@ class NvmetHostClient:
                             str(self.pki_dir / "client.key"))
         return ctx
 
+    def _expected_peer_cn(self) -> str:
+        """nvmet-host 的 CN 由本组件的 client 证书派生：SAN 只证明地址，CN 绑定身份。"""
+        if self._peer_cn is None:
+            try:
+                pem = (self.pki_dir / "client.crt").read_bytes()
+            except OSError:
+                raise NvmetHostError(
+                    0, f"agent client certificate unavailable: {self.pki_dir / 'client.crt'}") from None
+            self._peer_cn = _peer_cn_from_client_cert(pem)
+        return self._peer_cn
+
     def _request(self, method: str, path: str, body: dict | None = None,
                  timeout: float | None = None) -> Any:
         data = None
@@ -115,7 +147,7 @@ class NvmetHostClient:
             data = json.dumps(body).encode("utf-8")
             headers["Content-Type"] = "application/json"
         conn = _UnixHTTPSConnection(self.socket_path, self._context(),
-                                    timeout or self.timeout)
+                                    timeout or self.timeout, self._expected_peer_cn())
         try:
             conn.request(method, path, body=data, headers=headers)
             resp = conn.getresponse()
@@ -196,17 +228,18 @@ class NvmetCredentialCache:
             self._entries = {k: v for k, v in data.items() if isinstance(v, dict)}
 
     def _save(self) -> None:
+        """缓存含明文 DHHC-1 与 TLS-PSK：0600 从创建瞬间生效，不留写后 chmod 窗口。"""
         d = os.path.dirname(self.path)
         if d:
             os.makedirs(d, exist_ok=True)
         tmp = f"{self.path}.tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(self._entries, f, ensure_ascii=False, sort_keys=True)
-        os.replace(tmp, self.path)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         try:
-            os.chmod(self.path, 0o600)
-        except OSError:
-            pass
+            os.write(fd, json.dumps(self._entries, ensure_ascii=False,
+                                    sort_keys=True).encode("utf-8"))
+        finally:
+            os.close(fd)
+        os.replace(tmp, self.path)
 
     def apply(self, worker_id: str, secret: str | None, sub_nqns: list[str],
               host_nqns: list[str], tls_psk: str | None = None,

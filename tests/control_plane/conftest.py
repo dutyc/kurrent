@@ -138,6 +138,22 @@ def register_claimed_device(client, auth_headers, tpm_identity):
     return _register
 
 
+@pytest.fixture()
+def claimed_manual_device(client, auth_headers, tpm_identity):
+    """手工登记设备并在窗口期内认领 TPM AK（identity 就绪，可绑定）。"""
+    def _make(mac: str, **fields) -> dict:
+        res = client.post("/devices", json={"mac": mac, **fields}, headers=auth_headers)
+        assert res.status_code == 201, res.text
+        res = client.post("/settings/registration-window",
+                          json={"ttl_minutes": 30}, headers=auth_headers)
+        assert res.status_code in (201, 409), res.text  # 已开则复用
+        res = client.get("/devices/report",
+                         params={"mac": mac, **tpm_identity["report_params"]})
+        assert res.status_code == 200, res.text
+        return client.get(f"/devices/{mac}", headers=auth_headers).json()
+    return _make
+
+
 def fake_push_result(worker_id, secret, sub_nqns, host_nqns, tls_psk=None,
                      generation=0) -> dict:
     """测试用 Agent 推送回执：按 sub × host 回报 TLS 应用数量。"""

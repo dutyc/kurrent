@@ -169,7 +169,7 @@ iPXE 设备信息上报入口（**不鉴权**，由 `boot.ipxe.cfg` 在请求 `/
 
 行为：
 
-- 已注册设备：更新指纹（非空字段覆盖）+ `last_seen`，`state` 不变；窗口开启且带有效 AK 时写入 `identity`（AK 认领，不受放行额度约束），AK 不一致 → 拒绝覆盖（仅审计 `device.claim rejected`）
+- 已注册设备：更新指纹（非空字段覆盖）+ `last_seen`，`state` 不变；窗口开启、有效 AK 且 `sb=1` 时，仅 `pooled` 设备写入 `identity`（AK 认领，不受放行额度约束）；AK 不一致 → 拒绝覆盖（审计 `device.claim rejected`，reason=`ak_mismatch`）；已绑定 / 已吊销设备 → 拒绝认领（reason=`not_pooled`）；`sb!=1` → 拒绝认领（reason=`sb_disabled`）。绑定即授权，身份必须在绑定前建立，设备回池后才能重新认领
 - 吊销设备：忽略（不更新、不复活）
 - 未知 MAC + 注册窗口开启 + 额度未用尽 + 有效 AK + `sb=1`：入池（`state=pooled`，`identity` 写入，`source=ipxe`，审计 `device.ak.register`）
 - 未知 MAC + 窗口关闭 / 额度用尽 / 无有效 AK / `sb!=1`：不入池、不写台账（审计 `device.register rejected`，reason=`window_closed` / `no_tpm` / `sb_disabled`；注册只在窗口期且受放行额度约束，见[引导链](./boot.md)）
@@ -186,6 +186,8 @@ curl "https://<host>/devices/report?mac=000c29b98b2d&uuid=4c4c4544-...&manufactu
 
 绑定设备到 Worker（一对一授权）。设备或 Worker 已绑定时默认 **409**。
 
+**身份前置**：设备必须已有 TPM 身份（`identity.ak_public` 非空），否则 **409**——先让设备启动一次完成窗口期 AK 认领，再绑定。
+
 `force=true` 执行**原子换绑**：预校验 → 新绑定落盘 → 旧绑定清除（旧设备回池）→ 失败时恢复台账快照并尽力恢复 dnsmasq。
 
 幂等：同一设备重复绑定同一 Worker 返回 `200` 且不改动。
@@ -195,7 +197,7 @@ curl "https://<host>/devices/report?mac=000c29b98b2d&uuid=4c4c4544-...&manufactu
 | `worker_id` | 是 | — | 目标 Worker |
 | `force` | 否 | `false` | 设备或 Worker 已绑定时原子换绑 |
 
-**404**：设备或 Worker 不存在。**409**：设备已吊销 / 已绑定（未传 `force`）/ Worker 已绑定（未传 `force`）/ dnsmasq 冲突。
+**404**：设备或 Worker 不存在。**409**：设备无 TPM 身份 / 已吊销 / 已绑定（未传 `force`）/ Worker 已绑定（未传 `force`）/ dnsmasq 冲突。
 
 `force=true` 换绑场景：
 
@@ -243,8 +245,8 @@ curl -X DELETE "$BASE_URL/devices/00:0c:29:b9:8b:2d/bind" \
 
 逐项归类（独立判定，不整批拒绝）：
 
-- `matched`：设备在池未绑定 + Worker 存在 + Worker 未绑定（含 `device_state`、`worker_state`、`fingerprint_mismatch`）
-- `conflicts`：设备已绑定 / Worker 已绑定 / 清单内重复 MAC / Worker 不存在
+- `matched`：设备在池未绑定且已有 TPM 身份 + Worker 存在 + Worker 未绑定（含 `device_state`、`worker_state`、`fingerprint_mismatch`）
+- `conflicts`：设备无 TPM 身份（先启动认领再绑）/ 设备已绑定 / Worker 已绑定 / 清单内重复 MAC / Worker 不存在
 - `not_found`：设备池外（`device not in pool`）、已吊销、MAC 非法
 
 `fingerprint_mismatch` 一致时为 `null`，否则 `{"fields": ["serial", ...]}`——申报值与上报值（两者均非空）不符的列。申报性质，不阻断绑定。
@@ -256,7 +258,7 @@ curl -X DELETE "$BASE_URL/devices/00:0c:29:b9:8b:2d/bind" \
 批量绑定**执行**（幂等，逐项独立，单项失败不影响其余）。请求体同批量绑定预览。归类：
 
 - `succeeded`：本次绑定成功（申报值与上报值不符时带 `fingerprint_mismatch` 标记）
-- `skipped`：已绑定（同 Worker）/ 设备已绑定其他 Worker / Worker 已绑定 / 清单内重复 MAC
+- `skipped`：已绑定（同 Worker）/ 设备无 TPM 身份 / 设备已绑定其他 Worker / Worker 已绑定 / 清单内重复 MAC
 - `failed`：设备不存在（池外——先经 `POST /devices` 或批量导入入池）/ MAC 非法
 
 **审计**：除 `device.bind.batch` 汇总外，每个 `succeeded` 项另逐条记录 `device.bind`（`mac` / `worker_id`），保证设备绑定历史（`GET /operations?mac=`）完整；`skipped` / `failed` 仅在汇总计数。

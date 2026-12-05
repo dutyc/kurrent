@@ -126,9 +126,6 @@ function AgentCard({ agent, t, onEdit }) {
 // 编辑 Agent 的两步表单：探测 → 确认 / 修改参数 → 保存（id 只读，走路径参数）
 function AgentForm({ agentId, initial, onClose, onSaved }) {
   const { t } = useI18n()
-  // 自动登记（tags 含 auto）的节点：地址由节点声明管理（renew 自动对齐），控制面只读；
-  // 手工登记节点仍可改
-  const declarationManaged = (initial?.tags || []).includes('auto')
   const [form, setForm] = useState(() => ({
     base_url: initial?.base_url || '',
     remark: initial?.remark || '',
@@ -217,9 +214,7 @@ function AgentForm({ agentId, initial, onClose, onSaved }) {
           onChange={setField('base_url')}
           placeholder={t('agents.baseUrlPlaceholder')}
           required
-          disabled={declarationManaged}
         />
-        {declarationManaged && <p className="create-hint">{t('agents.baseUrlManaged')}</p>}
         <Input
           label={t('agents.remarkLabel')}
           name="remark"

@@ -1,6 +1,6 @@
 # Contributing
 
-Kurrent is developed by a small group of maintainers working with extensive AI assistance. Contribution is assessed not by code volume but by understanding of the system's load-bearing structure.
+Kurrent is led by a small group of maintainers, with AI used for assisted implementation. Contribution is assessed not by code volume but by understanding of the system's load-bearing structure.
 
 ## Repository layout
 
@@ -47,8 +47,8 @@ Changes touching the boot chain, credentials, or data plane need an end-to-end v
 AI is used in this project to generate implementation, tests, and refactoring. The division of responsibility:
 
 - **Syntax and implementation can go to AI**; architectural judgment, boundary drawing, and state ownership stay with people.
-- AI tools are driven by people and are not independent contributors; changes produced with their assistance remain the responsibility of the person directing the work, who must run the actual builds and tests and report measured results before submitting.
-- Whoever submits a PR must be able to explain the control-plane/data-plane boundary, boot ordering, and ownership of state and derived artifacts affected by the change.
+- AI tools are driven by people and are not independent contributors; changes produced with their assistance remain the responsibility of the person directing the work, who must run the actual builds and tests and report measured results before submitting. Unattended, purely automated submissions are not accepted.
+- Development must be premised on understanding the system architecture: a PR author can explain where the change sits in the load-bearing structure and what it affects, rather than merely restating implementation details.
 - Implementation-level imperfections are acceptable and can be iterated; changes that break load-bearing structure are not.
 - A change whose rationale cannot be explained beyond what was changed should begin as an Issue; that is more valuable than a direct PR.
 

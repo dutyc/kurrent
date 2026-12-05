@@ -206,13 +206,13 @@ curl -s -X POST "$BASE_URL/agents/probe" \
 
 适用场景：停用 / 启用节点（排空）、数据面地址迁移、备注与角色调整。
 
-**自动登记节点（tags 含 `auto`）的 `base_url` 由节点声明管理**（声明权威，见[身份与 PKI](./identity.md)）：传现值可通过（WebUI 编辑保存的常规形态），传不同值返回 `409`。节点搬家请修改节点 `storager/kurrent.yaml` 的 `spec.agent.advertiseUrl` 后重新 `kurrent join`，renew 自动对齐；手工登记节点仍可在控制面改地址。
+`base_url` 由管理员维护（含自动登记节点）：地址即控制面投递凭据与校验 serving 证书的目标，`PUT` 后控制面立即改用新地址；serving 证书 SAN 在节点下次 enroll/renew 时按登记值重签。节点 enroll/renew 上报的地址**不会写回登记表**，与登记值的主机不一致时只记一条 `agent.address.drift` 审计（见[身份与 PKI](./identity.md)）。
 
 ### 请求体字段
 
 | 字段 | 必填 | 说明 |
 |---|---:|---|
-| `base_url` | 是 | Agent 控制面 API 地址，须以 `http://` 或 `https://` 开头，末尾 `/` 自动去除；自动登记节点**不可改**（见说明） |
+| `base_url` | 是 | Agent 控制面 API 地址，须以 `http://` 或 `https://` 开头，末尾 `/` 自动去除 |
 | `storager_ip` | 否 | 数据面地址。缺省时回退为 `base_url` 的主机名 |
 | `role` | 否 | 角色：`disk`=可建系统盘，`cd`=可挂载 ISO；默认 `{disk: false, cd: false}` |
 | `tags` | 否 | 自由标签数组（纯人工标注） |
@@ -255,9 +255,8 @@ curl -s -X PUT "$BASE_URL/agents/c3d4e5f60123" \
 |---|---|
 | `400` | `base_url` 非 http(s) 开头 |
 | `404` | Agent `id` 不存在 |
-| `409` | 自动登记节点（tags 含 `auto`）修改 `base_url`（地址由节点声明管理，错误信息指明改法） |
 
-> **编辑探测**：编辑场景建议先调 `POST /agents/probe` 验证地址可达再保存——探测经控制面 mTLS 客户端证书鉴权（身份绑定组件 CA），无需 token。自动登记节点的地址只读，探测按现值执行。
+> **编辑探测**：编辑场景建议先调 `POST /agents/probe` 验证地址可达再保存——探测经控制面 mTLS 客户端证书鉴权（身份绑定组件 CA），无需 token。
 
 ---
 
@@ -319,7 +318,7 @@ curl -s -X DELETE "$BASE_URL/agents/a1b2c3d4e5f6/masters/_tpl_ubuntu_2204.img/ta
 
 删除 Agent 台账（`state/kurrent.db 的 agents 表` 条目）并清理该 agent 的母盘标签（`state/kurrent.db 的 masters 表` 中 masters 下对应条目）。**仅清控制面记录，不拦截、不触碰节点上的证书/盘文件**。
 
-语义（声明权威的推论）：删除是**软删除**——节点仍带声明在跑，下次 renew 会按声明自动重新登记（重新加入无需重新签发 token）；真正下线一台节点须在**节点侧**操作（停容器 / 撤声明）。
+语义：删除是**软删除**——节点仍在运行时，下次 renew 会在登记表缺失该身份时自动重新登记（地址取节点上报值），真正下线一台节点须在**节点侧**操作（停容器 / 撤声明）。
 
 附带效应：登记删除后，仍挂在该节点上的盘在节点重新登记前无法投影引导地址（登记即认知），响应以 `disks_hosted` / `affected_workers` 告知（仅提示，不拦截）。
 

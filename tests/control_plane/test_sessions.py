@@ -83,7 +83,8 @@ class TestSessionRegistry:
         second = _login(client)
         assert client.get("/whoami", headers=first).status_code == 200
         sid = sessions.list_sessions()[0]["session_id"]
-        res = client.delete(f"/sessions/{sid}", headers=second)
+        res = client.delete(f"/sessions/{sid}",
+                            headers={**second, "Origin": "http://testserver"})
         assert res.status_code == 200
         alive = [h for h in (first, second) if client.get("/whoami", headers=h).status_code == 200]
         assert len(alive) == 1
@@ -92,7 +93,8 @@ class TestSessionRegistry:
         first = _login(client)
         second = _login(client)
         before = sessions.epoch()
-        res = client.delete("/sessions", headers=first)
+        res = client.delete("/sessions",
+                            headers={**first, "Origin": "http://testserver"})
         assert res.status_code == 200 and res.json() == {"revoked": 2}
         assert sessions.epoch() == before + 1
         assert client.get("/whoami", headers=first).status_code == 401
@@ -104,7 +106,8 @@ class TestSessionRegistry:
     def test_session_management_requires_admin(self, client, secure):
         viewer = _login(client, _admin_token(groups=["viewer"]))
         assert client.get("/sessions", headers=viewer).status_code == 403
-        assert client.delete("/sessions", headers=viewer).status_code == 403
+        assert client.delete("/sessions",
+                            headers={**viewer, "Origin": "http://testserver"}).status_code == 403
 
     def test_user_removed_invalidates_session(self, client, secure):
         # 人类会话：用证书登录
@@ -132,6 +135,14 @@ class TestSessionOrigin:
         res = client.post("/devices", json={"mac": "00:11:22:33:44:55"},
                           headers={**cookie, "Origin": "http://testserver"})
         assert res.status_code == 201
+
+    def test_cookie_write_without_origin_rejected(self, client, secure):
+        """浏览器写请求必带 Origin；缺失说明不是同源浏览器，按 CSRF 拒绝。"""
+        cookie = _login(client)
+        res = client.post("/devices", json={"mac": "00:11:22:33:44:55"},
+                          headers=cookie)
+        assert res.status_code == 403
+        assert "origin" in res.text
 
     def test_bearer_write_unaffected_by_origin(self, client, secure):
         token = _admin_token()

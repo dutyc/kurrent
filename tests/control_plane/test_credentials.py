@@ -529,12 +529,15 @@ def test_push_on_credential_revoke(client, auth_headers, register_claimed_device
     assert pushes == [("worker-01", None, [disk_nqn], [HOST_NQN])]
 
 
-def test_push_host_nqn_derives_from_worker_id(client, auth_headers, mock_agent_client):
+def test_push_host_nqn_derives_from_worker_id(client, auth_headers, mock_agent_client, tpm_identity):
     """Host NQN 按 worker_id 派生（nqn.2026-07.com.kurrent:host.<worker_id>），与设备 UUID 无关。"""
     _setup_agent_and_disk(client, auth_headers)
     uuid = "550e8400-e29b-41d4-a716-446655440000"
     res = client.post("/devices", json={"mac": MAC_A, "uuid": uuid}, headers=auth_headers)
     assert res.status_code == 201
+    client.post("/settings/registration-window", json={"ttl_minutes": 30}, headers=auth_headers)
+    assert client.get("/devices/report",
+                      params={"mac": MAC_A, **tpm_identity["report_params"]}).status_code == 200
     res = client.post(f"/devices/{MAC_A}/bind", params={"worker_id": "worker-01"}, headers=auth_headers)
     assert res.status_code == 200
     pushes = []
@@ -777,3 +780,19 @@ def test_push_carries_derived_tls_psk(client, auth_headers, register_claimed_dev
     assert seen == [TLS_PSK_KAT]
     assert client.delete("/workers/worker-01/credential", headers=auth_headers).status_code == 200
     assert seen[-1] is None
+
+
+@pytest.mark.parametrize("bad_port", ["4421\nset evil 1", "0", "65536", "44a1", "٤٤٢١"])
+def test_boot_vars_rejects_invalid_data_port(
+    client, auth_headers, register_claimed_device, mock_agent_client, signed_boot_vars, bad_port,
+):
+    """trsvcid 直接进 `set nbft-tls-port`：非 ASCII 数字或越界一律拒绝引导。"""
+    _setup_worker_with_disk(
+        client, auth_headers, register_claimed_device, mock_agent_client,
+        backend="nvmet",
+        port={"port_id": "2", "trtype": "tcp", "trsvcid": bad_port, "tsas": "tls1.3", "ready": True},
+    )
+    res = signed_boot_vars(MAC_A, "worker-01")
+    assert res.status_code == 200
+    assert "no per-worker boot vars found" in res.text
+    assert "nbft-tls-port" not in res.text

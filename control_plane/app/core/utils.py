@@ -4,6 +4,7 @@
 """
 
 import datetime as _dt
+import ipaddress
 import os
 import re
 import secrets
@@ -87,6 +88,21 @@ def canonical_hostname(value: str) -> str:
     if not HOSTNAME_RE.match(hostname):
         raise HTTPException(400, f"invalid hostname: {value}")
     return hostname
+
+
+def canonical_storager_ip(value: str | None) -> str | None:
+    """数据面地址：合法 IP 或点分主机名；直接进 iPXE 启动脚本，拒绝其他字符。"""
+    cleaned = (value or "").strip()
+    if not cleaned:
+        return None
+    try:
+        return str(ipaddress.ip_address(cleaned))
+    except ValueError:
+        pass
+    host = cleaned.lower()
+    if len(host) <= 253 and all(HOSTNAME_RE.fullmatch(part) for part in host.split(".")):
+        return host
+    raise HTTPException(400, f"invalid storager_ip: {value}")
 
 
 def canonical_os(value: str) -> str:

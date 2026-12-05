@@ -125,6 +125,7 @@ kurrent cert list
 - **TLS 握手失败**：服务端 TLS 高于 1.2 或套件不兼容；服务端限制到 TLS 1.2。
 - **`${quote}` / `${quote-sig}` 为空**：TPM 命令失败或设备没有 TPM；检查固件日志，无 TPM 设备不入池。
 - **`device.claim rejected reason=ak_mismatch`**：已登记的 AK 与本次上报不一致；AK 不可在线更换，删除登记后在注册窗口内重新入池。
+- **`device.claim rejected reason=not_pooled`**：设备已绑定或已吊销，匿名认领只对池中设备开放；先解绑回池，再启动设备完成认领。reason=`sb_disabled` 表示上报时 Secure Boot 未开启；绑定无 TPM 身份的设备会返回 409，同样先启动认领再绑定。
 
 ## 收集证据
 

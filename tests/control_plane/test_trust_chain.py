@@ -27,10 +27,16 @@ def _claim_and_bind(client, auth_headers, tpm_identity, mac=MAC_A, worker_id="wo
 
 
 def _bind_without_ak(client, auth_headers, mac=MAC_B, worker_id="worker-02"):
-    """无 AK 设备（手动注册）→ 创建绑定 worker → 返回 hostname。"""
+    """存量形态：已绑定但无 AK（新绑定已被身份前置拦下，直造台账）。"""
+    from control_plane.app.storage import devices as device_rows
+
     assert client.post("/devices", json={"mac": mac}, headers=auth_headers).status_code == 201
-    res = client.post("/workers", json={"worker_id": worker_id, "mac": mac}, headers=auth_headers)
+    res = client.post("/workers", json={"worker_id": worker_id}, headers=auth_headers)
     assert res.status_code == 201, res.text
+    dev = device_rows.get(mac)
+    dev["state"] = "bound"
+    dev["bound_worker_id"] = worker_id
+    device_rows.upsert(dev)
     return res.json()["hostname"]
 
 

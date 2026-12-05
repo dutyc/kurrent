@@ -148,7 +148,8 @@ class TestSession:
         token = issue_admin_token()
         res = client.post("/session", headers={"Authorization": f"Bearer {token}"})
         cookie = self._cookie_header(res)
-        res = client.delete("/session", headers=cookie)
+        res = client.delete("/session",
+                            headers={**cookie, "Origin": "http://testserver"})
         assert res.status_code == 200
         assert res.json() == {"status": "logged-out"}
         cleared = res.headers.get("set-cookie", "").lower()

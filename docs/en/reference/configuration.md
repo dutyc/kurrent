@@ -167,7 +167,7 @@ The node declaration has no `metadata` block: the node identity (12 lowercase he
 | Field | Type | Required | Constraint | Meaning |
 | --- | --- | --- | --- | --- |
 | `backend` | string | no | `nvmet` / `stgt` / `lio`, default `nvmet` | Data-plane backend |
-| `advertiseUrl` | string | no | http(s) URL, may be empty | Agent address reachable from the control plane, used for registration and renewal |
+| `advertiseUrl` | string | no | http(s) URL, may be empty | Agent address reachable from the control plane; written to the registry on the first enroll, after which address changes are made in the control plane via `PUT /agents/{id}` |
 | `diskDir` | string | yes | Absolute host path | Disk image directory; join injects it as `KURRENT_DISK_DIR` for the compose mount |
 | `nqnBase` | string | yes | `nqn.<yyyy-mm>.<reverse-domain>` | Namespace for Host NQN and disk NQNs |
 

@@ -102,30 +102,32 @@ class TestEnrollAutoRegister:
         assert resp.status_code == 201
         assert agents.get("56789abcdef0").base_url == ""
 
-    def test_reenroll_refreshes_declaration_fields(self, client, tmp_pki, monkeypatch):
-        """A2 裁定（声明权威）：已在册 agent 再次 enroll/renew 时按节点声明刷新
-        base_url / role.cd；控制面属性（enabled/storager_ip/tags/remark）原样保留。"""
+    def test_reenroll_refreshes_non_address_declaration_fields(self, client, tmp_pki, monkeypatch):
+        """已注册 agent 再 enroll/renew：role.cd 随声明刷新；base_url 归管理面
+        不再自动改写，声明地址不一致只报告漂移。"""
         _mock_issue(monkeypatch)
         token = _token(tmp_pki, "aaaabbbbcccc", max_uses=2)
         assert _enroll(client, token, "aaaabbbbcccc", "agent", "https://10.0.0.5:4840",
                        capabilities={"backend": "nvmet", "cd": False}).status_code == 201
-        # 运维在控制面侧设置属性（base_url 传现值——自动登记节点禁改地址）
         res = client.put("/agents/aaaabbbbcccc", json={
             "base_url": "https://10.0.0.5:4840", "storager_ip": "10.0.0.5",
             "role": {"disk": True, "cd": False}, "tags": ["custom"],
             "enabled": False, "remark": "operator-nickname",
         }, headers={"Authorization": "Bearer test-control-token"})
         assert res.status_code == 200, res.text
-        # 节点搬家 + 光驱能力变化 → renew 按声明对齐，昵称仍是控制面侧的
+        # 节点上报的声明地址变化 + 光驱能力变化
         assert _enroll(client, token, "aaaabbbbcccc", "agent", "https://10.0.0.9:4840",
                        capabilities={"backend": "nvmet", "cd": True}).status_code == 201
         a = agents.get("aaaabbbbcccc")
-        assert a.base_url == "https://10.0.0.9:4840"  # 声明权威：地址随节点
+        assert a.base_url == "https://10.0.0.5:4840"  # 地址不随请求改写
         assert a.remark == "operator-nickname"
         assert a.role_cd is True
         assert a.enabled is False  # 控制面属性：renew 不碰
         assert a.storager_ip == "10.0.0.5"
         assert a.tags == ("custom",)
+        ops = operations_text()
+        assert "agent.address.drift" in ops
+        assert "10.0.0.9" in ops and "10.0.0.5" in ops
 
     def test_reenroll_unreported_fields_preserved(self, client, tmp_pki, monkeypatch):
         """再次 enroll 未上报 base_url/capabilities → 不清空现有值。"""
@@ -410,6 +412,44 @@ class TestServingSansDerivation:
         san = _san_values(resp.json()["certificates"]["serving.crt"])
         assert san.get_values_for_type(x509.DNSName) == ["node1.example"]
         assert san.get_values_for_type(x509.IPAddress) == []
+
+    def test_reenroll_does_not_retarget_serving_san(self, client, tmp_pki):
+        """链 B 回归：持有该 agent 的 token 也改不了投递地址，签发 SAN 仍取登记值。"""
+        token = _token(tmp_pki, "c0ffee999999", max_uses=2)
+        first = _enroll_real(client, token, "c0ffee999999", "agent",
+                             "https://192.0.2.20:4840")
+        assert first.status_code == 201, first.text
+        second = _enroll_real(client, token, "c0ffee999999", "agent",
+                              "https://203.0.113.9:4840")
+        assert second.status_code == 201, second.text
+        assert agents.get("c0ffee999999").base_url == "https://192.0.2.20:4840"
+        san = _san_values(second.json()["certificates"]["serving.crt"])
+        assert san.get_values_for_type(x509.IPAddress) == [
+            ipaddress.ip_address("192.0.2.20")]
+        assert "agent.address.drift" in operations_text()
+
+    def test_renew_does_not_retarget_registered_address(self, client, tmp_pki):
+        """renew 也只能续证：请求里的 base_url 不改登记，凭据推送目标不变。"""
+        token = _token(tmp_pki, "c0ffee888888")
+        assert _enroll_real(client, token, "c0ffee888888", "agent",
+                            "https://192.0.2.30:4840").status_code == 201
+        body = {
+            "agent_id": "c0ffee888888", "component": "agent",
+            "csr_client": _csr("agent-c0ffee888888"),
+            "csr_serving": _csr("agent-c0ffee888888"),
+            "base_url": "https://203.0.113.10:4840",
+            "capabilities": {"backend": "nvmet", "cd": False},
+        }
+        res = client.post("/enroll/renew", json=body, headers={
+            "X-Client-Class": "component",
+            "X-Client-Cert-DN": "/CN=agent-c0ffee888888",
+            "X-Client-Cert-Serial": "",
+        })
+        assert res.status_code == 200, res.text
+        assert agents.get("c0ffee888888").base_url == "https://192.0.2.30:4840"
+        san = _san_values(res.json()["certificates"]["serving.crt"])
+        assert san.get_values_for_type(x509.IPAddress) == [
+            ipaddress.ip_address("192.0.2.30")]
 
     def test_nvmet_host_san_is_uds_peer_name(self, client, tmp_pki):
         token = _token(tmp_pki, "c0ffeeabcdef")

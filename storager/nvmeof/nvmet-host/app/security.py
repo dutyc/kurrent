@@ -175,15 +175,18 @@ def verify_peer(scope, *, allowed_cns: set[str], issuer_cn: str,
 
 
 def write_crls(pki_dir: Path, data: dict, store: CrlStore) -> None:
-    """校验 issuer 后原子落盘 nodes.crl/control.crl 并更新内存快照。"""
+    """校验 issuer 与签名后原子落盘 nodes.crl/control.crl 并更新内存快照。"""
     for kind, field in (("nodes", "nodes_crl"), ("control", "control_crl")):
         pem = str(data.get(field) or "")
         if not pem:
             raise ValueError(f"crl response missing {field}")
         crl = x509.load_pem_x509_crl(pem.encode())
-        expected = ca_subject_cn(str(Path(pki_dir) / CRL_CA_FILES[kind]))
-        if _name_cn(crl.issuer) != expected:
+        ca_path = Path(pki_dir) / CRL_CA_FILES[kind]
+        if _name_cn(crl.issuer) != ca_subject_cn(str(ca_path)):
             raise ValueError(f"{field} issuer mismatch")
+        ca = x509.load_pem_x509_certificate(ca_path.read_bytes())
+        if not crl.is_signature_valid(ca.public_key()):
+            raise ValueError(f"{field} signature mismatch")
         path = Path(pki_dir) / f"{kind}.crl"
         tmp = path.with_suffix(".crl.tmp")
         tmp.write_text(pem, encoding="utf-8")

@@ -70,9 +70,8 @@ class TestAgentCrud:
         assert body["storager_ip"] is None
         assert body["remark"] == "standby storage node"
 
-    def test_update_base_url_refused_for_auto_registered(self, client, auth_headers):
-        """自动登记（tags 含 auto）节点：base_url 由节点声明管理，PUT 改地址 → 409 并指路
-        （改了也会在下次 renew 被声明值冲掉）；同址提交（WebUI 编辑保存的常规形态）不受限。"""
+    def test_update_base_url_allowed_for_auto_registered(self, client, auth_headers):
+        """地址归管理面：自动登记节点也可由管理员改 base_url（节点请求不再自动改写）。"""
         client.post("/agents", json={
             "id": "c3d4e5f60123", "base_url": "http://c3d4e5f60123:8000",
             "role": {"disk": True, "cd": False}, "tags": ["auto", "storage"],
@@ -81,13 +80,8 @@ class TestAgentCrud:
             "base_url": "http://c3d4e5f60123-moved:9000",
             "role": {"disk": True, "cd": False}, "tags": ["auto", "storage"],
         }, headers=auth_headers)
-        assert res.status_code == 409
-        assert "node declaration" in res.json()["detail"]
-        res = client.put("/agents/c3d4e5f60123", json={
-            "base_url": "http://c3d4e5f60123:8000",
-            "role": {"disk": True, "cd": False}, "tags": ["auto", "storage"],
-        }, headers=auth_headers)
         assert res.status_code == 200
+        assert res.json()["base_url"] == "http://c3d4e5f60123-moved:9000"
 
     def test_update_base_url_allowed_for_manual_agent(self, client, auth_headers, agent_payload):
         """手工登记节点（无 auto 标签）：无节点声明可依，地址归控制面，仍可改。"""
@@ -424,3 +418,33 @@ class TestMasterTags:
         assert tagged["os_version"] == "24.04"
         untagged = next(m for m in masters if m["name"] == "unlabeled-master")
         assert "os" not in untagged and "os_version" not in untagged  # 未登记不附加
+
+
+class TestStoragerIpValidation:
+    """storager_ip 直接进 iPXE 启动脚本：只接受 IP 或点分主机名。"""
+
+    @pytest.mark.parametrize("value", ["10.0.0.5", "2001:db8::1", "storage-01.example.com"])
+    def test_accepts_ip_or_hostname(self, client, auth_headers, agent_payload, value):
+        res = client.post("/agents", json={**agent_payload, "storager_ip": value},
+                          headers=auth_headers)
+        assert res.status_code == 201, res.text
+        assert res.json()["storager_ip"]
+
+    @pytest.mark.parametrize("value", [
+        "10.0.0.5\nset os evil",
+        "10.0.0.5 set x",
+        "bad_host!",
+        "storage 01",
+    ])
+    def test_rejects_injection_characters(self, client, auth_headers, agent_payload, value):
+        res = client.post("/agents", json={**agent_payload, "storager_ip": value},
+                          headers=auth_headers)
+        assert res.status_code == 400
+        assert "storager_ip" in res.text
+
+    def test_update_rejects_invalid_value(self, client, auth_headers, agent_payload):
+        assert client.post("/agents", json=agent_payload, headers=auth_headers).status_code == 201
+        res = client.put("/agents/a1b2c3d4e5f6",
+                         json={**agent_payload, "storager_ip": "1.2.3.4;reboot"},
+                         headers=auth_headers)
+        assert res.status_code == 400

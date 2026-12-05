@@ -17,10 +17,10 @@
 
 ## Steps
 
-1. Open the platform enrollment window in the WebUI devices page (or `POST /api/cp/settings/platform-enrollment`).
+1. Open the platform enrollment window in the WebUI devices page (or `POST /api/cp/settings/platform-enrollment`). The window closes automatically 60 minutes after it is opened and can be closed manually at any time.
 2. Network-boot the machine from the signed image: `sbenroll` writes the keys, reports the result to `/devices/enroll-report`, and reboots automatically on the first `ok`.
 3. After the reboot the firmware verifies and executes the same image; the MAC appears in the WebUI devices page platform enrollment list, which means enrollment is complete.
-4. Close the window once all machines are enrolled: new machines no longer run enrollment, and enrolled devices and the list are kept.
+4. Close the window once all machines are enrolled: new machines no longer run enrollment, and enrolled devices and the list are kept. The window also closes automatically when it expires.
 
 > **Note:** Writing PK / KEK / db only makes the firmware accept the signed first hop. Joining the pool still requires a TPM AK, `sb=1` and the registration window; enrollment does not grant access.
 

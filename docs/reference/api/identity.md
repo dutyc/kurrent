@@ -10,7 +10,7 @@ title: "身份与 PKI"
 
 ### 说明
 
-控制面签发**绑定节点身份的 bootstrap token**，格式为 `<6位>.<16位>`。存储只保留 sha256 摘要，TTL 默认 **60 分钟**、上限 24 小时。签发时可指定 `agent_id`（只接受 12 位小写十六进制），省略则由控制面分配新身份；enroll 只接受同一身份。
+控制面签发**绑定节点身份的 bootstrap token**，格式为 `<6位>.<16位>`。存储只保留 sha256 摘要，TTL 默认 **60 分钟**、上限 24 小时。签发时可指定 `agent_id`（只接受 12 位小写十六进制，须管理员凭据），省略则由控制面分配新身份；enroll 只接受同一身份。
 
 token **默认一次性**：使用额度在签发前原子占用，签发失败退回。批量引导用 `max_uses`（`--uses N`，1..1000，且不超过 `spec.pki.bootstrapTokenMaxUses`，默认 100）显式放开次数，不使用无限复用。
 
@@ -30,7 +30,7 @@ token **默认一次性**：使用额度在签发前原子占用，签发失败�
 {"usage": "bootstrap", "agent_id": "<已有节点 id，可省略>", "component": "agent", "max_uses": 1}
 ```
 
-- `agent_id` 省略时由控制面分配新身份
+- `agent_id` 省略时由控制面分配新身份；显式指定已有身份用于恢复，须管理员凭据（`enroll` scope 的 token 只能让控制面分配新身份）
 - `component` 取 `agent` | `nvmet-host`
 - `max_uses` 1..1000，默认 1，且不超过 `spec.pki.bootstrapTokenMaxUses`
 
@@ -43,7 +43,7 @@ token **默认一次性**：使用额度在签发前原子占用，签发失败�
 - `scopes` 取 `admin` | `readonly` | `enroll`，省略 = `admin`
 - `ttl_hours` 1 小时至 `spec.auth.tokenMaxTtlHours`（默认 720），默认 24
 
-scope 是权限上限：`readonly` 只读；`enroll` 只能签发 bootstrap token，其余读写接口与换会话一律 `403`。`readonly` / `enroll` token 不得签发 admin token。
+scope 是权限上限：`readonly` 只读；`enroll` 只能签发 bootstrap token，其余读写接口与换会话一律 `403`，且只能签发由控制面分配新身份的 bootstrap token（指定 `agent_id` 需管理员凭据）。`readonly` / `enroll` token 不得签发 admin token。
 
 #### curl
 
@@ -152,7 +152,7 @@ agent 组件引导（`POST /enroll`，Bearer = 绑定该节点身份的 bootstra
 - 响应附带 `renew_threshold`（声明 `spec.pki.renewThreshold`，默认 0.2）：组件落盘为 `policy.json`，按证书剩余生命周期低于该比例时 renew；旧组件忽略该字段（保留内置默认）
 - `nvmet-host` 组件**不自动登记**（与 agent 共享 agent_id，须 agent 组件先行在册；否则 400，容器重启重试；额度不消耗）
 - `base_url` 非空时必须为 `http://` / `https://` 开头，否则 400（不自动登记）
-- 已登记 agent 再次 enroll/renew 时**按节点声明刷新** `base_url` / `role.cd`（声明权威：节点文件说了算，节点搬家后 renew 即对齐，无需重装）；控制面属性 `enabled` / `storager_ip` / `tags` / `remark` **不碰**，节点未上报的字段保留现有值
+- 已登记 agent 再次 enroll/renew 时只刷新 `role.cd`；**`base_url` 不写回登记表**（登记值由管理员经 `PUT /agents/{id}` 维护），上报地址与登记值的主机不同时记一条 `agent.address.drift` 审计（只报告、不改写）；控制面属性 `enabled` / `storager_ip` / `tags` / `remark` **不碰**，节点未上报的字段保留现有值
 - agent 上报 `backend=nvmet` → 响应附加 `nvmet_token`（派生 nvmet-host 凭据）；stgt/lio 或旧 agent 无此字段
 - 响应附带 `nodes_crl` / `control_crl`（PEM）与 `next_update`：组件落盘后用于入站/出站的吊销校验；CRL 生成失败时省略该组字段（尽力而为），组件启动后经 `/enroll/crl` 补齐
 

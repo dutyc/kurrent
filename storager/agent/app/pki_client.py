@@ -64,12 +64,16 @@ def _gen_key() -> rsa.RSAPrivateKey:
 
 
 def _write_pem(path: Path, data: bytes) -> None:
+    """原子写 PEM；私钥从创建瞬间就是 0600（不留写后 chmod 的宽权限窗口）。"""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_bytes(data)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, data)
+    finally:
+        os.close(fd)
     os.replace(tmp, path)
-    if path.name.endswith(".key"):
-        os.chmod(path, 0o600)
+    os.chmod(path, 0o600 if path.name.endswith(".key") else 0o644)
 
 
 def _renew_threshold(pki_dir: Path) -> float:
@@ -338,11 +342,14 @@ def _read_bootstrap_token(path: Path) -> str | None:
 
 
 def _write_token(path: Path, token: str) -> None:
-    """原子写引导凭据文件（0600，与 join 写入权限一致）。"""
+    """原子写引导凭据文件（0600 从创建瞬间生效，与 join 写入权限一致）。"""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(token.strip() + "\n", encoding="utf-8")
-    os.chmod(tmp, 0o600)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, (token.strip() + "\n").encode("utf-8"))
+    finally:
+        os.close(fd)
     os.replace(tmp, path)
 
 

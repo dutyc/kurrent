@@ -168,6 +168,13 @@ def device_report(
                     if old_ak != ak_hex:
                         # AK 不一致：拒绝覆盖（恢复走删登记流程），仅审计
                         record("device.claim", "rejected", mac=normalized, reason="ak_mismatch")
+                elif not sb_ok:
+                    # 与入池口径对齐：认领同样要求 sb=1（自报值，仅一致性门禁）
+                    record("device.claim", "rejected", mac=normalized, reason="sb_disabled")
+                elif existing.get("state") != "pooled":
+                    # 状态门禁：匿名认领只对池中设备开放；已绑定/已吊销设备身份
+                    # 不可被网络上报改写（绑定即授权，identity 须在绑定前建立）
+                    record("device.claim", "rejected", mac=normalized, reason="not_pooled")
                 else:
                     existing["identity"] = identity
                     existing["attestation"] = {
@@ -232,6 +239,13 @@ def device_enroll_report(request: Request, mac: str, result: str):
     record("platform.enroll", "ok" if result == "ok" else "failed",
            mac=normalized, result=result, client=client_host(request))
     if result != "ok":
+        return Response("#!ipxe\n", media_type="text/plain")
+    # 窗口门禁：只有平台注册窗口开启时才受理「注册成功」并写台账。
+    # 否则匿名上报可在任意时刻把 MAC 标成已注册，污染清单并抑制真机首次
+    # 注册后的重启（该重启是进入 Secure Boot 强制模式的保险）。
+    if not platform_window_open():
+        record("platform.enroll", "rejected", mac=normalized, reason="window_closed",
+               client=client_host(request))
         return Response("#!ipxe\n", media_type="text/plain")
     reboot = False
     with tx() as conn:
@@ -433,7 +447,13 @@ def _nvmet_data_port_for(agent_id: str) -> str:
     port = caps.get("port") or {}
     if not isinstance(port, dict) or not port.get("ready"):
         return ""
-    return str(port.get("trsvcid") or "")
+    raw = str(port.get("trsvcid") or "").strip()
+    # 端口直接进 iPXE 的 `set nbft-tls-port`：只接受 ASCII 十进制数字，且落在 1..65535
+    if not (raw.isascii() and raw.isdigit() and 1 <= int(raw) <= 65535):
+        log.warning("boot: agent %s reported invalid trsvcid %r; refusing boot projection",
+                    agent_id, raw)
+        return ""
+    return raw
 
 
 def _boot_vars_ipxe(payload: dict[str, Any]) -> str:

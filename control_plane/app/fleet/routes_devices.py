@@ -227,6 +227,10 @@ def batch_bind_preview(req: BatchBindRequest):
                 conflicts.append({"mac": mac, "worker_id": worker_id,
                                   "reason": f"device already bound to {dev.get('bound_worker_id')}"})
                 continue
+            if not (dev.get("identity") or {}).get("ak_public"):
+                conflicts.append({"mac": mac, "worker_id": worker_id,
+                                  "reason": "device has no TPM identity; boot once to claim it before binding"})
+                continue
             if worker_id not in workers:
                 conflicts.append({"mac": mac, "worker_id": worker_id, "reason": f"worker not found: {worker_id}"})
                 continue
@@ -454,6 +458,11 @@ def _bind_device(mac: str, worker_id: str, force: bool) -> dict[str, Any]:
             raise HTTPException(404, f"device not found: {mac}")
         if dev.get("state") == "revoked":
             raise HTTPException(409, f"device revoked: {mac}")
+        # 身份前置：绑定即授权（凭据按绑定下发），设备必须先建立 TPM 身份
+        # （窗口期匿名认领只对池中设备开放），否则已绑定盘可被匿名换 AK 冒领
+        if not (dev.get("identity") or {}).get("ak_public"):
+            raise HTTPException(409, f"device has no TPM identity: {mac}; "
+                                     "boot once to claim it before binding")
 
         old_worker = dev.get("bound_worker_id") if dev.get("state") == "bound" else None
         old_device = _device_bound_to_worker(devs, worker_id)
