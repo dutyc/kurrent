@@ -168,6 +168,20 @@ nvmet 后端建盘时自动签发，上述命令用于显式轮换与吊销。�
 
 换绑前确认目标 Worker 的系统盘已有可用凭据，并确保原设备已正常关机。换绑成功后控制面围栏旧 Worker：删除凭据并向 Agent 推送吊销，Agent 摘除 host 准入、删除目标端 PSK 并踢断该 Worker 各子系统已建立的连接；原设备若仍在运行，连接会被立即断开，未落盘数据可能丢失。围栏后旧 Worker 的系统盘不可引导，重新绑定使用前须用 `kurrent workers credential set <worker> --generate` 重签发凭据。Kurrent 不提供活迁移，不能把同一系统盘同时挂到两台设备。
 
+## 卸载部署
+
+`kurrent deployment teardown` 按层拆除本机部署，默认保留数据：
+
+- 默认移除控制面台账中的 Worker 目标、Agent 登记与 compose 项目（`down -v`）；系统盘与状态根保留。
+- `--delete-disks` 才删除被移除 Worker 的系统盘；母盘永不删除。目标节点不可达时该步失败并计入汇总，不静默跳过。
+- `--purge-state` 删除本角色对应的状态根（控制面为 `control-plane/` 与 `deployment.yaml`，存储节点为 `storager/`）及用户级凭据快照 `~/.kurrent`；`--backup PATH` 先归档状态根，备份失败则不删除。
+- 台账非空、或控制面不可达但本地状态仍在时，必须加 `--force`。
+- `--role all|control|storage` 限定范围；`storage` 只处理系统盘全部位于本节点 Agent 上的 Worker，`control` 保留 Worker 与 Agent 台账。
+- `--dry-run` 只打印计划，不发控制面写请求、不改本地文件。
+- 某层失败仍继续后续层，结束时汇总；任一步失败退出码为 1。缺失对象按已删除处理，可重复执行；控制面已停且状态根仍在时重跑需要 `--force`。
+
+拆除完成后重新部署，按 `kurrent init` / `kurrent join` 的正常流程执行。
+
 ## 升级与回滚
 
 1. 备份声明、状态根（`$STATE`）与 `~/.kurrent/`（见下节）。

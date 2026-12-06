@@ -17,18 +17,35 @@ import (
 
 // Do 向控制面发请求并返回响应体；非 2xx 时打印错误并退出进程。
 func Do(method, path string, body any) []byte {
+	status, data, err := Try(method, path, body)
+	if err != nil {
+		cli.Fatal("%v", err)
+	}
+	if status >= 400 {
+		hint := ""
+		if status == http.StatusUnauthorized {
+			hint = creds.AuthHint() // 两条凭据通道都空时点明"未发现凭据"，而非只报 unauthorized
+		}
+		cli.Fatal("%s %s -> HTTP %d: %s%s", method, path, status, detailOf(data), hint)
+	}
+	return data
+}
+
+// Try 发送请求并返回状态码与响应体：网络/构建错误以 error 返回，非 2xx 不退出。
+// 供需要逐项汇总失败、继续后续步骤的命令使用（例如部署级 teardown）。
+func Try(method, path string, body any) (int, []byte, error) {
 	client, server := endpoint()
 	var rd io.Reader
 	if body != nil {
 		data, err := json.Marshal(body)
 		if err != nil {
-			cli.Fatal("encode request body: %v", err)
+			return 0, nil, fmt.Errorf("encode request body: %w", err)
 		}
 		rd = bytes.NewReader(data)
 	}
 	req, err := http.NewRequest(method, server+path, rd)
 	if err != nil {
-		cli.Fatal("build request: %v", err)
+		return 0, nil, fmt.Errorf("build request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if cli.Token != "" {
@@ -36,18 +53,11 @@ func Do(method, path string, body any) []byte {
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		cli.Fatal("connect %s: %v%s", server, err, creds.CredentialsHint())
+		return 0, nil, fmt.Errorf("connect %s: %w%s", server, err, creds.CredentialsHint())
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode >= 400 {
-		hint := ""
-		if resp.StatusCode == http.StatusUnauthorized {
-			hint = creds.AuthHint() // 两条凭据通道都空时点明"未发现凭据"，而非只报 unauthorized
-		}
-		cli.Fatal("%s %s -> HTTP %d: %s%s", method, path, resp.StatusCode, detailOf(data), hint)
-	}
-	return data
+	return resp.StatusCode, data, nil
 }
 
 // ServerURL 返回当前实际使用的 API 根（凭据文件优先，--server 覆盖；无凭据时取 --server）。

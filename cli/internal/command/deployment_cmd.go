@@ -32,6 +32,8 @@ func cmdDeployment(args []string) {
 	switch args[0] {
 	case "show":
 		deploymentShow(args[1:])
+	case "teardown":
+		deploymentTeardown(args[1:])
 	default:
 		cli.UsageError(deploymentGroupUsage, fmt.Errorf("unknown deployment subcommand: %s", args[0]))
 	}

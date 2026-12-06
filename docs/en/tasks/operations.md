@@ -152,6 +152,20 @@ The nvmet backend issues the credential at disk creation; these commands are for
 
 Before rebinding, confirm that the target Worker's system disks already have usable credentials and that the original device is powered off cleanly. A successful rebind fences the old Worker: its credential is deleted and the revocation is pushed, so the Agent removes the host ACL and target-side PSK and drops the established connections of that Worker's subsystems. If the original device is still running, its connections are dropped immediately and unwritten data may be lost. The old Worker's system disks cannot boot until a credential is issued again with `kurrent workers credential set <worker> --generate`. Kurrent provides no live migration, so the same system disk must not be attached to two devices at once.
 
+## Tearing Down a Deployment
+
+`kurrent deployment teardown` removes the local deployment in layers and keeps data by default:
+
+- By default it removes the Worker targets in the control-plane ledger, the Agent registration, and the compose projects (`down -v`); system disks and the state root stay.
+- `--delete-disks` deletes the system disks of the removed Workers; master images are never deleted. If a target node is unreachable, that step fails and is counted in the summary instead of being skipped silently.
+- `--purge-state` removes the state root for the selected role (control: `control-plane/` and `deployment.yaml`; storage: `storager/`) and the user-level credential snapshot `~/.kurrent`; `--backup PATH` archives the state root first, and a failed backup leaves the state in place.
+- `--force` is required when the ledger is not empty, or when the control plane is unreachable but local state exists.
+- `--role all|control|storage` limits the scope; `storage` handles only Workers whose system disks all live on this node's Agent, and `control` leaves the Worker and Agent entries in place.
+- `--dry-run` prints the plan without control-plane writes or local changes.
+- A failed layer does not stop the following layers; failures are summarized and the exit code is 1 if any step failed. Absent objects count as already removed, so the command can be rerun; when the control plane is stopped and the state root remains, a rerun needs `--force`.
+
+To deploy again after teardown, follow the normal `kurrent init` / `kurrent join` flow.
+
 ## Upgrade and Rollback
 
 1. Back up declarations, the state root (`$STATE`) and `~/.kurrent/` (next section).
