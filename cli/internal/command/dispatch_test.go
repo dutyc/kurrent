@@ -35,6 +35,12 @@ func captureCLI(t *testing.T, fn func()) (code int, stdout, stderr string) {
 		cli.Exit = oldExit
 	}()
 
+	// 先并行排空管道：命令输出超过管道缓冲时会阻塞写入（帮助文本已超过 8 KiB）。
+	type readResult struct{ data []byte }
+	outCh, errCh := make(chan readResult, 1), make(chan readResult, 1)
+	go func() { data, _ := io.ReadAll(outR); outCh <- readResult{data} }()
+	go func() { data, _ := io.ReadAll(errR); errCh <- readResult{data} }()
+
 	func() {
 		defer func() {
 			if r := recover(); r != nil {
@@ -50,8 +56,8 @@ func captureCLI(t *testing.T, fn func()) (code int, stdout, stderr string) {
 
 	outW.Close()
 	errW.Close()
-	outData, _ := io.ReadAll(outR)
-	errData, _ := io.ReadAll(errR)
+	outData := (<-outCh).data
+	errData := (<-errCh).data
 	outR.Close()
 	errR.Close()
 	return code, string(outData), string(errData)

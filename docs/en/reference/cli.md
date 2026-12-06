@@ -55,6 +55,7 @@ kurrent [--credentials PATH] [--server URL] [--token T] <group> <verb> [args]
 | `init` | — | First-deployment transaction: validate, prepare state, start, exchange credentials, self-test; roll back or resume |
 | `join` | — | Node join: generate or merge the declaration, converge the Agent |
 | `deployment` | `show [-o yaml\|env]` | Read-only deployment record, repository root, state root, and manual compose variables |
+| | `teardown [--role ...] [--dry-run] [--delete-disks] [--purge-state [--backup PATH]] [--force]` | Layered deployment teardown; keeps system disks and state by default |
 | `host` | `check` | Read-only host baseline: listeners, Docker exposure, firewall, credentials, state root, storage kernel prerequisites |
 | `token` | `create` / `list` / `revoke` | Issue, list, and revoke bootstrap and management tokens |
 | `sessions` | `list` / `revoke` / `revoke-all` | Management session ledger and one/all revocation |

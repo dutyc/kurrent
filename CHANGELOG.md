@@ -13,6 +13,12 @@
 
 ---
 
+## 2026-12-06
+
+### 新增
+
+- **部署级拆除**：新增 `kurrent deployment teardown`，按层移除 Worker 目标、Agent 登记与 compose 项目。默认保留系统盘与状态根；`--delete-disks` 才删除被移除 Worker 的系统盘（母盘不动，目标节点不可达时失败）；`--purge-state` 清理本角色状态根与 `~/.kurrent` 快照，`--backup PATH` 先归档且备份失败不删除。`--role all|control|storage`、`--dry-run`、`--force` 分别限定范围、预演与放行非空台账/不可达控制面；逐层继续并在结束时汇总失败，任一步失败退出码为 1。
+
 ## 2026-12-05
 
 ### 新增
