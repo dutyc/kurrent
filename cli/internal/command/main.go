@@ -55,6 +55,8 @@ func Main(args []string) {
 		cmdHost(rest[1:])
 	case "workers":
 		cmdWorkers(rest[1:])
+	case "devices":
+		cmdDevices(rest[1:])
 	case "ops":
 		cmdOps(rest[1:])
 	case "version":

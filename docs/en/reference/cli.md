@@ -176,7 +176,15 @@ kurrent workers credential set storage-worker-01 --secret-file /secure/dhhc1.key
 kurrent workers credential revoke storage-worker-01
 ```
 
-`--generate` creates a 32-byte key in place without printing plaintext; an existing key is passed via `--secret-file` (mode 0600) or `--secret-stdin`, never as plaintext `--secret` on the command line. `set` reports per-Agent delivery status; the reconciliation thread retries failed deliveries. After revocation, the device's next boot is refused.
+`--generate` creates a 32-byte key in place without printing plaintext; an existing key is passed via `--secret-file` (mode 0600) or `--secret-stdin`, never as plaintext `--secret` on the command line. `set` reports per-Agent delivery status; the reconciliation thread retries failed deliveries. After revocation, the device's next boot is refused and established data-plane connections are dropped.
+
+## Devices
+
+```bash
+kurrent devices set-mac 00:0c:29:b9:8b:2d 00:0c:29:b9:8b:2e
+```
+
+Moves the device record to a new MAC after a NIC replacement: the TPM identity, binding and attestation baseline stay with the record, and a bound device's DHCP projection is rewritten. Equal MACs and missing arguments are usage errors (exit code 2, no request sent).
 
 ## Output and exit codes
 

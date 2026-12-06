@@ -373,6 +373,57 @@ def test_delete_subsystem_detaches_port(client, configfs, nvmet, tls_port):
     assert not (configfs / "ports" / nvmet.manager.tls_port_id / "subsystems" / NQN).exists()
 
 
+def test_kick_subsystem_reattaches_port(client, configfs, nvmet, tls_port):
+    """踢连接 = 摘端口挂载再挂回：返回被踢端口，挂载关系保留（后续认证连接可用）。"""
+    client.post("/subsystems", json={"nqn": NQN, "backing": BACKING})
+    link = configfs / "ports" / nvmet.manager.tls_port_id / "subsystems" / NQN
+    assert os.path.islink(link)
+    res = client.post(f"/subsystems/{NQN}/kick")
+    assert res.status_code == 200
+    assert res.json()["kicked_ports"] == [nvmet.manager.tls_port_id]
+    assert os.path.islink(link)
+
+
+def test_kick_subsystem_detaches_then_attaches(client, configfs, nvmet, tls_port, monkeypatch):
+    """踢连接必须真的先摘再挂：只 detach 不 attach 会让子系统永久下线。"""
+    client.post("/subsystems", json={"nqn": NQN, "backing": BACKING})
+    calls = []
+    real_attach = nvmet.manager.attach_port
+
+    def spy_attach(nqn, port_id=None):
+        calls.append((nqn, port_id))
+        return real_attach(nqn, port_id)
+
+    monkeypatch.setattr(nvmet.manager, "attach_port", spy_attach)
+    res = client.post(f"/subsystems/{NQN}/kick")
+    assert res.status_code == 200
+    assert calls == [(NQN, nvmet.manager.tls_port_id)]
+
+
+def test_kick_subsystem_without_attached_port_noop(client, configfs, nvmet):
+    """未挂任何端口：空操作，不报错。"""
+    client.post("/subsystems", json={"nqn": NQN, "backing": BACKING})
+    res = client.post(f"/subsystems/{NQN}/kick")
+    assert res.status_code == 200
+    assert res.json()["kicked_ports"] == []
+
+
+def test_kick_subsystem_missing_404(client, configfs):
+    assert client.post(f"/subsystems/{NQN}/kick").status_code == 404
+
+
+def test_kick_subsystem_multiple_ports(client, configfs, nvmet, tls_port):
+    """同一子系统挂多个端口时逐口踢，按端口 id 排序返回。"""
+    client.post("/subsystems", json={"nqn": NQN, "backing": BACKING})
+    extra = configfs / "ports" / "9" / "subsystems"
+    extra.mkdir(parents=True)
+    os.symlink(configfs / "subsystems" / NQN, extra / NQN)
+    res = client.post(f"/subsystems/{NQN}/kick")
+    assert res.status_code == 200
+    assert res.json()["kicked_ports"] == sorted([nvmet.manager.tls_port_id, "9"])
+    assert os.path.islink(extra / NQN)
+
+
 def test_set_tls_key_injects_and_attaches(client, configfs, nvmet, keyring, tls_port):
     """TLS-PSK 供给：psk key 入 keyring（identity 由 hostnqn+subsysnqn 构造）+ 子系统挂 TLS 口。"""
     client.post("/subsystems", json={"nqn": NQN, "backing": BACKING})

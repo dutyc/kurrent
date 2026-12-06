@@ -101,6 +101,8 @@ Changes the Worker’s MAC binding (hostname unchanged), mapped internally to a 
 
 > **Note**: `dnsmasq/dhcp-hosts.conf` is a derived view of the device inventory (`MAC -> hostname`), not the MAC authority; the endpoint works even when it is missing or inconsistent. The Worker must renew its DHCP lease (restart NIC / PXE boot again) to use the new MAC identity.
 
+When the device changes (an old device exists and the MAC differs), this endpoint fences the Worker: the credential is revoked and pushed (the Agent removes the host ACL and target-side PSK and drops established connections), audited as `device.fence`. The new device cannot boot until a credential is issued again with `PUT /workers/{worker_id}/credential`.
+
 ### Body Parameters
 
 | Parameter | Required | Description |

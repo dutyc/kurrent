@@ -240,6 +240,11 @@ class CreateDeviceRequest(BaseModel):
     boot_firmware: BootFirmware = "snponly"
 
 
+class UpdateDeviceMacRequest(BaseModel):
+    """设备 MAC 变更（网卡更换）：身份、绑定与证明基线随台账记录迁移。"""
+    mac: str
+
+
 class ImportDeviceEntry(BaseModel):
     """批量导入清单单行：mac 必填；uuid/型号/序列号为可选台账信息（比对列）；boot_firmware 默认 snponly。"""
     mac: str

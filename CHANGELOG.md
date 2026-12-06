@@ -13,6 +13,17 @@
 
 ---
 
+## 2026-12-05
+
+### 新增
+
+- **设备 MAC 变更**：新增 `PUT /devices/{mac}/mac` 与 `kurrent devices set-mac <old> <new>`。台账按新 MAC 重建，TPM 身份、绑定关系、证明基线与指纹随记录迁移；已绑定设备的 dnsmasq 投影同步重写。新 MAC 已在台账或设备已吊销时拒绝。
+- **子系统踢连接**：nvmet-host 新增 `POST /subsystems/{nqn}/kick`，对已挂载端口逐个摘挂；内核 nvmet 对 TCP 无 per-host 断开接口，端口摘挂会终止该子系统（单盘）的全部既有连接，挂回后通过认证的新连接可用。
+
+### 变更
+
+- **冷迁移围栏**：`POST /devices/{mac}/bind?force=true` 跨 Worker 换绑与 `PUT /workers/{worker_id}/mac` 换设备时，吊销旧 Worker 的凭据并推送：Agent 摘除 host 准入与目标端 PSK，并对该 Worker 的每个子系统踢断既有数据面连接；审计 `device.fence`。原设备未关机时连接立即断开，旧 Worker 的系统盘在重新签发凭据前不可引导。凭据吊销现在同样踢断既有连接；重新签发（`PUT /workers/{worker_id}/credential`）复位该状态。
+
 ## 2026-11-29
 
 ### 变更

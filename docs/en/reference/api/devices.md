@@ -10,7 +10,7 @@ The device ledger is the underlying entity for binding and boot authorization. T
 
 The device inventory (the `devices` table in `state/kurrent.db`) is the bottom-layer entity of the three-layer entity model (device / Worker / system disk): auto-registration and manual import only enter the device pool and grant no boot authority; a device gains its identity only after binding to a Worker. The binding relationship is authoritative on the device side (`bound_worker_id`); the Worker side only projects it and does not store it.
 
-**Binding semantics**: device ↔ Worker is strictly **one-to-one**. A device binds via `POST /devices/{mac}/bind`; `force=true` performs an atomic rebind (pre-check → new binding persisted → old binding cleared → rollback on failure). Unbinding (`DELETE /devices/{mac}/bind`) returns the device to the pool; the Worker's system disks are kept. Deleting a Worker cascades an unbind (11). `POST /workers` with a `mac` also binds directly (7).
+**Binding semantics**: device ↔ Worker is strictly **one-to-one**. A device binds via `POST /devices/{mac}/bind`; `force=true` performs an atomic rebind (pre-check → new binding persisted → old binding cleared → rollback on failure) and fences the old Worker (credential revoked, existing connections dropped). Unbinding (`DELETE /devices/{mac}/bind`) returns the device to the pool; the Worker's system disks are kept. Deleting a Worker cascades an unbind (11). `POST /workers` with a `mac` also binds directly (7).
 
 **Readiness projection**: Worker responses (list / detail / status) derive two fields from the ledger:
 
@@ -174,9 +174,35 @@ Behavior:
 curl "https://<host>/devices/report?mac=000c29b98b2d&uuid=4c4c4544-...&manufacturer=ASUSTeK%20COMPUTER%20INC.&product=ROG%20Zephyrus%20G15&cpumodel=Intel(R)%20Core(TM)%20Ultra%207%20155H&mem-total=0x8000&mem-type=DDR5&mem-speed=5600&chip=RTL8125&busid=0110ec8125&ak_public=<SPKI-DER-hex>&ak_name=<TPM2B-NAME-hex>&ak_type=ecc_p256&sb=1"
 ```
 
+### PUT /devices/{mac}/mac
+
+Changes the device MAC (NIC replacement). The inventory record is re-keyed to the new MAC while the TPM identity, binding, attestation baseline and fingerprint move with it; a bound device's dnsmasq projection is rewritten. Device identity comes from the TPM AK, not the MAC, so this operation does not fence the data plane.
+
+| Parameter | Location | Required | Description |
+|---|---|---:|---|
+| `mac` (path) | path | Yes | Current device MAC |
+| `mac` (body) | body | Yes | New MAC in `XX:XX:XX:XX:XX:XX` form (case-insensitive, normalized) |
+
+**404**: the current device does not exist. **409**: the device is revoked, or the new MAC is already in the inventory. Equal old and new MACs return the current record unchanged.
+
+**curl**:
+
+```bash
+curl -X PUT "$BASE_URL/devices/00:0c:29:b9:8b:2d/mac" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"mac": "00:0c:29:b9:8b:2e"}'
+```
+
+**Success (200)**: the migrated device record (`mac` is the new value; other fields preserved).
+
+Audited as `device.mac` (`old_mac` / `mac`).
+
 ### POST /devices/{mac}/bind
 
 Binds a device to a Worker (one-to-one authorization). The device must already have a TPM identity (`identity.ak_public`), otherwise **409** — boot the device once to claim its AK during the window, then bind. **409** by default when the device or the Worker is already bound; `force=true` performs an **atomic rebind**: pre-check → new binding persisted → old binding cleared (old device back to the pool) → on failure the ledger snapshot is restored and dnsmasq is best-effort restored (see “Implementation Boundaries”, §17). Idempotent: re-binding the same device to the same Worker returns `200` without changes.
+
+A successful rebind fences the old Worker: its credential entry is deleted and the revocation is pushed, so the Agent removes the host ACL and target-side PSK and drops the established data-plane connections of that Worker's subsystems; this is audited as `device.fence`. If the original device is still running, its connections are dropped immediately and unwritten data may be lost, so power it off cleanly before rebinding. The old Worker's system disks cannot boot until a credential is issued again with `PUT /workers/{worker_id}/credential`.
 
 | Query Parameter | Required | Default | Description |
 |---|---:|---|---|

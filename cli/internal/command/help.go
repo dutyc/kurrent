@@ -109,6 +109,10 @@ Commands:
                                               printing it)
   workers credential revoke <id>              Revoke the authentication key (the next boot is
                                               refused; failed pushes are retried by reconciliation)
+  devices set-mac <old> <new>                 Change a device MAC (NIC replacement): the TPM
+                                              identity, binding and attestation baseline move with
+                                              the record and a bound device's DHCP projection is
+                                              rewritten
   ops list [--limit N] [-o table|json]        Operation audit log (read-only)
   version                                     Print the version (injected via -ldflags, e.g. v0.3.0)
 
@@ -453,6 +457,17 @@ const versionUsage = `Usage: kurrent version
   Prints the version.
 `
 
+const devicesGroupUsage = `Usage:
+  kurrent devices set-mac <old> <new>
+`
+
+const devicesSetMacUsage = `Usage: kurrent devices set-mac <old> <new>
+
+  Moves the device record to a new MAC after a NIC replacement. The TPM identity,
+  binding and attestation baseline move with the record; a bound device's DHCP
+  projection is rewritten.
+`
+
 var helpTopics = map[string]string{
 	"":                          usageText,
 	"help":                      helpUsage,
@@ -494,6 +509,8 @@ var helpTopics = map[string]string{
 	"host":                      hostGroupUsage,
 	"host check":                hostCheckUsage,
 	"workers":                   workersGroupUsage,
+	"devices":                   devicesGroupUsage,
+	"devices set-mac":           devicesSetMacUsage,
 	"workers list":              workersListUsage,
 	"workers get":               workersGetUsage,
 	"workers credential":        workersCredentialGroupUsage,

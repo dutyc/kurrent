@@ -193,6 +193,10 @@ class NvmetHostClient:
     def delete_tls_key(self, nqn: str, hostnqn: str) -> dict:
         return self._request("DELETE", f"/subsystems/{_quote(nqn)}/tls/{_quote(hostnqn)}") or {}
 
+    def kick(self, nqn: str) -> dict:
+        """踢断子系统既有连接（换绑围栏）：宿主端摘端口挂载再挂回。"""
+        return self._request("POST", f"/subsystems/{_quote(nqn)}/kick") or {}
+
     def get_tls_key(self, nqn: str, hostnqn: str) -> dict:
         """查询目标端 PSK 是否在位（重启后 keyring 清空检测）。"""
         return self._request("GET", f"/subsystems/{_quote(nqn)}/tls/{_quote(hostnqn)}") or {}
@@ -249,19 +253,30 @@ class NvmetCredentialCache:
         generation 单调：迟到的旧 push 不得覆盖较新的期望状态。吊销保留 tombstone
         条目（secret=None），使后续 reconcile 持续确保目标端 key 已删除。"""
         with self.lock:
-            current = int((self._entries.get(worker_id) or {}).get("generation", 0))
+            prev = self._entries.get(worker_id) or {}
+            current = int(prev.get("generation", 0))
             if generation < current:
                 return {"worker_id": worker_id, "secret": bool(secret), "stale": True,
                         "tls_applied": 0,
                         "tls_expected": len(sub_nqns) * len(host_nqns),
                         "tls_revoked": 0, "stale_generation": current,
                         "generation": generation}
+            # 围栏踢连接按吊销代次只做一次：新吊销 → 待踢；同代次重放保留已踢标记；
+            # 重新签发（secret 非空）→ 无待踢。
+            if secret is not None:
+                kicked = True
+            elif prev.get("secret") is None and generation == current:
+                kicked = bool(prev.get("kicked"))
+            else:
+                kicked = False
             self._entries[worker_id] = {"secret": secret, "tls_psk": tls_psk,
                                         "sub_nqns": list(sub_nqns),
                                         "host_nqns": list(host_nqns),
-                                        "generation": generation}
+                                        "generation": generation,
+                                        "kicked": kicked}
             self._save()
-            return self._sync(worker_id, secret, sub_nqns, host_nqns, tls_psk)
+            return self._sync(worker_id, secret, sub_nqns, host_nqns, tls_psk,
+                              kick=(secret is None and not kicked))
 
     def reconcile(self) -> dict:
         """幂等重放全部缓存条目（Agent 启动 scan 后 + 周期线程）。"""
@@ -271,7 +286,9 @@ class NvmetCredentialCache:
                 try:
                     self._sync(worker_id, entry.get("secret"),
                                entry.get("sub_nqns", []), entry.get("host_nqns", []),
-                               entry.get("tls_psk"))
+                               entry.get("tls_psk"),
+                               kick=(entry.get("secret") is None
+                                     and not entry.get("kicked")))
                     applied += 1
                 except NvmetHostError as exc:
                     if exc.status == 404:
@@ -285,9 +302,12 @@ class NvmetCredentialCache:
             return {"applied": applied, "failed": failed}
 
     def _sync(self, worker_id: str, secret: str | None, sub_nqns: list[str],
-              host_nqns: list[str], tls_psk: str | None = None) -> dict:
+              host_nqns: list[str], tls_psk: str | None = None,
+              kick: bool = False) -> dict:
         """同步单个 worker 的 hosts 矩阵 + 目标端 TLS-PSK：
         secret 非空 → set_host + set_tls_key；空 → delete_host + delete_tls_key（404 幂等视为成功）。
+        吊销代次首次同步（kick=True）再踢断每个子系统的既有连接；成功后在缓存条目置
+        kicked，周期 reconcile 重放不重复踢，失败则保留待踢供下一轮补。
 
         返回 tls_expected/tls_applied 供控制面判定，不再把「宿主无 TLS 端口」静默当成功：
         tls_unavailable = 409（端口未启用），tls_missing = 404（子系统已删）。"""
@@ -329,11 +349,27 @@ class NvmetCredentialCache:
                             revoked += 1  # 已不存在 = 吊销目标已达成
                         else:
                             raise
+        kicked_ports: list[str] = []
+        kick_error = ""
+        if kick:
+            for sub in sub_nqns:
+                try:
+                    kicked_ports.extend(self.host.kick(sub).get("kicked_ports") or [])
+                except NvmetHostError as exc:
+                    if exc.status == 404:
+                        continue  # 子系统已删 = 已无连接可踢
+                    kick_error = exc.detail or str(exc)
+                    break
+            if not kick_error:
+                self._entries[worker_id]["kicked"] = True
+                self._save()
         return {"worker_id": worker_id, "secret": bool(secret),
                 "tls": bool(tls_psk), "tls_applied": applied,
                 "tls_expected": expected if (tls_psk or secret is None) else 0,
                 "tls_unavailable": unavailable, "tls_missing": missing,
                 "tls_revoked": revoked, "tls_error": tls_error,
+                "kicked": bool(kick) and not kick_error,
+                "kick_ports": kicked_ports, "kick_error": kick_error,
                 "sub_count": len(sub_nqns), "host_count": len(host_nqns)}
 
     def credential_status(self, worker_id: str, sub_nqns: list[str],

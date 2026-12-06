@@ -23,7 +23,7 @@ from ..core.utils import canonical_hostname, canonical_id, canonical_mac, client
 from .routes_devices import _bind_device, _boot_tag, _ensure_device_poolable, _unbind_worker_devices
 from ..auth.principal import PrincipalRouter
 
-from .credentials import _credential_meta, _forget_worker_credentials, _push_credentials
+from .credentials import _credential_meta, _forget_worker_credentials, _push_credentials, fence_worker
 from .worker_state import _actual_state, _delete_target, _enrich_worker
 
 log = logging.getLogger("control-plane")
@@ -307,8 +307,12 @@ def update_worker_mac(worker_id: str, req: UpdateWorkerMacRequest, request: Requ
             if changed:
                 record("device.bind", "ok", mac=new_mac, worker_id=worker_id, force=True,
                        old_worker_id=worker_id, old_device_mac=old_released, client=client_ip)
-        # host NQN/PSK 按 worker 派生、与设备无关；换绑后重放一次，保持节点侧登记与台账一致
-        _push_credentials(worker_id)
+        # 换设备（旧 MAC 让位）：旧机器仍握有本 Worker 的 PSK，围栏吊销并踢连接；
+        # 新设备引导前须重签发凭据。仅幂等重放（无设备让位）时照常推送。
+        if old_released:
+            fence_worker(worker_id, mac=old_released, reason="worker_device_swap")
+        else:
+            _push_credentials(worker_id)
         return _enrich_worker(worker_id, record_)
     except HTTPException as exc:
         record("worker.mac.update", "failed", worker_id=worker_id, client=client_ip,

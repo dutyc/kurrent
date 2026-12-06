@@ -270,6 +270,23 @@ def _push_credentials(worker_id: str, secret: object = _UNSET) -> None:
                   generation=generation)
 
 
+def fence_worker(worker_id: str, mac: str | None = None, reason: str = "rebind") -> bool:
+    """换绑围栏：吊销旧 Worker 凭据并推送（Agent 删 host ACL/PSK 并踢断既有连接）。
+
+    无凭据条目 → 审计 skipped（无凭据即无可用引导资格），返回 False。吊销后的盘
+    要重新绑定使用须由管理员重签发（PUT /workers/{id}/credential）。"""
+    if credentials_repo.get(worker_id) is None:
+        record("device.fence", "skipped", worker_id=worker_id, mac=mac,
+               reason="no_credential")
+        return False
+    credentials_repo.delete(worker_id)
+    _next_generation(worker_id)
+    record("credential.revoke", "ok", worker_id=worker_id, reason=f"fence:{reason}")
+    _push_credentials(worker_id, secret=None)
+    record("device.fence", "ok", worker_id=worker_id, mac=mac, reason=reason)
+    return True
+
+
 _reconcile_thread_started = False
 
 

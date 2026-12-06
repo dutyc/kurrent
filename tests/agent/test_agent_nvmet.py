@@ -310,6 +310,69 @@ def test_cache_apply_revoke(backend, fake_host):
     assert entry["secret"] is None  # 保留 tombstone，周期 reconcile 继续确保 key 已删
 
 
+def test_cache_apply_revoke_kicks_connections_once(backend):
+    """吊销代次首次同步踢每个子系统一次；同代次重放与 reconcile 不重复踢。"""
+    b, cache, calls = backend
+    b.create_target(IQN_UBUNTU, "/srv/x.img", cd=False)
+    b.create_target(IQN_WINDOWS, "/srv/y.img", cd=False)
+    cache.apply("worker-01", SECRET, [NQN_UBUNTU, NQN_WINDOWS], [HOST_NQN])
+    calls.clear()
+    result = cache.apply("worker-01", None, [NQN_UBUNTU, NQN_WINDOWS], [HOST_NQN],
+                         generation=2)
+    assert result["kicked"] is True
+    assert result["kick_ports"] == ["1", "1"]
+    assert calls.count(("kick", NQN_UBUNTU)) == 1
+    assert calls.count(("kick", NQN_WINDOWS)) == 1
+    # 同代次重放 + 周期对账：不得再次踢断
+    cache.apply("worker-01", None, [NQN_UBUNTU, NQN_WINDOWS], [HOST_NQN], generation=2)
+    assert cache.reconcile() == {"applied": 1, "failed": 0}
+    assert calls.count(("kick", NQN_UBUNTU)) == 1
+    assert calls.count(("kick", NQN_WINDOWS)) == 1
+
+
+def test_cache_revoke_kick_failure_retried_by_reconcile(backend, fake_host):
+    """踢连接失败：吊销仍生效（ACL/PSK 已删），kicked 保持 False，下一轮对账补踢。"""
+    b, cache, calls = backend
+    host, _ = fake_host
+    b.create_target(IQN_UBUNTU, "/srv/x.img", cd=False)
+    cache.apply("worker-01", SECRET, [NQN_UBUNTU], [HOST_NQN])
+    calls.clear()
+    host.kick_error = "kick failed"
+    result = cache.apply("worker-01", None, [NQN_UBUNTU], [HOST_NQN], generation=2)
+    assert result["kicked"] is False
+    assert result["kick_error"] == "kick failed"
+    with open(cache.path, encoding="utf-8") as f:
+        assert json.load(f)["worker-01"]["kicked"] is False
+    host.kick_error = ""
+    assert cache.reconcile() == {"applied": 1, "failed": 0}
+    assert calls.count(("kick", NQN_UBUNTU)) == 1
+    with open(cache.path, encoding="utf-8") as f:
+        assert json.load(f)["worker-01"]["kicked"] is True
+
+
+def test_cache_reissue_then_new_revoke_kicks_again(backend):
+    """重新签发复位围栏状态；下一次吊销（新代次）再次踢连接。"""
+    b, cache, calls = backend
+    b.create_target(IQN_UBUNTU, "/srv/x.img", cd=False)
+    cache.apply("worker-01", SECRET, [NQN_UBUNTU], [HOST_NQN], generation=1)
+    cache.apply("worker-01", None, [NQN_UBUNTU], [HOST_NQN], generation=2)
+    cache.apply("worker-01", SECRET, [NQN_UBUNTU], [HOST_NQN], generation=3)
+    assert calls.count(("kick", NQN_UBUNTU)) == 1
+    cache.apply("worker-01", None, [NQN_UBUNTU], [HOST_NQN], generation=4)
+    assert calls.count(("kick", NQN_UBUNTU)) == 2
+
+
+def test_cache_revoke_kicks_missing_subsystem_as_done(backend):
+    """子系统已删（盘删除后收到吊销）：404 视为已无可踢连接，不阻塞对账。"""
+    b, cache, calls = backend
+    b.create_target(IQN_UBUNTU, "/srv/x.img", cd=False)
+    cache.apply("worker-01", SECRET, [NQN_UBUNTU], [HOST_NQN])
+    b.delete_target(IQN_UBUNTU)
+    result = cache.apply("worker-01", None, [NQN_UBUNTU], [HOST_NQN], generation=2)
+    assert result["kicked"] is True
+    assert ("kick", NQN_UBUNTU) not in calls
+
+
 def test_cache_reconcile_retries(backend, fake_host):
     """reconcile：幂等重放缓存条目（覆盖宿主服务不可达窗口）。"""
     b, cache, calls = backend
