@@ -207,6 +207,7 @@ func RunHostChecks(env HostEnv, root string, role HostRole) HostReport {
 	report.Checks = append(report.Checks, firewallCheck(env))
 	if role == RoleControl || role == RoleAll {
 		report.Checks = append(report.Checks, deploymentChecks(env, root)...)
+		report.Checks = append(report.Checks, tlsSnippetCheck(env))
 		report.Checks = append(report.Checks, credentialChecks(env, root)...)
 	}
 	if role == RoleStorage || role == RoleAll {
@@ -408,7 +409,10 @@ func publicListeners(out string) []string {
 func allowedPorts(role HostRole) map[string]bool {
 	allowed := map[string]bool{"22": true}
 	if role == RoleControl || role == RoleAll {
-		for _, p := range []string{"53", "67", "69", "80", "443"} {
+		// 管理面与安全启动引导面端口可经 compose 环境变量改，默认 443/4443
+		for _, p := range []string{"53", "67", "69", "80",
+			envPort("KURRENT_HTTPS_PORT", "443"),
+			envPort("KURRENT_BOOT_HTTPS_PORT", "4443")} {
 			allowed[p] = true
 		}
 	}
@@ -418,6 +422,15 @@ func allowedPorts(role HostRole) map[string]bool {
 		}
 	}
 	return allowed
+}
+
+// envPort 读取端口环境变量；空值或非数字时回退默认端口。
+func envPort(name, fallback string) string {
+	value := strings.TrimSpace(os.Getenv(name))
+	if _, err := strconv.Atoi(value); err == nil {
+		return value
+	}
+	return fallback
 }
 
 func portHint(port string) string {
@@ -599,6 +612,37 @@ func hasIptablesRule(out string) bool {
 		}
 	}
 	return false
+}
+
+// tlsSnippetCheck 校验 spec.crypto 渲染的 nginx TLS 片段存在且不可被组/其他用户改写；
+// 内容与声明的一致性由控制面 GET /config 判断（这里不重复解析声明）。
+func tlsSnippetCheck(env HostEnv) HostCheck {
+	c := HostCheck{ID: "control.tls-profile", Title: "rendered TLS profile"}
+	if !env.DeploymentChecked || env.Deployment == nil {
+		c.Status = checkSkip
+		c.Detail = "deployment record is not available"
+		return c
+	}
+	dir := filepath.Join(env.Deployment.StateDir, "control-plane", "state", "pki", "nginx")
+	for _, name := range []string{"tls-management.conf", "tls-boot.conf"} {
+		path := filepath.Join(dir, name)
+		fi, err := env.stat(path)
+		if err != nil {
+			c.Status = checkFail
+			c.Detail = "missing " + path
+			c.Hint = "run kurrent init to render spec.crypto"
+			return c
+		}
+		if !fi.Mode().IsRegular() || fi.Mode().Perm()&0o022 != 0 {
+			c.Status = checkFail
+			c.Detail = fmt.Sprintf("%s is not a regular file with safe permissions (mode=%04o)", path, uint32(fi.Mode().Perm()))
+			c.Hint = "run kurrent init to rewrite the rendered TLS snippets"
+			return c
+		}
+	}
+	c.Status = checkOK
+	c.Detail = dir + " (rendered from spec.crypto)"
+	return c
 }
 
 // deploymentChecks 校验状态根与部署记录：状态必须落在仓库之外、目录 0700 且属于
