@@ -98,7 +98,11 @@ title: "API 参考"
 | `DELETE` | `/pki/components/{agent_id}` | 吊销组件证书（可选 `serial`）：写 nodes CRL + reload nginx + 删 bootstrap token（见[身份与 PKI](./identity.md)） |
 | `GET` | `/pki/control` | 列出 control 域证书（控制面客户端，含已吊销/已过期，见[身份与 PKI](./identity.md)） |
 | `DELETE` | `/pki/control/{cn}` | 吊销 control 域证书（可选 `serial`）：写 control CRL（见[身份与 PKI](./identity.md)） |
-| `GET` | `/enroll/crl` | 组件取 nodes + control CRL（组件 mTLS，见[身份与 PKI](./identity.md)） |
+| `GET` | `/pki/authorities` | 列出三类 CA 的活动根与待下线根（见[身份与 PKI](./identity.md)） |
+| `POST` | `/pki/authorities/{kind}/rotate` | 生成新根并设为活动根，原根转为待下线（见[身份与 PKI](./identity.md)） |
+| `PUT` | `/pki/authorities/{kind}/active/{root_id}` | 把待下线根切回活动根（见[身份与 PKI](./identity.md)） |
+| `DELETE` | `/pki/authorities/{kind}/retiring/{root_id}` | 下线待下线根；存在未过期叶证书时拒绝（见[身份与 PKI](./identity.md)） |
+| `GET` | `/enroll/crl` | 组件取 nodes + control CRL 与信任包（组件 mTLS，见[身份与 PKI](./identity.md)） |
 | `POST` | `/enroll` | 组件首次登记：bootstrap token 换取证书与信任锚（见[身份与 PKI](./identity.md)） |
 | `POST` | `/enroll/renew` | 组件证书续签（仅 `component` 主体，见[身份与 PKI](./identity.md)） |
 | `GET` | `/crl/nodes.crl` | 公开只读的 nodes CRL（无认证、仅 GET/HEAD，供被吊销组件启动自检，见[身份与 PKI](./identity.md)） |

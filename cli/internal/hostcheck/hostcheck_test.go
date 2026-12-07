@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"kurrent/cli/internal/deploy"
 	"os"
 	"path/filepath"
 	"strings"
@@ -117,6 +118,35 @@ func TestInferHostRole(t *testing.T) {
 	}
 }
 
+func TestTLSSnippetCheck(t *testing.T) {
+	state := t.TempDir()
+	dir := filepath.Join(state, "control-plane", "state", "pki", "nginx")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	env := HostEnv{
+		DeploymentChecked: true,
+		Deployment:        &deploy.DeploymentRecord{StateDir: state},
+	}
+	if got := tlsSnippetCheck(env); got.Status != checkFail {
+		t.Fatalf("missing snippets: status=%s detail=%s", got.Status, got.Detail)
+	}
+	for _, name := range []string{"tls-management.conf", "tls-boot.conf"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("ssl_protocols TLSv1.3;\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := tlsSnippetCheck(env); got.Status != checkOK {
+		t.Fatalf("present snippets: status=%s detail=%s", got.Status, got.Detail)
+	}
+	if err := os.Chmod(filepath.Join(dir, "tls-management.conf"), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	if got := tlsSnippetCheck(env); got.Status != checkFail {
+		t.Fatalf("writable snippet: status=%s detail=%s", got.Status, got.Detail)
+	}
+}
+
 func TestStorageChecksPass(t *testing.T) {
 	report := RunHostChecks(storageReadyEnv(t), t.TempDir(), RoleStorage)
 	for _, id := range []string{"storage.module.nvmet", "storage.module.nvmet-tcp", "storage.configfs", "storage.tlshd"} {
@@ -189,6 +219,28 @@ func TestListenerRoleMatrix(t *testing.T) {
 	all := RunHostChecks(env, t.TempDir(), RoleAll)
 	if got := statusOf(all, "host.listeners"); got != checkOK {
 		t.Fatalf("all role: listener=%s, 4840/443 must both be allowed", got)
+	}
+}
+
+func TestListenerAllowsBootHTTPSPort(t *testing.T) {
+	env := storageReadyEnv(t)
+	env.lookPath = fakeTools("ss")
+	env.uid = func() int { return 1000 }
+
+	ssOutput := "LISTEN 0 128 0.0.0.0:443 0.0.0.0:*\n" +
+		"LISTEN 0 128 *:4443 *:*\n"
+	env.output = fakeCommands(map[string]string{commandKey("ss", "-H", "-lnt"): ssOutput})
+	if got := statusOf(RunHostChecks(env, t.TempDir(), RoleControl), "host.listeners"); got != checkOK {
+		t.Fatalf("control role: listener=%s, default boot HTTPS port 4443 must be allowed", got)
+	}
+
+	t.Setenv("KURRENT_HTTPS_PORT", "8443")
+	t.Setenv("KURRENT_BOOT_HTTPS_PORT", "9443")
+	ssOutput = "LISTEN 0 128 0.0.0.0:8443 0.0.0.0:*\n" +
+		"LISTEN 0 128 *:9443 *:*\n"
+	env.output = fakeCommands(map[string]string{commandKey("ss", "-H", "-lnt"): ssOutput})
+	if got := statusOf(RunHostChecks(env, t.TempDir(), RoleControl), "host.listeners"); got != checkOK {
+		t.Fatalf("control role: listener=%s, configured HTTPS ports must be allowed", got)
 	}
 }
 

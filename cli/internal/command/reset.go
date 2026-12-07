@@ -1,8 +1,8 @@
-// deployment teardown：卸掉部署，默认保住数据。
+// reset：撤销部署，默认保住数据。
 //
 // 分层顺序：台账检查 → 吊销/删除 Worker（逐项汇总）→ compose down → 可选状态清除。
-// 默认不删除系统盘与状态根；--delete-disks 删除本次台账中的 Worker 盘（母盘不动），
-// --purge-state 删除控制面/节点状态根与用户级凭据快照（可先 --backup）。
+// 默认不删除系统盘与状态根；--purge 删除本次台账中的 Worker 盘（母盘不动）、
+// 控制面/节点状态根与用户级凭据快照（可先 --backup）。
 package command
 
 import (
@@ -20,15 +20,14 @@ import (
 	"time"
 )
 
-var deploymentTeardownSpec = cmdSpec{
-	usage: deploymentTeardownUsage,
+var resetSpec = cmdSpec{
+	usage: resetUsage,
 	flags: []flagSpec{
-		{name: "role", kind: flagString},
 		{name: "dry-run", kind: flagBool},
 		{name: "backup", kind: flagString},
-		{name: "delete-disks", kind: flagBool},
-		{name: "purge-state", kind: flagBool},
+		{name: "purge", kind: flagBool},
 		{name: "force", kind: flagBool},
+		{name: "role", kind: flagString},
 		{name: "dir", kind: flagString},
 		{name: "state-dir", kind: flagString},
 	},
@@ -37,9 +36,9 @@ var deploymentTeardownSpec = cmdSpec{
 
 // 可替换的执行器：单测注入替身，避免真的操作 docker/宿主目录。
 var (
-	teardownComposeDown           = composeDown
-	teardownBackupState           = backupStateRoot
-	teardownRemoveUserCredentials = func() error {
+	resetComposeDown           = composeDown
+	resetBackupState           = backupStateRoot
+	resetRemoveUserCredentials = func() error {
 		if !fsx.FileExists(fsx.UserCredentialsPath()) {
 			return nil
 		}
@@ -47,21 +46,21 @@ var (
 	}
 )
 
-type teardownWorker struct {
+type resetWorker struct {
 	ID    string           `json:"worker_id"`
 	Disks []map[string]any `json:"disks"`
 }
 
-type teardownLedger struct {
+type resetLedger struct {
 	reachable  bool
 	err        error
-	workers    []teardownWorker
+	workers    []resetWorker
 	devices    int
 	components int
 	users      int
 }
 
-type teardownRun struct {
+type resetRun struct {
 	q       deploy.DeployQuery
 	role    string
 	dryRun  bool
@@ -71,49 +70,49 @@ type teardownRun struct {
 	diskDir string
 }
 
-func deploymentTeardown(args []string) {
-	p, help := mustParse(args, deploymentTeardownSpec)
+func resetDeployment(args []string) {
+	p, help := mustParse(args, resetSpec)
 	if help {
 		return
 	}
 	role := p.opt("role", "all")
 	if role != "all" && role != "control" && role != "storage" {
-		cli.UsageError(deploymentTeardownUsage, fmt.Errorf("--role must be all, control or storage: %s", role))
+		cli.UsageError(resetUsage, fmt.Errorf("--role accepts only control, storage, or all (got %q)", role))
 	}
-	purge := p.bool("purge-state")
+	purge := p.bool("purge")
 	backup := strings.TrimSpace(p.opt("backup", ""))
 	if backup != "" && !purge {
-		cli.UsageError(deploymentTeardownUsage, fmt.Errorf("--backup requires --purge-state"))
+		cli.UsageError(resetUsage, fmt.Errorf("--backup requires --purge"))
 	}
 	q, err := deploy.ResolveDeployment(p.opt("dir", ""), p.opt("state-dir", ""))
 	if err != nil {
 		cli.Fatal("%v", err)
 	}
-	run := &teardownRun{
+	run := &resetRun{
 		q:       q,
 		role:    role,
 		dryRun:  p.bool("dry-run"),
-		agentID: teardownAgentID(q),
-		backend: teardownBackend(q),
-		diskDir: teardownDiskDir(q),
+		agentID: resetAgentID(q),
+		backend: resetBackend(q),
+		diskDir: resetDiskDir(q),
 	}
-	prefix := "teardown"
+	prefix := "reset"
 	if run.dryRun {
-		prefix = "teardown (dry-run)"
+		prefix = "reset (dry-run)"
 	}
 	fmt.Printf("%s: role=%s state=%s repo=%s\n", prefix, role, q.StateDir, q.RepoRoot)
 
 	ledger := run.ledger()
 	run.checkLedger(ledger, p.bool("force"))
 	if run.dryRun {
-		run.plan(ledger, purge, backup, p.bool("delete-disks"))
+		run.plan(ledger, purge, backup, purge)
 		return
 	}
 
 	if run.role == "control" {
-		fmt.Println("workers: not removed (--role control); Worker and agent entries stay")
+		fmt.Println("workers: not removed (role=control); Worker and agent entries stay")
 	} else {
-		run.removeWorkers(ledger, p.bool("delete-disks"))
+		run.removeWorkers(ledger, purge)
 	}
 	if run.role == "all" || run.role == "storage" {
 		run.unregisterAgent(ledger)
@@ -123,12 +122,12 @@ func deploymentTeardown(args []string) {
 		run.purge(backup)
 	}
 	if run.failed > 0 {
-		cli.Fatal("teardown completed with %d failed step(s)", run.failed)
+		cli.Fatal("reset completed with %d failed step(s)", run.failed)
 	}
-	fmt.Println("teardown: done")
+	fmt.Println("reset: done")
 }
 
-func teardownAgentID(q deploy.DeployQuery) string {
+func resetAgentID(q deploy.DeployQuery) string {
 	id, ok, err := readNodeID(filepath.Join(q.Storager("").State, "agent.id"))
 	if err != nil || !ok {
 		return ""
@@ -136,7 +135,7 @@ func teardownAgentID(q deploy.DeployQuery) string {
 	return id
 }
 
-func teardownBackend(q deploy.DeployQuery) string {
+func resetBackend(q deploy.DeployQuery) string {
 	path := filepath.Join(q.RepoRoot, "storager", "kurrent.yaml")
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -149,7 +148,7 @@ func teardownBackend(q deploy.DeployQuery) string {
 	return backend
 }
 
-func teardownDiskDir(q deploy.DeployQuery) string {
+func resetDiskDir(q deploy.DeployQuery) string {
 	data, err := os.ReadFile(filepath.Join(q.RepoRoot, "storager", "kurrent.yaml"))
 	if err != nil {
 		return ""
@@ -157,8 +156,8 @@ func teardownDiskDir(q deploy.DeployQuery) string {
 	return strings.TrimSpace(nodeValueFromYAML(data, "spec", "agent", "diskDir"))
 }
 
-func (r *teardownRun) ledger() teardownLedger {
-	l := teardownLedger{}
+func (r *resetRun) ledger() resetLedger {
+	l := resetLedger{}
 	status, data, err := cpapi.Try("GET", "/workers", nil)
 	if err != nil || status >= 400 {
 		l.err = err
@@ -197,7 +196,7 @@ func (r *teardownRun) ledger() teardownLedger {
 	return l
 }
 
-func (r *teardownRun) checkLedger(l teardownLedger, force bool) {
+func (r *resetRun) checkLedger(l resetLedger, force bool) {
 	if l.reachable {
 		workers := len(r.selectedWorkers(l))
 		total := workers + l.devices + l.components + l.users
@@ -215,7 +214,7 @@ func (r *teardownRun) checkLedger(l teardownLedger, force bool) {
 				fmt.Printf("ledger: non-empty; a real run requires --force\n")
 				return
 			}
-			cli.Fatal("ledger is not empty (%d item(s)); pass --force to tear down anyway", total)
+			cli.Fatal("ledger is not empty (%d item(s)); pass --force to reset anyway", total)
 		}
 		return
 	}
@@ -230,7 +229,7 @@ func (r *teardownRun) checkLedger(l teardownLedger, force bool) {
 	}
 }
 
-func (r *teardownRun) stateExists() bool {
+func (r *resetRun) stateExists() bool {
 	record := deploy.DeploymentRecordPath(r.q.StateDir)
 	if record != "" && fsx.FileExists(record) {
 		return true
@@ -241,11 +240,11 @@ func (r *teardownRun) stateExists() bool {
 	return dirExists(r.q.ControlPlane().Root)
 }
 
-func (r *teardownRun) selectedWorkers(l teardownLedger) []teardownWorker {
+func (r *resetRun) selectedWorkers(l resetLedger) []resetWorker {
 	if r.role != "storage" {
 		return l.workers
 	}
-	selected := make([]teardownWorker, 0, len(l.workers))
+	selected := make([]resetWorker, 0, len(l.workers))
 	for _, w := range l.workers {
 		if len(w.Disks) == 0 || r.agentID == "" {
 			continue
@@ -264,9 +263,9 @@ func (r *teardownRun) selectedWorkers(l teardownLedger) []teardownWorker {
 	return selected
 }
 
-func (r *teardownRun) plan(l teardownLedger, purge bool, backup string, deleteDisks bool) {
+func (r *resetRun) plan(l resetLedger, purge bool, backup string, deleteDisks bool) {
 	if r.role == "control" {
-		fmt.Println("plan: keep Worker and agent entries (--role control)")
+		fmt.Println("plan: keep Worker and agent entries (role control)")
 	} else {
 		workers := r.selectedWorkers(l)
 		fmt.Printf("plan: remove %d worker(s) via the control plane\n", len(workers))
@@ -304,11 +303,11 @@ func (r *teardownRun) plan(l teardownLedger, purge bool, backup string, deleteDi
 			fmt.Println("plan: remove the user-level credential snapshot (~/.kurrent)")
 		}
 	} else {
-		fmt.Printf("plan: keep state root %s (pass --purge-state to remove)\n", r.q.StateDir)
+		fmt.Printf("plan: keep state root %s (pass --purge to remove)\n", r.q.StateDir)
 	}
 }
 
-func (r *teardownRun) removeWorkers(l teardownLedger, deleteDisks bool) {
+func (r *resetRun) removeWorkers(l resetLedger, deleteDisks bool) {
 	if !l.reachable {
 		if r.stateExists() {
 			fmt.Println("workers: skipped: control plane unreachable, worker targets were not removed")
@@ -347,7 +346,7 @@ func (r *teardownRun) removeWorkers(l teardownLedger, deleteDisks bool) {
 	}
 }
 
-func (r *teardownRun) unregisterAgent(l teardownLedger) {
+func (r *resetRun) unregisterAgent(l resetLedger) {
 	if !l.reachable || r.agentID == "" {
 		return
 	}
@@ -366,10 +365,10 @@ func (r *teardownRun) unregisterAgent(l teardownLedger) {
 	fmt.Printf("agents: unregistered %s\n", r.agentID)
 }
 
-func (r *teardownRun) compose() {
+func (r *resetRun) compose() {
 	if r.role == "all" || r.role == "control" {
 		if f := r.controlComposeFile(); f != "" {
-			if err := teardownComposeDown(r.q.RepoRoot, f, r.q.Project(), r.q.ComposeEnv()); err != nil {
+			if err := resetComposeDown(r.q.RepoRoot, f, r.q.Project(), r.q.ComposeEnv()); err != nil {
 				fmt.Printf("compose: control failed: %v\n", err)
 				r.failed++
 			} else {
@@ -390,7 +389,7 @@ func (r *teardownRun) compose() {
 				diskDir = "/nonexistent/kurrent-disks"
 			}
 			env := r.q.NodeComposeEnv(agentID, diskDir, r.q.Storager(agentID).CPCA)
-			if err := teardownComposeDown(r.q.RepoRoot, f, r.q.StorageProject(), env); err != nil {
+			if err := resetComposeDown(r.q.RepoRoot, f, r.q.StorageProject(), env); err != nil {
 				fmt.Printf("compose: storage failed: %v\n", err)
 				r.failed++
 			} else {
@@ -402,7 +401,7 @@ func (r *teardownRun) compose() {
 	}
 }
 
-func (r *teardownRun) controlComposeFile() string {
+func (r *resetRun) controlComposeFile() string {
 	path := filepath.Join(r.q.RepoRoot, "docker-compose.yml")
 	if !fsx.FileExists(path) {
 		return ""
@@ -410,7 +409,7 @@ func (r *teardownRun) controlComposeFile() string {
 	return path
 }
 
-func (r *teardownRun) storageComposeFile() string {
+func (r *resetRun) storageComposeFile() string {
 	dir := "nvmeof"
 	if r.backend == "iscsi" {
 		dir = "iscsi"
@@ -422,7 +421,7 @@ func (r *teardownRun) storageComposeFile() string {
 	return path
 }
 
-func (r *teardownRun) purgePaths() []string {
+func (r *resetRun) purgePaths() []string {
 	paths := []string{}
 	if r.role == "all" || r.role == "control" {
 		paths = append(paths, r.q.ControlPlane().Root,
@@ -434,14 +433,14 @@ func (r *teardownRun) purgePaths() []string {
 	return paths
 }
 
-func (r *teardownRun) purge(backup string) {
+func (r *resetRun) purge(backup string) {
 	if filepath.Clean(r.q.StateDir) == string(filepath.Separator) {
 		fmt.Println("state: refused to purge the filesystem root")
 		r.failed++
 		return
 	}
 	for _, path := range r.purgePaths() {
-		if path != "" && !teardownPathWithin(path, r.q.StateDir) {
+		if path != "" && !resetPathWithin(path, r.q.StateDir) {
 			fmt.Printf("state: refused path outside the state root: %s\n", path)
 			r.failed++
 			return
@@ -454,12 +453,12 @@ func (r *teardownRun) purge(backup string) {
 			r.failed++
 			return
 		}
-		if teardownPathWithin(abs, r.q.StateDir) {
+		if resetPathWithin(abs, r.q.StateDir) {
 			fmt.Printf("state: backup path %s is inside the state root and would be deleted with it\n", abs)
 			r.failed++
 			return
 		}
-		if err := teardownBackupState(r.q.StateDir, backup); err != nil {
+		if err := resetBackupState(r.q.StateDir, backup); err != nil {
 			fmt.Printf("state: backup failed: %v (state was not removed)\n", err)
 			r.failed++
 			return
@@ -482,7 +481,7 @@ func (r *teardownRun) purge(backup string) {
 		fmt.Printf("state: removed %s\n", path)
 	}
 	if r.role != "storage" {
-		if err := teardownRemoveUserCredentials(); err != nil {
+		if err := resetRemoveUserCredentials(); err != nil {
 			fmt.Printf("state: user credentials failed: %v\n", err)
 			r.failed++
 		} else {
@@ -498,8 +497,8 @@ func (r *teardownRun) purge(backup string) {
 	}
 }
 
-// teardownPathWithin 校验删除目标位于状态根内（防 --state-dir 误配指向他处）。
-func teardownPathWithin(path, base string) bool {
+// resetPathWithin 校验删除目标位于状态根内（防 --state-dir 误配指向他处）。
+func resetPathWithin(path, base string) bool {
 	rel, err := filepath.Rel(filepath.Clean(base), filepath.Clean(path))
 	if err != nil {
 		return false

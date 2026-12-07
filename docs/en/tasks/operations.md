@@ -154,13 +154,12 @@ Before rebinding, confirm that the target Worker's system disks already have usa
 
 ## Tearing Down a Deployment
 
-`kurrent deployment teardown` removes the local deployment in layers and keeps data by default:
+`kurrent reset` removes the local deployment in layers and keeps data by default:
 
 - By default it removes the Worker targets in the control-plane ledger, the Agent registration, and the compose projects (`down -v`); system disks and the state root stay.
-- `--delete-disks` deletes the system disks of the removed Workers; master images are never deleted. If a target node is unreachable, that step fails and is counted in the summary instead of being skipped silently.
-- `--purge-state` removes the state root for the selected role (control: `control-plane/` and `deployment.yaml`; storage: `storager/`) and the user-level credential snapshot `~/.kurrent`; `--backup PATH` archives the state root first, and a failed backup leaves the state in place.
+- `--purge` deletes the system disks of the removed Workers (master images are never deleted; if a target node is unreachable, that step fails and is counted in the summary instead of being skipped silently) and removes the state root for the selected role (control: `control-plane/` and `deployment.yaml`; storage: `storager/`) plus the user-level credential snapshot `~/.kurrent`; `--backup PATH` archives the state root first, and a failed backup leaves the state in place.
+- `--role control|storage|all` selects the scope (default: all); `storage` handles only Workers whose system disks all live on this node's Agent, and `control` leaves the Worker and Agent entries in place.
 - `--force` is required when the ledger is not empty, or when the control plane is unreachable but local state exists.
-- `--role all|control|storage` limits the scope; `storage` handles only Workers whose system disks all live on this node's Agent, and `control` leaves the Worker and Agent entries in place.
 - `--dry-run` prints the plan without control-plane writes or local changes.
 - A failed layer does not stop the following layers; failures are summarized and the exit code is 1 if any step failed. Absent objects count as already removed, so the command can be rerun; when the control plane is stopped and the state root remains, a rerun needs `--force`.
 

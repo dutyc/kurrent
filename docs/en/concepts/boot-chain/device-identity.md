@@ -46,7 +46,8 @@ The first baseline is only as trustworthy as the provisioning environment: if th
 | `window_closed` | The registration window is closed or the quota is used up | Registration |
 | `ak_mismatch` | A known device reports a different AK | Claim |
 | `ak_unregistered` | The ledger has no AK to verify against | `/boot-vars` |
-| `quote_invalid` | The quote is missing, malformed or has a bad signature | `/boot-vars` |
+| `quote_invalid` | The quote is missing, malformed or has a bad signature; a v2 envelope has an unknown version or is mixed with v1 fields | `/boot-vars` |
+| `algorithm_unsupported` | The v2 envelope's signature algorithm does not match the AK type | `/boot-vars` |
 | `nonce_invalid` | The nonce is expired, already used, or bound to another MAC | `/boot-vars` |
 | `pcr_mismatch` | The PCR digest differs from the platform baseline | `/boot-vars` (pending kept) |
 | `missing_mac` | A request without a MAC under enforcement | `/boot-vars` |

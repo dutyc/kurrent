@@ -4,6 +4,8 @@
 boot-vars 携带 quote 验签放行。强制开关开启后未登记 AK 的设备拒绝下发。
 """
 
+import json
+
 import pytest
 
 from control_plane.app.core.config import settings
@@ -54,8 +56,19 @@ def _quote(tpm_identity, nonce: str) -> dict:
     return {"quote": signed["quote"], "quote_sig": signed["quote_sig"]}
 
 
+def _envelope(tpm_identity, nonce: str) -> dict:
+    signed = tpm_identity["quote"](nonce)
+    return {
+        "version": 2,
+        "ak": {"type": tpm_identity["ak_type"], "public": tpm_identity["ak_public"]},
+        "signature": {"alg": "ecdsa-sha256-p256", "value": signed["quote_sig"]},
+        "quote": signed["quote"],
+        "pcr": {"bank": "sha256", "selection": [0, 2, 4, 7]},
+    }
+
+
 def _boot_vars(client, *, mac=None, hostname=None, nonce=None, quote=None,
-               quote_sig=None, format_="ipxe"):
+               quote_sig=None, attestation=None, format_="ipxe"):
     params = {"format": format_}
     if mac:
         params["mac"] = mac
@@ -67,6 +80,9 @@ def _boot_vars(client, *, mac=None, hostname=None, nonce=None, quote=None,
         params["quote"] = quote
     if quote_sig:
         params["quote_sig"] = quote_sig
+    if attestation is not None:
+        params["attestation"] = (json.dumps(attestation)
+                                 if isinstance(attestation, dict) else attestation)
     return client.get("/boot-vars", params=params)
 
 
@@ -151,6 +167,72 @@ class TestAttestationChain:
         ops = client.get("/operations", params={"mac": MAC_A}, headers=auth_headers).json()["entries"]
         assert any(e["op"] == "boot_vars.credential" and e["status"] == "rejected"
                    and e.get("reason") == "nonce_invalid" for e in ops)
+
+    def test_v2_envelope_allows_and_records(self, client, auth_headers, tpm_identity):
+        hostname = _claim_and_bind(client, auth_headers, tpm_identity)
+        nonce = _challenge(client)
+        res = _boot_vars(client, mac=MAC_A, hostname=hostname, nonce=nonce,
+                         attestation=_envelope(tpm_identity, nonce))
+        assert "set menu-default reboot" in res.text
+        dev = client.get(f"/devices/{MAC_A}", headers=auth_headers).json()
+        assert dev["attestation"]["state"] == "proven"
+        assert dev["attestation"]["version"] == 2
+        assert dev["attestation"]["algorithm"] == "ecdsa-sha256-p256"
+        ops = client.get("/operations", params={"mac": MAC_A}, headers=auth_headers).json()["entries"]
+        entry = next(e for e in ops if e["op"] == "device.attest" and e["status"] == "ok")
+        assert entry["version"] == 2
+        assert entry["alg"] == "ecdsa-sha256-p256"
+
+    def test_v1_records_version_one(self, client, auth_headers, tpm_identity):
+        hostname = _claim_and_bind(client, auth_headers, tpm_identity)
+        nonce = _challenge(client)
+        res = _boot_vars(client, mac=MAC_A, hostname=hostname, nonce=nonce,
+                         **_quote(tpm_identity, nonce))
+        assert "set menu-default reboot" in res.text
+        dev = client.get(f"/devices/{MAC_A}", headers=auth_headers).json()
+        assert dev["attestation"]["version"] == 1
+        assert dev["attestation"]["algorithm"] == "ecdsa-sha256-p256"
+
+    def test_v2_algorithm_mismatch_rejected_without_consuming_nonce(
+            self, client, auth_headers, tpm_identity):
+        hostname = _claim_and_bind(client, auth_headers, tpm_identity)
+        nonce = _challenge(client)
+        envelope = _envelope(tpm_identity, nonce)
+        envelope["signature"]["alg"] = "rsassa-pkcs1v15-sha256-2048"
+        res = _boot_vars(client, mac=MAC_A, hostname=hostname, nonce=nonce,
+                         attestation=envelope)
+        assert EMPTY_SCRIPT in res.text
+        ops = client.get("/operations", params={"mac": MAC_A}, headers=auth_headers).json()["entries"]
+        assert any(e["op"] == "boot_vars.credential" and e["status"] == "rejected"
+                   and e.get("reason") == "algorithm_unsupported" for e in ops)
+        res = _boot_vars(client, mac=MAC_A, hostname=hostname, nonce=nonce,
+                         attestation=_envelope(tpm_identity, nonce))
+        assert "set menu-default reboot" in res.text
+
+    def test_v2_unknown_version_rejected_without_consuming_nonce(
+            self, client, auth_headers, tpm_identity):
+        hostname = _claim_and_bind(client, auth_headers, tpm_identity)
+        nonce = _challenge(client)
+        envelope = _envelope(tpm_identity, nonce)
+        envelope["version"] = 3
+        res = _boot_vars(client, mac=MAC_A, hostname=hostname, nonce=nonce,
+                         attestation=envelope)
+        assert EMPTY_SCRIPT in res.text
+        ops = client.get("/operations", params={"mac": MAC_A}, headers=auth_headers).json()["entries"]
+        assert any(e["op"] == "boot_vars.credential" and e["status"] == "rejected"
+                   and e.get("reason") == "quote_invalid" for e in ops)
+        res = _boot_vars(client, mac=MAC_A, hostname=hostname, nonce=nonce,
+                         attestation=_envelope(tpm_identity, nonce))
+        assert "set menu-default reboot" in res.text
+
+    def test_v2_mixed_with_v1_fields_rejected(self, client, auth_headers, tpm_identity):
+        hostname = _claim_and_bind(client, auth_headers, tpm_identity)
+        nonce = _challenge(client)
+        signed = _quote(tpm_identity, nonce)
+        res = _boot_vars(client, mac=MAC_A, hostname=hostname, nonce=nonce,
+                         quote=signed["quote"], quote_sig=signed["quote_sig"],
+                         attestation=_envelope(tpm_identity, nonce))
+        assert EMPTY_SCRIPT in res.text
 
 
 class TestEnforcement:

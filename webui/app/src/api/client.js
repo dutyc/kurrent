@@ -244,6 +244,28 @@ export function revokeComponentCert(agentId, reason = 'unspecified') {
   })
 }
 
+export function getCaAuthorities() {
+  return request('/pki/authorities')
+}
+
+export function rotateCaAuthority(kind) {
+  return request(`/pki/authorities/${encodeURIComponent(kind)}/rotate`, { method: 'POST' })
+}
+
+export function activateCaAuthority(kind, rootId) {
+  return request(
+    `/pki/authorities/${encodeURIComponent(kind)}/active/${encodeURIComponent(rootId)}`,
+    { method: 'PUT' }
+  )
+}
+
+export function decommissionCaAuthority(kind, rootId) {
+  return request(
+    `/pki/authorities/${encodeURIComponent(kind)}/retiring/${encodeURIComponent(rootId)}`,
+    { method: 'DELETE' }
+  )
+}
+
 // ===== Sessions（服务端会话登记） =====
 export function getSessions() {
   // {session_id, user, groups, created_at, last_seen, expires_at, cert_fp}

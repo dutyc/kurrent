@@ -94,7 +94,11 @@ It does not configure storage backends directly or host boot static files: `menu
 | `DELETE` | `/pki/components/{agent_id}` | Revoke component certificates (optional `serial`): write the nodes CRL + reload nginx + delete bootstrap tokens (see [Identity and PKI](./identity.md)) |
 | `GET` | `/pki/control` | List control-domain certificates (control-plane clients, revoked/expired included, see [Identity and PKI](./identity.md)) |
 | `DELETE` | `/pki/control/{cn}` | Revoke a control-domain certificate (optional `serial`): write the control CRL (see [Identity and PKI](./identity.md)) |
-| `GET` | `/enroll/crl` | Fetch the nodes + control CRLs as a component (component mTLS, see [Identity and PKI](./identity.md)) |
+| `GET` | `/pki/authorities` | List the active and retiring roots of all three CAs (see [Identity and PKI](./identity.md)) |
+| `POST` | `/pki/authorities/{kind}/rotate` | Generate a new root as active; the previous root becomes retiring (see [Identity and PKI](./identity.md)) |
+| `PUT` | `/pki/authorities/{kind}/active/{root_id}` | Switch a retiring root back to active (see [Identity and PKI](./identity.md)) |
+| `DELETE` | `/pki/authorities/{kind}/retiring/{root_id}` | Decommission a retiring root; rejected while unexpired leaf certificates remain (see [Identity and PKI](./identity.md)) |
+| `GET` | `/enroll/crl` | Fetch the nodes + control CRLs and trust bundles as a component (component mTLS, see [Identity and PKI](./identity.md)) |
 | `POST` | `/enroll` | First-time component enrollment: exchange a bootstrap token for certificates and trust anchors (see [Identity and PKI](./identity.md)) |
 | `POST` | `/enroll/renew` | Renew component certificates (`component` principal only, see [Identity and PKI](./identity.md)) |
 | `GET` | `/crl/nodes.crl` | Public read-only nodes CRL (unauthenticated, GET/HEAD only, for revoked-component startup self-check; see [Identity and PKI](./identity.md)) |

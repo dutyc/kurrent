@@ -1,25 +1,28 @@
 import datetime as _dt
 import http.client
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 import ssl
 from typing import Any
 from urllib.parse import urlencode, urlsplit
 
-from cryptography import x509
-
 from ..core.config import settings
 from ..pki.common import COMPONENT_PREFIX
+from ..pki.registries import load_pem_crls
 
 
 def _check_crl(path: Path) -> None:
-    """出站前确认 nodes CRL 存在且未过期：缺失/过期时 fail-closed，不降级。"""
+    """出站前确认 nodes CRL 包存在且每张都未过期：缺失/过期时 fail-closed。"""
     try:
-        crl = x509.load_pem_x509_crl(path.read_bytes())
+        crls = load_pem_crls(path.read_bytes())
     except (OSError, ValueError) as exc:
         raise AgentAPIError("-", 503, f"nodes CRL unavailable: {path}") from exc
-    if _dt.datetime.now(_dt.timezone.utc) >= crl.next_update_utc:
+    if not crls:
+        raise AgentAPIError("-", 503, f"nodes CRL bundle is empty: {path}")
+    now = _dt.datetime.now(_dt.timezone.utc)
+    if any(crl.next_update_utc <= now for crl in crls):
         raise AgentAPIError("-", 503, f"nodes CRL expired: {path}")
 
 
@@ -39,10 +42,11 @@ class _AgentHTTPSConnection(http.client.HTTPSConnection):
     """
 
     def __init__(self, host: str, port: int, *, context: ssl.SSLContext,
-                 timeout: float, agent_id: str):
+                 timeout: float, agent_id: str, pin_identity: bool = True):
         super().__init__(host, port, context=context, timeout=timeout)
         self.agent_id = agent_id
-        self.expected_cn = f"{COMPONENT_PREFIX['agent']}-{agent_id}"
+        self.expected_cn = (f"{COMPONENT_PREFIX['agent']}-{agent_id}"
+                            if pin_identity else None)
 
     def connect(self) -> None:
         super().connect()
@@ -52,10 +56,21 @@ class _AgentHTTPSConnection(http.client.HTTPSConnection):
             raise AgentAPIError(self.agent_id, 503, "agent TLS session missing")
         cn = next((value for rdn in peer.get("subject", ())
                    for key, value in rdn if key == "commonName"), "")
-        if cn != self.expected_cn:
+        problem = _agent_cn_error(cn, self.expected_cn)
+        if problem:
             self.close()
-            raise AgentAPIError(self.agent_id, 502,
-                                f"agent certificate cn mismatch: {cn!r} != {self.expected_cn!r}")
+            raise AgentAPIError(self.agent_id, 502, problem)
+
+
+def _agent_cn_error(cn: str, expected_cn: str | None) -> str | None:
+    """校验对端 CN：给定 agent_id 时精确匹配；未给定时仍须是 agent-<12hex>。"""
+    if expected_cn is None:
+        if re.fullmatch(rf"{COMPONENT_PREFIX['agent']}-[0-9a-f]{{12}}", cn):
+            return None
+        return f"not an agent certificate: {cn!r}"
+    if cn != expected_cn:
+        return f"agent certificate cn mismatch: {cn!r} != {expected_cn!r}"
+    return None
 
 
 @dataclass(frozen=True)
@@ -92,11 +107,13 @@ class AgentClient:
     def __init__(self, agent: AgentConfig, timeout: float, *,
                  ca_cert: Path | None = None,
                  client_cert: Path | None = None,
-                 client_key: Path | None = None):
+                 client_key: Path | None = None,
+                 pin_identity: bool = True):
         self.agent = agent
         self.timeout = timeout
+        self.pin_identity = pin_identity
         comp_dir = settings.pki_dir / "components" / settings.control_plane_component
-        self.ca_cert = ca_cert or settings.pki_dir / "ca" / "nodes" / "ca.crt"
+        self.ca_cert = ca_cert or settings.pki_dir / "nginx" / "trust-nodes.pem"
         self.crl = settings.pki_dir / "nginx" / "nodes.crl"
         self.client_cert = client_cert or comp_dir / "client.crt"
         self.client_key = client_key or comp_dir / "client.key"
@@ -195,7 +212,8 @@ class AgentClient:
         conn = _AgentHTTPSConnection(url.hostname, url.port or 443,
                                      context=self._tls_context,
                                      timeout=self.timeout,
-                                     agent_id=self.agent.id)
+                                     agent_id=self.agent.id,
+                                     pin_identity=self.pin_identity)
         try:
             conn.request(method, target, body=data, headers=headers)
             response = conn.getresponse()

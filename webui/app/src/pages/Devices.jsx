@@ -1499,6 +1499,14 @@ export default function Devices() {
                           {shortHex(d.identity.ak_name, 14, 8)}
                         </span>
                       </div>
+                      {d.attestation?.version ? (
+                        <div className="devices-detail-item">
+                          <span className="dd-label">{t('devices.attest.format')}</span>
+                          <span className="td-mono">
+                            v{d.attestation.version} · {d.attestation.algorithm || '—'}
+                          </span>
+                        </div>
+                      ) : null}
                       <div className="devices-detail-item">
                         <span className="dd-label">{t('devices.attest.lastAttest')}</span>
                         <span>{fmtTime(d.attestation?.last_at)}</span>

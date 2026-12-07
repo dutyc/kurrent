@@ -15,7 +15,7 @@ from typing import Any
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from cryptography.hazmat.primitives.serialization import load_der_public_key
 
-from .attestation import AK_TYPES, AK_TYPE_ECC_P256, AK_TYPE_RSA2048, AK_UNREGISTERED, NONCE_INVALID, PCR_MISMATCH, PCR_SELECTION, QUOTE_INVALID, QuoteError, baseline_matches, verify_quote
+from .attestation import AK_TYPES, AK_TYPE_ECC_P256, AK_TYPE_RSA2048, AK_UNREGISTERED, ENVELOPE_VERSION, NONCE_INVALID, PCR_MISMATCH, PCR_SELECTION, QUOTE_INVALID, SIGNATURE_ALGORITHMS, QuoteError, baseline_matches, parse_envelope, verify_quote
 from ..core.config import CHALLENGE_NONCE_TTL_SECONDS
 from ..core.ops import record
 from ..storage import devices as devices_repo
@@ -268,8 +268,13 @@ def parse_ak_name(value: str | None) -> str | None:
 
 def _commit_attestation(mac: str, state: str, reason: str | None,
                         digest: str | None = None,
-                        pending_digest: str | None = None) -> None:
-    """写回证明状态；首次通过时记录 PCR 基线，基线不符时留下待批摘要。"""
+                        pending_digest: str | None = None,
+                        *, version: int | None = None,
+                        alg: str | None = None) -> None:
+    """写回证明状态；首次通过时记录 PCR 基线，基线不符时留下待批摘要。
+
+    version/alg 在证明编码解析后写入（v1 记为 1），便于按版本与算法统计迁移进度。
+    """
     now = now_iso()
     with tx() as conn:
         device = devices_repo.get(mac, conn)
@@ -282,6 +287,10 @@ def _commit_attestation(mac: str, state: str, reason: str | None,
         }
         if pending_digest:
             attestation["pending_digest"] = pending_digest
+        if version is not None:
+            attestation["version"] = version
+        if alg is not None:
+            attestation["algorithm"] = alg
         device["attestation"] = attestation
         if digest:
             device["pcr_baseline"] = {
@@ -290,8 +299,15 @@ def _commit_attestation(mac: str, state: str, reason: str | None,
                 "recorded_at": now,
             }
         devices_repo.upsert(device, conn)
+    extra = {}
+    if reason:
+        extra["reason"] = reason
+    if version is not None:
+        extra["version"] = version
+    if alg is not None:
+        extra["alg"] = alg
     record("device.attest", "ok" if state == "proven" else "failed",
-           mac=mac, state=state, **({"reason": reason} if reason else {}))
+           mac=mac, state=state, **extra)
 
 
 def verify_attestation(
@@ -300,12 +316,17 @@ def verify_attestation(
     quote: str | None,
     quote_sig: str | None,
     worker_id: str,
+    attestation: str | None = None,
 ) -> tuple[bool, bool]:
     """TPM quote 验证：结构、签名、nonce 绑定、PCR 基线。
 
+    证明可走两条入口：v1 四字段（quote/quote_sig + 台账 AK），或 v2 信封
+    （attestation=JSON，显式 version/ak/signature.alg/quote/pcr）。v2 的 AK 声明
+    必须与台账一致，不做自报身份；两种入口共用同一套验签与基线逻辑。
+
     返回 (allowed, verified)：
-    - allowed=False：拒绝下发引导变量。强制开启（默认）时无 mac / 无 AK / 无 quote 一律拒绝；
-      重放、签名错误、PCR 不符在任何模式下都拒绝。
+    - allowed=False：拒绝下发引导变量。强制开启（默认）时无 mac / 无 AK / 无 proof 一律拒绝；
+      重放、签名错误、算法不支持、PCR 不符在任何模式下都拒绝。
     - verified=True：AK 在册、nonce 一次性、quote 签名有效且 PCR 与基线一致。
       只有该状态允许注入 NVMe-oF 凭据。
 
@@ -331,25 +352,55 @@ def verify_attestation(
             return False, False
         return True, False
 
-    if not nonce or not quote or not quote_sig:
+    version: int | None = None
+    alg: str | None = None
+    proof_missing = False
+    if attestation is not None:
+        if quote is not None or quote_sig is not None:
+            record("boot_vars.credential", "rejected", mac=normalized, worker_id=worker_id,
+                   reason=QUOTE_INVALID)
+            _commit_attestation(normalized, "unproven", QUOTE_INVALID)
+            return False, False
+        if not nonce:
+            proof_missing = True
+        else:
+            try:
+                envelope = parse_envelope(attestation, ak_public, ak_type)
+            except QuoteError as exc:
+                record("boot_vars.credential", "rejected", mac=normalized, worker_id=worker_id,
+                       reason=exc.reason)
+                _commit_attestation(normalized, "unproven", exc.reason)
+                return False, False
+            quote = envelope["quote"]
+            quote_sig = envelope["signature"]
+            version = ENVELOPE_VERSION
+            alg = envelope["alg"]
+    elif not nonce or not quote or not quote_sig:
+        proof_missing = True
+
+    if proof_missing:
         if enforcement_enabled():
             record("boot_vars.credential", "rejected", mac=normalized, worker_id=worker_id,
                    reason=QUOTE_INVALID)
             return False, False
         return True, False
 
+    if version is None:
+        version = 1
+        alg = SIGNATURE_ALGORITHMS.get(ak_type)
+
     try:
         result = verify_quote(ak_public, ak_type, quote, quote_sig, nonce)
     except QuoteError as exc:
         record("boot_vars.credential", "rejected", mac=normalized, worker_id=worker_id,
                reason=exc.reason)
-        _commit_attestation(normalized, "unproven", exc.reason)
+        _commit_attestation(normalized, "unproven", exc.reason, version=version, alg=alg)
         return False, False
 
     if not consume_nonce(normalized, nonce):
         record("boot_vars.credential", "rejected", mac=normalized, worker_id=worker_id,
                reason=NONCE_INVALID)
-        _commit_attestation(normalized, "unproven", NONCE_INVALID)
+        _commit_attestation(normalized, "unproven", NONCE_INVALID, version=version, alg=alg)
         return False, False
 
     baseline = ((device or {}).get("pcr_baseline") or {}).get("digest_sha256")
@@ -358,11 +409,13 @@ def verify_attestation(
             record("boot_vars.credential", "rejected", mac=normalized, worker_id=worker_id,
                    reason=PCR_MISMATCH)
             _commit_attestation(normalized, "mismatch", PCR_MISMATCH,
-                                pending_digest=result["pcr_digest"])
+                                pending_digest=result["pcr_digest"],
+                                version=version, alg=alg)
             return False, False
-        _commit_attestation(normalized, "proven", None)
+        _commit_attestation(normalized, "proven", None, version=version, alg=alg)
     else:
-        _commit_attestation(normalized, "proven", None, digest=result["pcr_digest"])
+        _commit_attestation(normalized, "proven", None, digest=result["pcr_digest"],
+                            version=version, alg=alg)
     return True, True
 
 

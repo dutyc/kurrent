@@ -175,6 +175,38 @@
   text-align: right;
 }
 
+.ca-roots {
+  border: 1px solid var(--border);
+  padding: 12px 14px 4px;
+}
+
+.ca-root-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.ca-root-kind {
+  color: var(--gray-600);
+}
+
+.ca-root-id {
+  font-family: var(--font-mono, monospace);
+  color: var(--gray-800);
+}
+
+.ca-root-meta {
+  font-size: 11px;
+  color: var(--gray-400);
+}
+
+.ca-root-spacer {
+  margin-left: auto;
+}
+
 /* ===== 表格 ===== */
 .ident-table {
   border: 1px solid var(--border);

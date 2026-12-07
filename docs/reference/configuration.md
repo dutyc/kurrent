@@ -100,6 +100,23 @@ SAN 或天数变化默认只报告漂移；`rotateOnChange: true` 才会自动�
 | `rotationHours` | `24` | 0–8760 | DHHC-1 定期轮换周期（小时）；`0` 关闭 |
 | `reconcileIntervalSeconds` | `60` | 0–86400 | 凭据推送对账周期；`0` 关闭 |
 
+### `spec.crypto`
+
+算法允许集与 TLS 策略；默认值等于既有行为。管理面 443 与引导面 4443 分档；签名策略约束 CA 生成与叶证书签发（用户、组件、管理端），已签发证书不受影响。
+
+| 字段 | 默认值 | 范围 | 说明 |
+| --- | --- | --- | --- |
+| `tls.management.minVersion` | `1.2` | `1.2` / `1.3` | 443 的最低 TLS 版本 |
+| `tls.management.kexGroups` | `[]` | OpenSSL 组名 | 空列表沿用库默认；非空渲染为 `ssl_conf_command Groups` |
+| `tls.management.hybridRequired` | `false` | | 开启时要求 TLS1.3 且列表含 ML-KEM 组 |
+| `tls.boot.*` | 同管理面 | | 4443 独立分档，避免收紧管理面影响网络引导 |
+| `signatures.caKeys` | `[rsa-3072]` | | 新建 CA 的密钥类型；已有 CA 不因声明改变 |
+| `signatures.leafKeys` | `[rsa-2048, ecdsa-p256]` | | 签发接受的 CSR 密钥；自动生成的密钥取首项 |
+| `signatures.hashes` | `[sha256]` | `sha256` / `sha384` | 签发与 CRL 摘要，取首项 |
+| `signatures.deprecate` | `[]` | `{algorithm, at}` | 到期后仍留在允许集时启动告警 |
+
+渲染结果写入 `<state>/control-plane/state/pki/nginx/tls-management.conf` 与 `tls-boot.conf`，nginx 只读挂载；`GET /config` 的 `derived.crypto` 报告片段是否与声明一致。
+
 ### `spec.agentTimeoutSec`
 
 | 字段 | 默认值 | 范围 | 说明 |
@@ -231,6 +248,7 @@ sudo kurrent join https://<control-plane> --token <token> --agent-id <agent_id>
 | `dnsmasq.conf` | `spec.networking` | 启动时重新生成；`config status` 报告差异 |
 | 服务器证书 | `spec.serverCert` | 默认只报告；`rotateOnChange` 开启后重签 |
 | 组件 PKI | `spec.pki` | 启动时校验；缺失或损坏导致健康检查失败 |
+| TLS 片段 | `spec.crypto` | 启动时重渲染；`GET /config` 报告漂移 |
 
 注册窗口、TPM 证明强制开关等运行时设置存放于 `state/kurrent.db 的 kv_settings 表`，不进入声明，也不参与 `configHash`。
 

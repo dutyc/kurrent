@@ -1,0 +1,124 @@
+"""spec.crypto 的派生：签发算法选择与 nginx TLS 片段渲染。
+
+策略是唯一权威：CA/叶证书算法、摘要与 TLS 协议/组均从这里读取；
+本模块不保存状态，nginx 片段由控制面启动时原子写入状态根，nginx 只读挂载。
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+import os
+from pathlib import Path
+
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
+
+from .common import _align_owner
+
+_HASHES = {"sha256": hashes.SHA256, "sha384": hashes.SHA384}
+_TLS_CIPHERS = (
+    "ECDHE-RSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384:"
+    "ECDHE-RSA-AES128-SHA256:AES128-GCM-SHA256"
+)
+_SNIPPETS = {"management": "tls-management.conf", "boot": "tls-boot.conf"}
+
+
+def _crypto():
+    from ..core import config
+    return config.CONFIG.spec.crypto
+
+
+def digest(name: str | None = None):
+    """按策略选择摘要对象；未指定时取允许集第一项。"""
+    allowed = _crypto().signatures.hashes
+    chosen = name or allowed[0]
+    if chosen not in allowed:
+        raise ValueError(f"hash {chosen} is not in the allowed set")
+    return _HASHES[chosen]()
+
+
+def digest_name() -> str:
+    return _crypto().signatures.hashes[0]
+
+
+def leaf_key_kind() -> str:
+    """生成叶密钥时采用的密钥类型（允许集第一项；两者都已实现）。"""
+    return _crypto().signatures.leaf_keys[0]
+
+
+def generate_leaf_key():
+    kind = leaf_key_kind()
+    if kind == "rsa-2048":
+        return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    if kind == "ecdsa-p256":
+        return ec.generate_private_key(ec.SECP256R1())
+    raise ValueError(f"unsupported leaf key kind: {kind}")
+
+
+def generate_ca_key():
+    kind = _crypto().signatures.ca_keys[0]
+    if kind == "rsa-3072":
+        return rsa.generate_private_key(public_exponent=65537, key_size=3072)
+    raise ValueError(f"unsupported CA key kind: {kind}")
+
+
+def csr_key_allowed(public_key) -> bool:
+    """CSR 公钥是否落在叶密钥允许集内；类型与曲线均按策略严格匹配。"""
+    allowed = _crypto().signatures.leaf_keys
+    if isinstance(public_key, rsa.RSAPublicKey):
+        return public_key.key_size >= 2048 and "rsa-2048" in allowed
+    if isinstance(public_key, ec.EllipticCurvePublicKey):
+        return isinstance(public_key.curve, ec.SECP256R1) and "ecdsa-p256" in allowed
+    return False
+
+
+def _tls_face(name: str):
+    return getattr(_crypto().tls, name)
+
+
+def render_tls_snippet(face: str) -> str:
+    """渲染某一 TLS 面（management/boot）的 nginx 指令片段。"""
+    policy = _tls_face(face)
+    protocols = "TLSv1.3" if policy.min_version == "1.3" else "TLSv1.2 TLSv1.3"
+    lines = [
+        f"# generated from spec.crypto.tls.{face}; do not edit",
+        f"ssl_protocols {protocols};",
+        f"ssl_ciphers {_TLS_CIPHERS};",
+        "ssl_prefer_server_ciphers on;",
+    ]
+    if policy.kex_groups:
+        lines.append(f"ssl_conf_command Groups {':'.join(policy.kex_groups)};")
+    return "\n".join(lines) + "\n"
+
+
+def write_tls_snippets(pki_dir: Path) -> dict[str, Path]:
+    """原子写入两个面的 nginx 片段（nginx 只读挂载 nginx/ 目录）。"""
+    target_dir = Path(pki_dir) / "nginx"
+    target_dir.mkdir(parents=True, exist_ok=True)
+    written: dict[str, Path] = {}
+    for face, name in _SNIPPETS.items():
+        path = target_dir / name
+        tmp = path.with_suffix(".conf.tmp")
+        tmp.write_text(render_tls_snippet(face), encoding="utf-8")
+        os.chmod(tmp, 0o644)
+        _align_owner(tmp)
+        os.replace(tmp, path)
+        written[face] = path
+    return written
+
+
+def snippet_path(pki_dir: Path, face: str) -> Path:
+    return Path(pki_dir) / "nginx" / _SNIPPETS[face]
+
+
+def deprecation_warnings(now: _dt.date | None = None) -> list[str]:
+    """允许集里已过弃用日期的算法：返回告警文本（只告警，不阻断签发）。"""
+    today = now or _dt.date.today()
+    warnings: list[str] = []
+    for entry in _crypto().signatures.deprecate:
+        due = _dt.date.fromisoformat(entry.at)
+        if today >= due:
+            warnings.append(
+                f"algorithm {entry.algorithm} passed its deprecation date {entry.at} "
+                "and is still in spec.crypto allowlists")
+    return warnings

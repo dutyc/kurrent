@@ -116,7 +116,8 @@ Device identity is a TPM 2.0 AK, and attestation is submitted with `/boot-vars`.
 | `ak_unregistered` | The device has no AK identity yet | Report with an AK while the registration window is open |
 | `missing_mac` | `/boot-vars` carried no MAC and the hostname could not locate a device | Pass `mac=${net0/mac}` from the boot script |
 | `nonce_invalid` | The nonce is missing, used, expired or bound to another MAC | Request `/devices/challenge` again; do not reuse an old nonce |
-| `quote_invalid` | Quote structure, extraData or signature does not verify | Confirm firmware quotes PCR 0/2/4/7 with SHA-256 and copies the nonce verbatim into extraData |
+| `quote_invalid` | Quote structure, extraData or signature does not verify; a v2 envelope has an unknown version or is mixed with v1 fields | Confirm firmware quotes PCR 0/2/4/7 with SHA-256 and copies the nonce verbatim into extraData |
+| `algorithm_unsupported` | The v2 envelope's `signature.alg` does not match the actual AK type | Check the firmware `ak-type` against the envelope `signature.alg` (ECC → `ecdsa-sha256-p256`, RSA → `rsassa-pkcs1v15-sha256-2048`) |
 | `pcr_mismatch` | The PCR digest does not match the platform baseline (firmware or boot configuration changed) | Verify the change, then click Approve New Baseline in the device detail; the next boot re-attests |
 | `baseline_approved` | The baseline was just approved and awaits the next attestation | Reboot the device to complete one attestation |
 

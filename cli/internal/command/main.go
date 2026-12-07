@@ -51,6 +51,8 @@ func Main(args []string) {
 		cmdJoin(rest[1:])
 	case "deployment":
 		cmdDeployment(rest[1:])
+	case "reset":
+		resetDeployment(rest[1:])
 	case "host":
 		cmdHost(rest[1:])
 	case "workers":

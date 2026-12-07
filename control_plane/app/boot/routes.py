@@ -82,13 +82,15 @@ def boot_vars(
     nonce: str | None = None,
     quote: str | None = None,
     quote_sig: str | None = None,
+    attestation: str | None = None,
     output_format: str = Query("ipxe", alias="format"),
 ):
     _enforce_rate("boot_vars", request, route="/boot-vars")
     if output_format not in {"ipxe", "json"}:
         raise HTTPException(400, "format must be ipxe or json")
     payload = _boot_vars_payload(mac=mac, hostname=hostname, nonce=nonce,
-                                 quote=quote, quote_sig=quote_sig)
+                                 quote=quote, quote_sig=quote_sig,
+                                 attestation=attestation)
     if output_format == "json":
         return JSONResponse(_boot_vars_json(payload))
     return Response(_boot_vars_ipxe(payload), media_type="text/plain")
@@ -282,6 +284,7 @@ def _boot_vars_payload(
     nonce: str | None = None,
     quote: str | None = None,
     quote_sig: str | None = None,
+    attestation: str | None = None,
 ) -> dict[str, Any]:
     """启动变量投影。识别链：mac→设备台账→绑定 worker；hostname 仅作回退。
     防冒领（D2）：带 mac 的请求须来自该 worker 绑定的设备（绑定即认证），不符 → 拒绝下发空脚本。
@@ -291,7 +294,8 @@ def _boot_vars_payload(
     match = _find_worker_for_boot(mac=mac, hostname=hostname)
     if match:
         if _boot_binding_ok(match[0], mac):
-            allowed, verified = verify_attestation(mac, nonce, quote, quote_sig, match[0])
+            allowed, verified = verify_attestation(mac, nonce, quote, quote_sig, match[0],
+                                                   attestation=attestation)
             if not allowed:
                 return {}  # 第 4 条不通过 → 拒绝下发
             payload = _worker_boot_payload(match, include_credentials=verified)

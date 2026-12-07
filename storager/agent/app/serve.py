@@ -25,7 +25,8 @@ def main() -> None:
         log.warning("component security disabled: %s=1", security.INSECURE_ENV)
     pki_dir = Path(DEFAULT_PKI_DIR)
     context = security.build_server_context(pki_dir, "ca-control.crt")
-    security.start_refresh_thread(build_client(), pki_dir, security.CRL_STORE)
+    security.start_refresh_thread(build_client(), pki_dir, security.CRL_STORE,
+                                  on_trust_change=security.exec_restart("app.serve"))
     uvicorn.run(
         app, host="0.0.0.0", port=8080, http="h11",
         log_level="info", proxy_headers=False,

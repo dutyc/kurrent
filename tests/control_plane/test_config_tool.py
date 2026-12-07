@@ -46,6 +46,8 @@ def test_show_dumps_defaults(capsys):
     assert data["apiVersion"] == "kurrent.io/v1"
     assert data["spec"]["auth"]["sessionTtlHours"] == 12
     assert data["spec"]["serverCert"]["rotateOnChange"] is False
+    assert data["spec"]["crypto"]["tls"]["management"]["minVersion"] == "1.2"
+    assert data["spec"]["crypto"]["signatures"]["leafKeys"] == ["rsa-2048", "ecdsa-p256"]
 
 
 def test_show_rejects_bad_yaml(capsys):
@@ -63,6 +65,9 @@ def test_config_status_reports_effective_declaration(client, auth_headers):
     assert body["spec"]["auth"]["sessionTtlHours"] == 12
     assert body["configHash"] == config.config_hash(config.CONFIG)
     assert body["derived"]["serverCert"]["rotateOnChange"] is False
+    for face in ("management", "boot"):
+        assert body["derived"]["crypto"]["tls"][face]["matchesDeclaration"] is True
+    assert body["derived"]["crypto"]["deprecationWarnings"] == []
     assert body["startup"]["errors"] == []
     assert "PRIVATE KEY" not in res.text
 
@@ -79,6 +84,15 @@ def test_config_status_surfaces_dnsmasq_conf_mismatch(client, auth_headers, tmp_
     monkeypatch.setattr(config, "DEFAULT_DNSMASQ_CONF", str(conf))
     body = client.get("/config", headers=auth_headers).json()
     assert body["derived"]["dnsmasqConf"]["matchesDeclaration"] is False
+
+
+def test_config_status_surfaces_tls_snippet_drift(client, auth_headers):
+    from control_plane.app.core.config import settings
+    path = settings.pki_dir / "nginx" / "tls-management.conf"
+    path.write_text("# stale\n", encoding="utf-8")
+    body = client.get("/config", headers=auth_headers).json()
+    assert body["derived"]["crypto"]["tls"]["management"]["matchesDeclaration"] is False
+    assert body["derived"]["crypto"]["tls"]["boot"]["matchesDeclaration"] is True
 
 
 def test_startup_errors_degrade_health_but_detail_stays_authenticated(client, auth_headers):

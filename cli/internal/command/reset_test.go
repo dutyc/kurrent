@@ -1,4 +1,4 @@
-// deployment teardown：层序、安全门禁与「默认不删数据」回归。
+// deployment reset：层序、安全门禁与「默认不删数据」回归。
 package command
 
 import (
@@ -16,21 +16,21 @@ import (
 	"testing"
 )
 
-// teardownAPI 按路径返回台账，并记录全部请求（区别于固定响应的 apiStub）。
-type teardownAPI struct {
-	mu           sync.Mutex
-	calls        []apiCall
-	workers      string
-	devices      string
-	components   string
-	users        string
+// resetAPI 按路径返回台账，并记录全部请求（区别于固定响应的 apiStub）。
+type resetAPI struct {
+	mu    sync.Mutex
+	calls []apiCall
+	workers,
+	devices,
+	components,
+	users string
 	deleteStatus int
 	srv          *httptest.Server
 }
 
-func newTeardownAPI(t *testing.T, workers string) *teardownAPI {
+func newResetAPI(t *testing.T, workers string) *resetAPI {
 	t.Helper()
-	s := &teardownAPI{workers: workers, devices: "[]", components: "[]", users: "[]", deleteStatus: http.StatusOK}
+	s := &resetAPI{workers: workers, devices: "[]", components: "[]", users: "[]", deleteStatus: http.StatusOK}
 	s.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		s.mu.Lock()
@@ -66,13 +66,13 @@ func newTeardownAPI(t *testing.T, workers string) *teardownAPI {
 	return s
 }
 
-func (s *teardownAPI) Calls() []apiCall {
+func (s *resetAPI) Calls() []apiCall {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]apiCall(nil), s.calls...)
 }
 
-func (s *teardownAPI) methods() []string {
+func (s *resetAPI) methods() []string {
 	out := []string{}
 	for _, c := range s.Calls() {
 		out = append(out, c.Method+" "+c.Path)
@@ -80,8 +80,8 @@ func (s *teardownAPI) methods() []string {
 	return out
 }
 
-// teardownExec 记录 compose/备份/凭据删除调用，避免触碰真实 docker 与用户目录。
-type teardownExec struct {
+// resetExec 记录 compose/备份/凭据删除调用，避免触碰真实 docker 与用户目录。
+type resetExec struct {
 	compose    []string
 	backups    []string
 	creds      int
@@ -89,30 +89,30 @@ type teardownExec struct {
 	backupErr  error
 }
 
-func stubTeardownExec(t *testing.T) *teardownExec {
+func stubResetExec(t *testing.T) *resetExec {
 	t.Helper()
-	e := &teardownExec{}
-	oldCompose, oldBackup, oldCreds := teardownComposeDown, teardownBackupState, teardownRemoveUserCredentials
-	teardownComposeDown = func(repo, file, project string, env []string) error {
+	e := &resetExec{}
+	oldCompose, oldBackup, oldCreds := resetComposeDown, resetBackupState, resetRemoveUserCredentials
+	resetComposeDown = func(repo, file, project string, env []string) error {
 		e.compose = append(e.compose, project+"|"+file)
 		return e.composeErr
 	}
-	teardownBackupState = func(stateDir, backup string) error {
+	resetBackupState = func(stateDir, backup string) error {
 		e.backups = append(e.backups, stateDir+"->"+backup)
 		return e.backupErr
 	}
-	teardownRemoveUserCredentials = func() error {
+	resetRemoveUserCredentials = func() error {
 		e.creds++
 		return nil
 	}
 	t.Cleanup(func() {
-		teardownComposeDown, teardownBackupState, teardownRemoveUserCredentials = oldCompose, oldBackup, oldCreds
+		resetComposeDown, resetBackupState, resetRemoveUserCredentials = oldCompose, oldBackup, oldCreds
 	})
 	return e
 }
 
-// teardownRepo 建一个可解析的最小仓库与状态根。
-func teardownRepo(t *testing.T) (repo, state string) {
+// resetRepo 建一个可解析的最小仓库与状态根。
+func resetRepo(t *testing.T) (repo, state string) {
 	t.Helper()
 	repo = t.TempDir()
 	for _, dir := range []string{"control_plane", filepath.Join("storager", "nvmeof")} {
@@ -140,27 +140,27 @@ func writeAgentID(t *testing.T, state, id string) {
 	}
 }
 
-func teardownArgs(repo, state string, extra ...string) []string {
+func resetArgs(repo, state string, extra ...string) []string {
 	return append([]string{"--dir", repo, "--state-dir", state}, extra...)
 }
 
-func TestDeploymentTeardownUsageErrorsHaveNoSideEffects(t *testing.T) {
+func TestResetUsageErrorsHaveNoSideEffects(t *testing.T) {
 	cases := []struct {
 		name string
 		args []string
 		want string
 	}{
-		{"bad role", []string{"--role", "gpu", "--state-dir", "/tmp/x"}, "--role must be all, control or storage"},
-		{"backup without purge", []string{"--backup", "/tmp/dump.tar.gz", "--state-dir", "/tmp/x"}, "--backup requires --purge-state"},
-		{"positional", []string{"extra"}, "unexpected positional argument"},
+		{"bad role", []string{"--role", "gpu", "--state-dir", "/tmp/x"}, "--role accepts only control, storage, or all"},
+		{"backup without purge", []string{"--backup", "/tmp/dump.tar.gz", "--state-dir", "/tmp/x"}, "--backup requires --purge"},
+		{"unexpected target", []string{"control", "--state-dir", "/tmp/x"}, "unexpected positional argument"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			isolateCLI(t)
 			t.Setenv("KURRENT_DEPLOYMENT_FILE", "")
-			exec := stubTeardownExec(t)
-			api := newTeardownAPI(t, "[]")
-			code, _, stderr := captureCLI(t, func() { deploymentTeardown(c.args) })
+			exec := stubResetExec(t)
+			api := newResetAPI(t, "[]")
+			code, _, stderr := captureCLI(t, func() { resetDeployment(c.args) })
 			if code != 2 || !strings.Contains(stderr, c.want) {
 				t.Fatalf("code=%d stderr=%s", code, stderr)
 			}
@@ -172,12 +172,12 @@ func TestDeploymentTeardownUsageErrorsHaveNoSideEffects(t *testing.T) {
 	}
 }
 
-func TestDeploymentTeardownHelpNoSideEffects(t *testing.T) {
+func TestResetHelpNoSideEffects(t *testing.T) {
 	isolateCLI(t)
-	exec := stubTeardownExec(t)
-	api := newTeardownAPI(t, "[]")
-	code, stdout, stderr := captureCLI(t, func() { deploymentTeardown([]string{"--help"}) })
-	if code != 0 || !strings.Contains(stdout, "Usage: kurrent deployment teardown") {
+	exec := stubResetExec(t)
+	api := newResetAPI(t, "[]")
+	code, stdout, stderr := captureCLI(t, func() { resetDeployment([]string{"--help"}) })
+	if code != 0 || !strings.Contains(stdout, "Usage: kurrent reset") {
 		t.Fatalf("code=%d stderr=%s stdout=%s", code, stderr, stdout)
 	}
 	if len(api.Calls()) != 0 || len(exec.compose) != 0 || exec.creds != 0 {
@@ -185,16 +185,16 @@ func TestDeploymentTeardownHelpNoSideEffects(t *testing.T) {
 	}
 }
 
-func TestDeploymentTeardownDryRunIsReadOnly(t *testing.T) {
+func TestResetDryRunIsReadOnly(t *testing.T) {
 	isolateCLI(t)
 	t.Setenv("KURRENT_DEPLOYMENT_FILE", "")
-	repo, state := teardownRepo(t)
+	repo, state := resetRepo(t)
 	writeAgentID(t, state, "aaaaaaaaaaaa")
-	exec := stubTeardownExec(t)
-	api := newTeardownAPI(t, `[{"worker_id":"w1","disks":[{"agent":"aaaaaaaaaaaa","backing":"/disks/a.img"}]}]`)
+	exec := stubResetExec(t)
+	api := newResetAPI(t, `[{"worker_id":"w1","disks":[{"agent":"aaaaaaaaaaaa","backing":"/disks/a.img"}]}]`)
 
 	code, stdout, stderr := captureCLI(t, func() {
-		deploymentTeardown(teardownArgs(repo, state, "--dry-run"))
+		resetDeployment(resetArgs(repo, state, "--dry-run"))
 	})
 	if code != 0 {
 		t.Fatalf("code=%d stderr=%s", code, stderr)
@@ -207,22 +207,22 @@ func TestDeploymentTeardownDryRunIsReadOnly(t *testing.T) {
 	if len(exec.compose) != 0 || len(exec.backups) != 0 || exec.creds != 0 {
 		t.Fatalf("dry-run had side effects: %+v", exec)
 	}
-	for _, want := range []string{"teardown (dry-run)", "retain disk /disks/a.img", "keep state root"} {
+	for _, want := range []string{"reset (dry-run)", "retain disk /disks/a.img", "keep state root"} {
 		if !strings.Contains(stdout, want) {
 			t.Fatalf("stdout is missing %q:\n%s", want, stdout)
 		}
 	}
 }
 
-func TestDeploymentTeardownDryRunPlanIsRoleScoped(t *testing.T) {
+func TestResetDryRunPlanIsRoleScoped(t *testing.T) {
 	isolateCLI(t)
 	t.Setenv("KURRENT_DEPLOYMENT_FILE", "")
-	repo, state := teardownRepo(t)
-	stubTeardownExec(t)
-	newTeardownAPI(t, "[]")
+	repo, state := resetRepo(t)
+	stubResetExec(t)
+	newResetAPI(t, "[]")
 
 	code, stdout, stderr := captureCLI(t, func() {
-		deploymentTeardown(teardownArgs(repo, state, "--dry-run", "--role", "control"))
+		resetDeployment(resetArgs(repo, state, "--dry-run", "--role", "control"))
 	})
 	if code != 0 {
 		t.Fatalf("code=%d stderr=%s", code, stderr)
@@ -235,35 +235,35 @@ func TestDeploymentTeardownDryRunPlanIsRoleScoped(t *testing.T) {
 	}
 }
 
-func TestDeploymentTeardownRefusesUnreachableWithRecordOnly(t *testing.T) {
+func TestResetRefusesUnreachableWithRecordOnly(t *testing.T) {
 	isolateCLI(t)
 	t.Setenv("KURRENT_DEPLOYMENT_FILE", "")
-	repo, state := teardownRepo(t)
+	repo, state := resetRepo(t)
 	if err := deploy.WriteDeploymentRecord(&deploy.DeploymentRecord{RepoRoot: repo, StateDir: state}); err != nil {
 		t.Fatal(err)
 	}
-	stubTeardownExec(t)
-	api := newTeardownAPI(t, "[]")
+	stubResetExec(t)
+	api := newResetAPI(t, "[]")
 	api.srv.Close()
 
 	code, _, stderr := captureCLI(t, func() {
-		deploymentTeardown(teardownArgs(repo, state, "--role", "control"))
+		resetDeployment(resetArgs(repo, state, "--role", "control"))
 	})
 	if code != 1 || !strings.Contains(stderr, "cannot verify the ledger") {
 		t.Fatalf("code=%d stderr=%s", code, stderr)
 	}
 }
 
-func TestDeploymentTeardownRefusesNonEmptyLedger(t *testing.T) {
+func TestResetRefusesNonEmptyLedger(t *testing.T) {
 	isolateCLI(t)
 	t.Setenv("KURRENT_DEPLOYMENT_FILE", "")
-	repo, state := teardownRepo(t)
-	exec := stubTeardownExec(t)
-	api := newTeardownAPI(t, `[{"worker_id":"w1","disks":[]}]`)
+	repo, state := resetRepo(t)
+	exec := stubResetExec(t)
+	api := newResetAPI(t, `[{"worker_id":"w1","disks":[]}]`)
 	api.devices = `[{"mac":"52:54:00:00:00:01"}]`
 
 	code, _, stderr := captureCLI(t, func() {
-		deploymentTeardown(teardownArgs(repo, state))
+		resetDeployment(resetArgs(repo, state))
 	})
 	if code != 1 || !strings.Contains(stderr, "ledger is not empty") {
 		t.Fatalf("code=%d stderr=%s", code, stderr)
@@ -273,31 +273,31 @@ func TestDeploymentTeardownRefusesNonEmptyLedger(t *testing.T) {
 	}
 	for _, m := range api.methods() {
 		if strings.HasPrefix(m, http.MethodDelete) {
-			t.Fatalf("refused teardown still wrote: %v", api.methods())
+			t.Fatalf("refused reset still wrote: %v", api.methods())
 		}
 	}
 	if len(exec.compose) != 0 || exec.creds != 0 {
-		t.Fatal("refused teardown had local side effects")
+		t.Fatal("refused reset had local side effects")
 	}
 }
 
-func TestDeploymentTeardownControlRoleKeepsWorkers(t *testing.T) {
+func TestResetControlRoleKeepsWorkers(t *testing.T) {
 	isolateCLI(t)
 	t.Setenv("KURRENT_DEPLOYMENT_FILE", "")
-	repo, state := teardownRepo(t)
+	repo, state := resetRepo(t)
 	writeAgentID(t, state, "aaaaaaaaaaaa")
-	exec := stubTeardownExec(t)
-	api := newTeardownAPI(t, `[{"worker_id":"w1","disks":[{"agent":"aaaaaaaaaaaa","backing":"/disks/a.img"}]}]`)
+	exec := stubResetExec(t)
+	api := newResetAPI(t, `[{"worker_id":"w1","disks":[{"agent":"aaaaaaaaaaaa","backing":"/disks/a.img"}]}]`)
 
 	code, stdout, stderr := captureCLI(t, func() {
-		deploymentTeardown(teardownArgs(repo, state, "--force", "--role", "control"))
+		resetDeployment(resetArgs(repo, state, "--force", "--role", "control"))
 	})
 	if code != 0 {
 		t.Fatalf("code=%d stderr=%s", code, stderr)
 	}
 	methods := strings.Join(api.methods(), "\n")
 	if strings.Contains(methods, "DELETE /workers/") || strings.Contains(methods, "DELETE /agents/") {
-		t.Fatalf("control-only teardown removed Worker/agent entries: %v", api.methods())
+		t.Fatalf("control-only reset removed Worker/agent entries: %v", api.methods())
 	}
 	if !strings.Contains(stdout, "keep Worker and agent entries") && !strings.Contains(stdout, "workers: not removed") {
 		t.Fatalf("stdout does not explain the retained entries:\n%s", stdout)
@@ -306,14 +306,14 @@ func TestDeploymentTeardownControlRoleKeepsWorkers(t *testing.T) {
 		t.Fatalf("control-only compose calls = %v", exec.compose)
 	}
 	if _, err := os.Stat(filepath.Join(state, "storager", "state", "agent.id")); err != nil {
-		t.Fatalf("control-only teardown touched storage state: %v", err)
+		t.Fatalf("control-only reset touched storage state: %v", err)
 	}
 }
 
-func TestDeploymentTeardownKeepsDisksAndStateByDefault(t *testing.T) {
+func TestResetKeepsDisksAndStateByDefault(t *testing.T) {
 	isolateCLI(t)
 	t.Setenv("KURRENT_DEPLOYMENT_FILE", "")
-	repo, state := teardownRepo(t)
+	repo, state := resetRepo(t)
 	writeAgentID(t, state, "aaaaaaaaaaaa")
 	controlFile := filepath.Join(state, "control-plane", "state", "kurrent.db")
 	if err := os.MkdirAll(filepath.Dir(controlFile), 0o755); err != nil {
@@ -322,11 +322,11 @@ func TestDeploymentTeardownKeepsDisksAndStateByDefault(t *testing.T) {
 	if err := os.WriteFile(controlFile, []byte("db"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	exec := stubTeardownExec(t)
-	api := newTeardownAPI(t, `[{"worker_id":"w1","disks":[{"agent":"aaaaaaaaaaaa","backing":"/disks/a.img"}]}]`)
+	exec := stubResetExec(t)
+	api := newResetAPI(t, `[{"worker_id":"w1","disks":[{"agent":"aaaaaaaaaaaa","backing":"/disks/a.img"}]}]`)
 
 	code, stdout, stderr := captureCLI(t, func() {
-		deploymentTeardown(teardownArgs(repo, state, "--force"))
+		resetDeployment(resetArgs(repo, state, "--force"))
 	})
 	if code != 0 {
 		t.Fatalf("code=%d stderr=%s", code, stderr)
@@ -350,41 +350,44 @@ func TestDeploymentTeardownKeepsDisksAndStateByDefault(t *testing.T) {
 		t.Fatalf("compose calls = %v", exec.compose)
 	}
 	if exec.creds != 0 || len(exec.backups) != 0 {
-		t.Fatalf("default teardown removed state/credentials: %+v", exec)
+		t.Fatalf("default reset removed state/credentials: %+v", exec)
 	}
 	if _, err := os.Stat(controlFile); err != nil {
-		t.Fatalf("state root was removed without --purge-state: %v", err)
+		t.Fatalf("state root was removed without --purge: %v", err)
 	}
 }
 
-func TestDeploymentTeardownDeleteDisksIsExplicit(t *testing.T) {
+func TestResetPurgeDeletesDisksAndState(t *testing.T) {
 	isolateCLI(t)
 	t.Setenv("KURRENT_DEPLOYMENT_FILE", "")
-	repo, state := teardownRepo(t)
-	exec := stubTeardownExec(t)
-	api := newTeardownAPI(t, `[{"worker_id":"w1","disks":[{"agent":"aaaaaaaaaaaa","backing":"/disks/a.img"}]}]`)
+	repo, state := resetRepo(t)
+	exec := stubResetExec(t)
+	api := newResetAPI(t, `[{"worker_id":"w1","disks":[{"agent":"aaaaaaaaaaaa","backing":"/disks/a.img"}]}]`)
 
 	code, stdout, stderr := captureCLI(t, func() {
-		deploymentTeardown(teardownArgs(repo, state, "--force", "--delete-disks"))
+		resetDeployment(resetArgs(repo, state, "--force", "--purge"))
 	})
 	if code != 0 {
 		t.Fatalf("code=%d stderr=%s", code, stderr)
 	}
 	if !strings.Contains(strings.Join(api.methods(), "\n"), "DELETE /workers/w1?delete_disk=true&ignore_missing_target=false") {
-		t.Fatalf("delete-disks did not reach the worker call: %v", api.methods())
+		t.Fatalf("purge did not reach the worker call: %v", api.methods())
 	}
 	if strings.Contains(stdout, "retained disk") {
 		t.Fatalf("stdout claims the disk was retained:\n%s", stdout)
+	}
+	if exec.creds != 1 {
+		t.Fatalf("purge did not remove the user credential snapshot")
 	}
 	if len(exec.compose) != 2 {
 		t.Fatalf("compose calls = %v", exec.compose)
 	}
 }
 
-func TestDeploymentTeardownPurgeBacksUpFirst(t *testing.T) {
+func TestResetPurgeBacksUpFirst(t *testing.T) {
 	isolateCLI(t)
 	t.Setenv("KURRENT_DEPLOYMENT_FILE", "")
-	repo, state := teardownRepo(t)
+	repo, state := resetRepo(t)
 	rec := &deploy.DeploymentRecord{RepoRoot: repo, StateDir: state}
 	if err := deploy.WriteDeploymentRecord(rec); err != nil {
 		t.Fatal(err)
@@ -396,19 +399,19 @@ func TestDeploymentTeardownPurgeBacksUpFirst(t *testing.T) {
 	if err := os.WriteFile(marker, []byte("db"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	exec := stubTeardownExec(t)
-	teardownBackupState = func(stateDir, backup string) error {
+	exec := stubResetExec(t)
+	resetBackupState = func(stateDir, backup string) error {
 		if _, err := os.Stat(marker); err != nil {
 			return fmt.Errorf("state was already removed before the backup: %w", err)
 		}
 		exec.backups = append(exec.backups, stateDir+"->"+backup)
 		return nil
 	}
-	newTeardownAPI(t, "[]")
+	newResetAPI(t, "[]")
 	backup := filepath.Join(t.TempDir(), "dump.tar.gz")
 
 	code, _, stderr := captureCLI(t, func() {
-		deploymentTeardown(teardownArgs(repo, state, "--force", "--purge-state", "--backup", backup))
+		resetDeployment(resetArgs(repo, state, "--force", "--purge", "--backup", backup))
 	})
 	if code != 0 {
 		t.Fatalf("code=%d stderr=%s", code, stderr)
@@ -425,15 +428,15 @@ func TestDeploymentTeardownPurgeBacksUpFirst(t *testing.T) {
 		filepath.Join(state, "storager"),
 	} {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
-			t.Fatalf("%s survived --purge-state (err=%v)", path, err)
+			t.Fatalf("%s survived --purge (err=%v)", path, err)
 		}
 	}
 }
 
-func TestDeploymentTeardownBackupFailureKeepsState(t *testing.T) {
+func TestResetBackupFailureKeepsState(t *testing.T) {
 	isolateCLI(t)
 	t.Setenv("KURRENT_DEPLOYMENT_FILE", "")
-	repo, state := teardownRepo(t)
+	repo, state := resetRepo(t)
 	marker := filepath.Join(state, "control-plane", "state", "kurrent.db")
 	if err := os.MkdirAll(filepath.Dir(marker), 0o755); err != nil {
 		t.Fatal(err)
@@ -441,12 +444,12 @@ func TestDeploymentTeardownBackupFailureKeepsState(t *testing.T) {
 	if err := os.WriteFile(marker, []byte("db"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	exec := stubTeardownExec(t)
+	exec := stubResetExec(t)
 	exec.backupErr = fmt.Errorf("disk full")
-	newTeardownAPI(t, "[]")
+	newResetAPI(t, "[]")
 
 	code, stdout, stderr := captureCLI(t, func() {
-		deploymentTeardown(teardownArgs(repo, state, "--force", "--purge-state",
+		resetDeployment(resetArgs(repo, state, "--force", "--purge",
 			"--backup", filepath.Join(t.TempDir(), "dump.tar.gz")))
 	})
 	if code != 1 || !strings.Contains(stdout, "backup failed") {
@@ -457,10 +460,10 @@ func TestDeploymentTeardownBackupFailureKeepsState(t *testing.T) {
 	}
 }
 
-func TestDeploymentTeardownRefusesBackupInsideStateRoot(t *testing.T) {
+func TestResetRefusesBackupInsideStateRoot(t *testing.T) {
 	isolateCLI(t)
 	t.Setenv("KURRENT_DEPLOYMENT_FILE", "")
-	repo, state := teardownRepo(t)
+	repo, state := resetRepo(t)
 	marker := filepath.Join(state, "control-plane", "state", "kurrent.db")
 	if err := os.MkdirAll(filepath.Dir(marker), 0o755); err != nil {
 		t.Fatal(err)
@@ -468,11 +471,11 @@ func TestDeploymentTeardownRefusesBackupInsideStateRoot(t *testing.T) {
 	if err := os.WriteFile(marker, []byte("db"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	exec := stubTeardownExec(t)
-	newTeardownAPI(t, "[]")
+	exec := stubResetExec(t)
+	newResetAPI(t, "[]")
 
 	code, stdout, stderr := captureCLI(t, func() {
-		deploymentTeardown(teardownArgs(repo, state, "--force", "--purge-state",
+		resetDeployment(resetArgs(repo, state, "--force", "--purge",
 			"--backup", filepath.Join(state, "dump.tar.gz")))
 	})
 	if code != 1 || !strings.Contains(stdout, "inside the state root") {
@@ -486,19 +489,19 @@ func TestDeploymentTeardownRefusesBackupInsideStateRoot(t *testing.T) {
 	}
 }
 
-func TestDeploymentTeardownStorageRoleSelectsLocalWorkers(t *testing.T) {
+func TestResetStorageRoleSelectsLocalWorkers(t *testing.T) {
 	isolateCLI(t)
 	t.Setenv("KURRENT_DEPLOYMENT_FILE", "")
-	repo, state := teardownRepo(t)
+	repo, state := resetRepo(t)
 	writeAgentID(t, state, "aaaaaaaaaaaa")
-	exec := stubTeardownExec(t)
-	api := newTeardownAPI(t, `[
+	exec := stubResetExec(t)
+	api := newResetAPI(t, `[
 		{"worker_id":"w1","disks":[{"agent":"aaaaaaaaaaaa","backing":"/disks/a.img"}]},
 		{"worker_id":"w2","disks":[{"agent":"bbbbbbbbbbbb","backing":"/disks/b.img"}]}
 	]`)
 
 	code, stdout, stderr := captureCLI(t, func() {
-		deploymentTeardown(teardownArgs(repo, state, "--force", "--role", "storage"))
+		resetDeployment(resetArgs(repo, state, "--force", "--role", "storage"))
 	})
 	if code != 0 {
 		t.Fatalf("code=%d stderr=%s", code, stderr)
@@ -511,7 +514,7 @@ func TestDeploymentTeardownStorageRoleSelectsLocalWorkers(t *testing.T) {
 		t.Fatalf("remote worker was removed: %v", api.methods())
 	}
 	if strings.Contains(methods, "GET /devices") {
-		t.Fatalf("storage-only teardown should not read the device ledger: %v", api.methods())
+		t.Fatalf("storage-only reset should not read the device ledger: %v", api.methods())
 	}
 	if len(exec.compose) != 1 || !strings.Contains(exec.compose[0], deploy.DefaultStorageProject) {
 		t.Fatalf("storage-only compose calls = %v", exec.compose)
@@ -521,30 +524,30 @@ func TestDeploymentTeardownStorageRoleSelectsLocalWorkers(t *testing.T) {
 	}
 }
 
-func TestDeploymentTeardownUnreachableControlPlaneRequiresForce(t *testing.T) {
+func TestResetUnreachableControlPlaneRequiresForce(t *testing.T) {
 	isolateCLI(t)
 	t.Setenv("KURRENT_DEPLOYMENT_FILE", "")
-	repo, state := teardownRepo(t)
+	repo, state := resetRepo(t)
 	writeAgentID(t, state, "aaaaaaaaaaaa")
-	exec := stubTeardownExec(t)
-	api := newTeardownAPI(t, "[]")
+	exec := stubResetExec(t)
+	api := newResetAPI(t, "[]")
 	api.srv.Close()
 
 	code, _, stderr := captureCLI(t, func() {
-		deploymentTeardown(teardownArgs(repo, state, "--role", "storage"))
+		resetDeployment(resetArgs(repo, state, "--role", "storage"))
 	})
 	if code != 1 || !strings.Contains(stderr, "cannot verify the ledger") {
 		t.Fatalf("code=%d stderr=%s", code, stderr)
 	}
 	if len(exec.compose) != 0 {
-		t.Fatal("teardown proceeded without --force")
+		t.Fatal("reset proceeded without --force")
 	}
 }
 
-func TestDeploymentTeardownUnreachableWithForceStillTearsDownLocal(t *testing.T) {
+func TestResetUnreachableWithForceStillTearsDownLocal(t *testing.T) {
 	isolateCLI(t)
 	t.Setenv("KURRENT_DEPLOYMENT_FILE", "")
-	repo, state := teardownRepo(t)
+	repo, state := resetRepo(t)
 	writeAgentID(t, state, "aaaaaaaaaaaa")
 	marker := filepath.Join(state, "storager", "logs", "agent.log")
 	if err := os.MkdirAll(filepath.Dir(marker), 0o755); err != nil {
@@ -553,12 +556,12 @@ func TestDeploymentTeardownUnreachableWithForceStillTearsDownLocal(t *testing.T)
 	if err := os.WriteFile(marker, []byte("log"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	exec := stubTeardownExec(t)
-	api := newTeardownAPI(t, "[]")
+	exec := stubResetExec(t)
+	api := newResetAPI(t, "[]")
 	api.srv.Close()
 
 	code, stdout, stderr := captureCLI(t, func() {
-		deploymentTeardown(teardownArgs(repo, state, "--force", "--role", "storage", "--purge-state"))
+		resetDeployment(resetArgs(repo, state, "--force", "--role", "storage", "--purge"))
 	})
 	if code != 1 || !strings.Contains(stderr, "failed step") {
 		t.Fatalf("code=%d stderr=%s", code, stderr)
@@ -617,16 +620,16 @@ func TestBackupStateRootDirGetsTimestampedName(t *testing.T) {
 	}
 }
 
-func TestDeploymentTeardownWorkerFailureContinuesAndFails(t *testing.T) {
+func TestResetWorkerFailureContinuesAndFails(t *testing.T) {
 	isolateCLI(t)
 	t.Setenv("KURRENT_DEPLOYMENT_FILE", "")
-	repo, state := teardownRepo(t)
-	exec := stubTeardownExec(t)
-	api := newTeardownAPI(t, `[{"worker_id":"w1","disks":[{"agent":"aaaaaaaaaaaa","backing":"/disks/a.img"}]}]`)
+	repo, state := resetRepo(t)
+	exec := stubResetExec(t)
+	api := newResetAPI(t, `[{"worker_id":"w1","disks":[{"agent":"aaaaaaaaaaaa","backing":"/disks/a.img"}]}]`)
 	api.deleteStatus = http.StatusBadGateway
 
 	code, stdout, stderr := captureCLI(t, func() {
-		deploymentTeardown(teardownArgs(repo, state, "--force"))
+		resetDeployment(resetArgs(repo, state, "--force"))
 	})
 	if code != 1 || !strings.Contains(stderr, "failed step") {
 		t.Fatalf("code=%d stderr=%s", code, stderr)
@@ -639,16 +642,16 @@ func TestDeploymentTeardownWorkerFailureContinuesAndFails(t *testing.T) {
 	}
 }
 
-func TestDeploymentTeardownComposeFailureIsAggregated(t *testing.T) {
+func TestResetComposeFailureIsAggregated(t *testing.T) {
 	isolateCLI(t)
 	t.Setenv("KURRENT_DEPLOYMENT_FILE", "")
-	repo, state := teardownRepo(t)
-	exec := stubTeardownExec(t)
+	repo, state := resetRepo(t)
+	exec := stubResetExec(t)
 	exec.composeErr = fmt.Errorf("docker unavailable")
-	newTeardownAPI(t, "[]")
+	newResetAPI(t, "[]")
 
 	code, stdout, stderr := captureCLI(t, func() {
-		deploymentTeardown(teardownArgs(repo, state, "--role", "control"))
+		resetDeployment(resetArgs(repo, state, "--role", "control"))
 	})
 	if code != 1 || !strings.Contains(stderr, "failed step") {
 		t.Fatalf("code=%d stderr=%s", code, stderr)

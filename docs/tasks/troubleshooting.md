@@ -116,7 +116,8 @@ kurrent cert list
 | `ak_unregistered` | 设备尚无 AK 身份 | 在注册窗口内带 AK 上报完成认领 |
 | `missing_mac` | `/boot-vars` 未带 MAC，主机名也无法定位设备 | 引导脚本传 `mac=${net0/mac}` |
 | `nonce_invalid` | nonce 缺失、已使用、过期或与 MAC 不符 | 重新请求 `/devices/challenge` 后重试，不要复用旧 nonce |
-| `quote_invalid` | quote 结构、extraData 或签名不符 | 确认固件 quote 对 PCR 0/2/4/7 做 SHA-256，且 extraData 原样等于 nonce |
+| `quote_invalid` | quote 结构、extraData 或签名不符；v2 信封版本未知或与 v1 字段混用 | 确认固件 quote 对 PCR 0/2/4/7 做 SHA-256，且 extraData 原样等于 nonce |
+| `algorithm_unsupported` | v2 信封的 `signature.alg` 与实际 AK 类型不符 | 核对固件 `ak-type` 与信封 `signature.alg`（ECC → `ecdsa-sha256-p256`，RSA → `rsassa-pkcs1v15-sha256-2048`） |
 | `pcr_mismatch` | PCR 摘要与平台基线不一致（固件或启动配置变更） | 核对变更后在设备详情点击「批准新基线」，设备下次启动重新证明 |
 | `baseline_approved` | 基线刚被批准，等待下次证明 | 重启设备完成一次证明 |
 

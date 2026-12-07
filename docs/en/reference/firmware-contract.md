@@ -86,6 +86,26 @@ Control-plane verification:
 | AK signature | ASN.1 DER for ECC P-256; PKCS#1 v1.5 with SHA-256 for RSA-2048 |
 | Transport encoding | hex (both quote and signature) |
 
+Attestation requests support two encodings that share the same signature and baseline checks:
+
+- **v1 four fields**: `nonce`, `quote`, `quote_sig` plus the AK registered in the device ledger.
+- **v2 envelope**: a single `attestation` query parameter holding URL-encoded JSON, with an explicit version, AK claim and signature algorithm.
+
+v2 envelope structure:
+
+| Field | Value |
+| --- | --- |
+| `version` | `2` |
+| `ak.type` | `ecc_p256` or `rsa2048`; must match the type registered in the device ledger |
+| `ak.public` | AK public key SPKI DER hex; must match the registered value — the envelope cannot replace the verification key |
+| `signature.alg` | `ecdsa-sha256-p256` or `rsassa-pkcs1v15-sha256-2048`; must match the actual AK type |
+| `signature.value` | Signature over the quote bytes, hex |
+| `quote` | TPMS_ATTEST raw bytes hex (same constraints as above) |
+| `pcr.bank` | `sha256` |
+| `pcr.selection` | `[0, 2, 4, 7]` |
+
+`attestation` must not be combined with `quote` / `quote_sig`. An unknown `version`, a missing field or a structural mismatch is rejected as `quote_invalid`; a `signature.alg` that does not match the AK type is rejected as `algorithm_unsupported`. Neither failure consumes the nonce. The control plane records the attestation version and signature algorithm in the device ledger and the audit log.
+
 The nonce is single-use, short-lived, and bound to the MAC. The challenge endpoint returns 404 for unknown, unclaimed, or revoked devices. Attestation does not include the hostname: identity is constrained by the device ledger entry, the AK, and the one-time nonce.
 
 ## Device reporting
@@ -120,9 +140,10 @@ Reporting is unauthenticated and rate-limited by source IP.
 
 ```text
 GET /boot-vars?mac=<MAC>&hostname=<name>&nonce=<nonce>&quote=<hex>&quote_sig=<hex>
+GET /boot-vars?mac=<MAC>&hostname=<name>&nonce=<nonce>&attestation=<url-encoded JSON>
 ```
 
-The response is a `#!ipxe` script by default; `format=json` returns the same fields as JSON (snake_case). The encoding does not change admission.
+The first form is the v1 four-field encoding; the second is the v2 envelope encoding (structure under [Challenge-attestation](#challenge-attestation)). The response is a `#!ipxe` script by default; `format=json` returns the same fields as JSON (snake_case). The encoding does not change admission.
 
 Admission order:
 
@@ -194,6 +215,7 @@ NBCT exists only in memory, never in NVRAM. The initramfs `nbft-connect` module 
 
 - The full chain requires firmware with the NVMe/TCP, authentication, NVS, TOFU, TPM AK and quote, Host NQN, and NBCT patches; firmware without a TPM identity cannot be admitted or obtain credentials.
 - The control plane never sends keys to requests that fail attestation; enforcement is on by default.
+- Attestation requests accept both the v1 four fields and the v2 envelope; the device ledger records the version and signature algorithm of the latest proof.
 - Upgrading the control plane does not require a simultaneous firmware upgrade, but new variables (for example a new TLS port) must be consumable by the firmware; check firmware capabilities before upgrading.
 
 ## Security boundary

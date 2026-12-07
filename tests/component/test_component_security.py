@@ -153,6 +153,48 @@ def test_write_crls_validates_issuer_and_updates_store(tmp_path):
 
 
 @pytest.mark.parametrize("mod", [agent_security, nvmet_security])
+def test_write_crls_merges_multiple_roots(mod, tmp_path):
+    """拼接 CA 包与 CRL 包：每张 CRL 按签发根验签，吊销集合并集、next_update 取最早。"""
+    key1, ca1 = _ca("kurrent-ca-nodes")
+    key2, ca2 = _ca("kurrent-ca-nodes")
+    control_key, control_ca = _ca("kurrent-ca-control")
+    ca_bundle = (ca1.public_bytes(serialization.Encoding.PEM)
+                 + ca2.public_bytes(serialization.Encoding.PEM)).decode()
+    crl_bundle = (_crl(key1, ca1, revoked=[7], next_update_days=30)
+                  + _crl(key2, ca2, revoked=[8], next_update_days=10))
+    store = mod.CrlStore()
+    mod.write_crls(tmp_path, {
+        "nodes_crl": crl_bundle,
+        "control_crl": _crl(control_key, control_ca),
+        "ca_nodes_crt": ca_bundle,
+        "ca_control_crt": control_ca.public_bytes(serialization.Encoding.PEM).decode(),
+    }, store)
+
+    snapshot = store.snapshot("nodes")
+    assert snapshot.revoked == frozenset({7, 8})
+    assert snapshot.next_update < dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=11)
+    written = (tmp_path / "nodes.crl").read_text(encoding="utf-8")
+    assert written.count("-----BEGIN X509 CRL-----") == 2
+    assert (tmp_path / "ca-nodes.crt").read_text(encoding="utf-8") == ca_bundle
+
+
+@pytest.mark.parametrize("mod", [agent_security, nvmet_security])
+def test_write_crls_rejects_untrusted_root(mod, tmp_path):
+    key1, ca1 = _ca("kurrent-ca-nodes")
+    rogue_key, rogue_ca = _ca("kurrent-ca-nodes")
+    control_key, control_ca = _ca("kurrent-ca-control")
+    (tmp_path / "ca-nodes.crt").write_bytes(ca1.public_bytes(serialization.Encoding.PEM))
+    (tmp_path / "ca-control.crt").write_bytes(control_ca.public_bytes(serialization.Encoding.PEM))
+    store = mod.CrlStore()
+    with pytest.raises(ValueError, match="issuer mismatch"):
+        mod.write_crls(tmp_path, {
+            "nodes_crl": _crl(rogue_key, rogue_ca, revoked=[9]),
+            "control_crl": _crl(control_key, control_ca),
+        }, store)
+    assert store.snapshot("nodes") is None
+
+
+@pytest.mark.parametrize("mod", [agent_security, nvmet_security])
 def test_write_crls_rejects_forged_signature(mod, tmp_path):
     """issuer 名称可伪造：签名必须用本地信任锚公钥验过才落盘。"""
     nodes_key, nodes_ca = _ca("kurrent-ca-nodes")
@@ -259,3 +301,36 @@ def test_initial_crl_fetch_gives_up_after_retries(mod, monkeypatch):
     monkeypatch.setattr(mod, "refresh_once", down)
     assert mod._initial_fetch(None, Path("."), mod.CrlStore(), retries=3, delay=0) is False
     assert len(calls) == 3
+
+
+@pytest.mark.parametrize("mod", [agent_security, nvmet_security])
+def test_trust_bundle_change_triggers_restart_once(mod, tmp_path):
+    """CA 信任包变化才重建进程；CRL 单独变化由应用层热更新，不触发。"""
+    (tmp_path / "ca-nodes.crt").write_text("nodes-v1")
+    (tmp_path / "ca-control.crt").write_text("control-v1")
+    (tmp_path / "nodes.crl").write_text("crl-v1")
+    state = {"digest": mod.trust_bundle_digest(tmp_path)}
+    restarts = []
+
+    def check():
+        mod._watch_trust_digest(tmp_path, state, lambda: restarts.append("restart"))
+
+    check()
+    assert restarts == []
+
+    (tmp_path / "nodes.crl").write_text("crl-v2")
+    check()
+    assert restarts == []
+
+    (tmp_path / "ca-nodes.crt").write_text("nodes-v2")
+    check()
+    check()
+    assert restarts == ["restart"]
+
+
+@pytest.mark.parametrize("mod", [agent_security, nvmet_security])
+def test_trust_bundle_change_without_callback_logs_only(mod, tmp_path):
+    """未注入重建钩子时只告警，不自行退出。"""
+    state = {"digest": mod.trust_bundle_digest(tmp_path)}
+    (tmp_path / "ca-control.crt").write_text("control-v2")
+    mod._watch_trust_digest(tmp_path, state, None)

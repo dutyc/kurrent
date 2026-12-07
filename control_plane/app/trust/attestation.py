@@ -9,6 +9,9 @@ quote 本体为 TPMS_ATTEST 原始字节（不含 TPM2B_ATTEST 的 2 字节长�
 
 from __future__ import annotations
 
+import json
+import re
+
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
@@ -31,10 +34,23 @@ NONCE_INVALID = "nonce_invalid"
 QUOTE_INVALID = "quote_invalid"
 PCR_MISMATCH = "pcr_mismatch"
 SB_DISABLED = "sb_disabled"
+ALGORITHM_UNSUPPORTED = "algorithm_unsupported"
 
 AK_TYPE_ECC_P256 = "ecc_p256"
 AK_TYPE_RSA2048 = "rsa2048"
 AK_TYPES = (AK_TYPE_ECC_P256, AK_TYPE_RSA2048)
+
+ENVELOPE_VERSION = 2
+SIGNATURE_ALGORITHMS = {
+    AK_TYPE_ECC_P256: "ecdsa-sha256-p256",
+    AK_TYPE_RSA2048: "rsassa-pkcs1v15-sha256-2048",
+}
+PCR_BANK_SHA256 = "sha256"
+_HEX_RE = re.compile(r"[0-9a-f]+")
+_ENVELOPE_KEYS = {"version", "ak", "signature", "quote", "pcr"}
+_AK_KEYS = {"type", "public"}
+_SIGNATURE_KEYS = {"alg", "value"}
+_PCR_KEYS = {"bank", "selection"}
 
 
 class QuoteError(Exception):
@@ -115,6 +131,67 @@ def parse_quote(blob: bytes) -> dict:
         "pcr_digest": pcr_digest,
         "clock_info": clock_info,
         "firmware_version": firmware_version,
+    }
+
+
+def _hex_value(value) -> str:
+    if not isinstance(value, str):
+        raise QuoteError(QUOTE_INVALID)
+    compact = value.strip().lower()
+    if not compact or len(compact) % 2 or not _HEX_RE.fullmatch(compact):
+        raise QuoteError(QUOTE_INVALID)
+    return compact
+
+
+def parse_envelope(raw: str, expected_ak_public: str, expected_ak_type: str) -> dict:
+    """解析 v2 证明信封，返回 quote/signature（hex）与显式签名算法。
+
+    信封自带的 AK 只作一致性声明：必须与设备台账登记的 AK 完全一致，
+    不能借信封替换验证密钥。unknown version 与结构错误按 quote_invalid 拒绝；
+    签名算法标识与实际 AK 类型不符按 algorithm_unsupported 拒绝。
+    """
+    if expected_ak_type not in AK_TYPES:
+        raise QuoteError(QUOTE_INVALID)
+    try:
+        doc = json.loads(raw)
+    except (ValueError, TypeError) as exc:
+        raise QuoteError(QUOTE_INVALID) from exc
+    if not isinstance(doc, dict) or set(doc) != _ENVELOPE_KEYS:
+        raise QuoteError(QUOTE_INVALID)
+    version = doc["version"]
+    if isinstance(version, bool) or not isinstance(version, int) or version != ENVELOPE_VERSION:
+        raise QuoteError(QUOTE_INVALID)
+
+    ak = doc["ak"]
+    if not isinstance(ak, dict) or set(ak) != _AK_KEYS:
+        raise QuoteError(QUOTE_INVALID)
+    if ak["type"] != expected_ak_type:
+        raise QuoteError(QUOTE_INVALID)
+    if _hex_value(ak["public"]) != expected_ak_public.strip().lower():
+        raise QuoteError(QUOTE_INVALID)
+
+    signature = doc["signature"]
+    if not isinstance(signature, dict) or set(signature) != _SIGNATURE_KEYS:
+        raise QuoteError(QUOTE_INVALID)
+    alg = signature["alg"]
+    if alg != SIGNATURE_ALGORITHMS[expected_ak_type]:
+        raise QuoteError(ALGORITHM_UNSUPPORTED)
+
+    pcr = doc["pcr"]
+    if not isinstance(pcr, dict) or set(pcr) != _PCR_KEYS:
+        raise QuoteError(QUOTE_INVALID)
+    if pcr["bank"] != PCR_BANK_SHA256:
+        raise QuoteError(QUOTE_INVALID)
+    selection = pcr["selection"]
+    if (not isinstance(selection, list)
+            or any(isinstance(v, bool) or not isinstance(v, int) for v in selection)
+            or selection != list(PCR_SELECTION)):
+        raise QuoteError(QUOTE_INVALID)
+
+    return {
+        "quote": _hex_value(doc["quote"]),
+        "signature": _hex_value(signature["value"]),
+        "alg": alg,
     }
 
 

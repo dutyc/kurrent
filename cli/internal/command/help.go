@@ -96,10 +96,10 @@ Commands:
                                               converge and start the agent (idempotent)
   deployment show [-o yaml|env] [--state-dir]   Show the deployment record, repo/state roots and
                                               the compose environment for manual runs
-  deployment teardown [--role all|control|storage] [--dry-run] [--delete-disks]
-       [--purge-state [--backup PATH]] [--force] [--dir REPO] [--state-dir PATH]
+  reset [--role control|storage|all] [--dry-run] [--purge [--backup PATH]]
+       [--force] [--dir REPO] [--state-dir PATH]
                                               Tear down the deployment; keeps system disks and
-                                              state unless --delete-disks / --purge-state
+                                              state unless --purge
   host check [--role control|storage|all] [--dir REPO] [-o text|json] [--strict]
                                               Read-only host baseline (listeners, Docker exposure,
                                               firewall, credential modes, nvmet prerequisites);
@@ -388,8 +388,6 @@ const joinUsage = `Usage: kurrent join <cp-url> [--agent-id ID] [--config PATH] 
 const deploymentGroupUsage = `Usage:
   kurrent deployment show [-o yaml|env] [--state-dir PATH]
                                               Show the deployment record and effective paths
-  kurrent deployment teardown [--role all|control|storage] [--dry-run]
-                                              Tear down the deployment (keeps data by default)
 `
 
 const deploymentShowUsage = `Usage: kurrent deployment show [-o yaml|env] [--state-dir PATH]
@@ -399,24 +397,23 @@ const deploymentShowUsage = `Usage: kurrent deployment show [-o yaml|env] [--sta
   -o env    Shell exports for manual docker compose (state roots, CP CA, disk directory)
 `
 
-const deploymentTeardownUsage = `Usage: kurrent deployment teardown [--role all|control|storage] [--dry-run]
-       [--delete-disks] [--purge-state [--backup PATH]] [--force]
+const resetUsage = `Usage: kurrent reset [--role control|storage|all] [--dry-run]
+       [--purge [--backup PATH]] [--force]
        [--dir REPO] [--state-dir PATH]
 
   Removes the deployment in order: Worker targets (fencing/credentials),
   agent registration, compose projects, then state. System disks and the state
-  root are kept unless explicitly requested. Steps that fail are reported and
-  the remaining layers still run; the command exits 1 if any step failed.
+  root are kept unless --purge is given. Steps that fail are reported and the
+  remaining layers still run; the command exits 1 if any step failed.
 
-  --role          all (default), control, or storage; control leaves Worker
+  --role          control, storage, or all (default all); control leaves Worker
                   and agent entries in place
   --dry-run       Print the plan; no control-plane writes or local changes
-  --delete-disks  Delete the Worker system disks of removed workers
-                  (master images are never deleted)
-  --purge-state   Remove control-plane/storage state roots and the user-level
-                  credential snapshot (~/.kurrent)
+  --purge         Delete the Worker system disks of removed workers (master
+                  images are never deleted) and remove control-plane/storage
+                  state roots plus the user-level credential snapshot (~/.kurrent)
   --backup PATH   Archive the state root to PATH before purging; a directory
-                  receives a timestamped tarball. Requires --purge-state
+                  receives a timestamped tarball. Requires --purge
   --force         Proceed when the control-plane ledger is not empty, or when
                   the control plane is unreachable but local state exists
   --dir           Checkout root or control_plane directory (default: deployment record)
@@ -536,7 +533,7 @@ var helpTopics = map[string]string{
 	"join":                      joinUsage,
 	"deployment":                deploymentGroupUsage,
 	"deployment show":           deploymentShowUsage,
-	"deployment teardown":       deploymentTeardownUsage,
+	"reset":                     resetUsage,
 	"host":                      hostGroupUsage,
 	"host check":                hostCheckUsage,
 	"workers":                   workersGroupUsage,

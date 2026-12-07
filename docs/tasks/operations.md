@@ -170,13 +170,12 @@ nvmet 后端建盘时自动签发，上述命令用于显式轮换与吊销。�
 
 ## 卸载部署
 
-`kurrent deployment teardown` 按层拆除本机部署，默认保留数据：
+`kurrent reset` 按层拆除本机部署，默认保留数据：
 
 - 默认移除控制面台账中的 Worker 目标、Agent 登记与 compose 项目（`down -v`）；系统盘与状态根保留。
-- `--delete-disks` 才删除被移除 Worker 的系统盘；母盘永不删除。目标节点不可达时该步失败并计入汇总，不静默跳过。
-- `--purge-state` 删除本角色对应的状态根（控制面为 `control-plane/` 与 `deployment.yaml`，存储节点为 `storager/`）及用户级凭据快照 `~/.kurrent`；`--backup PATH` 先归档状态根，备份失败则不删除。
+- `--purge` 删除被移除 Worker 的系统盘（母盘永不删除；目标节点不可达时该步失败并计入汇总，不静默跳过），并删除本角色对应的状态根（控制面为 `control-plane/` 与 `deployment.yaml`，存储节点为 `storager/`）及用户级凭据快照 `~/.kurrent`；`--backup PATH` 先归档状态根，备份失败则不删除。
+- `--role control|storage|all` 限定范围（默认全部）：`storage` 只处理系统盘全部位于本节点 Agent 上的 Worker，`control` 保留 Worker 与 Agent 台账。
 - 台账非空、或控制面不可达但本地状态仍在时，必须加 `--force`。
-- `--role all|control|storage` 限定范围；`storage` 只处理系统盘全部位于本节点 Agent 上的 Worker，`control` 保留 Worker 与 Agent 台账。
 - `--dry-run` 只打印计划，不发控制面写请求、不改本地文件。
 - 某层失败仍继续后续层，结束时汇总；任一步失败退出码为 1。缺失对象按已删除处理，可重复执行；控制面已停且状态根仍在时重跑需要 `--force`。
 
