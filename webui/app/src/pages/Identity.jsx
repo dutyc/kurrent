@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  activateCaAuthority,
+  decommissionCaAuthority,
   getAgents,
+  getCaAuthorities,
   getComponentCerts,
   getControlCerts,
   getSessions,
@@ -12,6 +15,7 @@ import {
   revokeSession,
   revokeToken,
   revokeUserCert,
+  rotateCaAuthority,
 } from '../api/client'
 import {
   groupComponentCerts,
@@ -76,6 +80,12 @@ const PURPOSE_KEY = {
   derived: 'identity.tokenDerived',
 }
 
+const CA_KIND_KEY = {
+  users: 'identity.caKindUsers',
+  nodes: 'identity.caKindNodes',
+  control: 'identity.caKindControl',
+}
+
 const formatDate = (ts) => {
   if (!ts) return '—'
   const date = new Date(ts)
@@ -91,6 +101,59 @@ const formatTs = (ts) => {
 const joinCommand = (cpUrl, token, agentId) =>
   `kurrent join ${String(cpUrl || '').trim().replace(/\/+$/, '')} --token ${token} --agent-id ${agentId}`
 
+function CaRootsPanel({ authority, t, busy, onAction }) {
+  if (!authority) return null
+  const retiring = authority.retiring || []
+  return (
+    <div className="ident-group ca-roots">
+      <div className="ident-group-head">
+        <span className="ident-group-title">{t('identity.caRootsTitle')}</span>
+        <span className="ident-group-count">{retiring.length + 1}</span>
+        <span className="ident-group-note">{t('identity.caRootsNote')}</span>
+      </div>
+      <div className="ca-root-row">
+        <Badge variant="ok">{t('identity.caActive')}</Badge>
+        <span className="ca-root-kind">{t(CA_KIND_KEY[authority.kind])}</span>
+        <span className="ca-root-id" title={authority.active.fingerprint}>
+          {authority.active.id}
+        </span>
+        <span className="ca-root-meta">
+          {authority.active.algorithm} · {t('identity.caExpires', { date: formatDate(authority.active.not_after) })}
+        </span>
+        <span className="ca-root-spacer" />
+        <Button variant="ghost" disabled={busy} onClick={() => onAction({ type: 'rotate', kind: authority.kind })}>
+          {t('identity.caRotate')}
+        </Button>
+      </div>
+      {retiring.map((root) => (
+        <div key={root.id} className="ca-root-row">
+          <Badge variant="partial">{t('identity.caRetiring')}</Badge>
+          <span className="ca-root-kind">{t(CA_KIND_KEY[authority.kind])}</span>
+          <span className="ca-root-id" title={root.fingerprint}>{root.id}</span>
+          <span className="ca-root-meta">
+            {root.algorithm} · {t('identity.caSince', { date: formatDate(root.since) })}
+          </span>
+          <span className="ca-root-spacer" />
+          <Button
+            variant="ghost"
+            disabled={busy}
+            onClick={() => onAction({ type: 'activate', kind: authority.kind, root })}
+          >
+            {t('identity.caActivate')}
+          </Button>
+          <Button
+            variant="danger"
+            disabled={busy}
+            onClick={() => onAction({ type: 'decommission', kind: authority.kind, root })}
+          >
+            {t('identity.caDecommission')}
+          </Button>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 /* 身份与访问：任务入口 + 按主体分栏的证书/令牌/会话台账。
    节点以控制面台账的 remark 显示，机器身份（agent_id）与令牌 ID 只作次级信息；
    接入新节点时身份由系统生成，join 命令直接携带，不让人手工输入名称。 */
@@ -105,6 +168,9 @@ export default function Identity() {
   const [tokens, setTokens] = useState([])
   const [sessions, setSessions] = useState([])
   const [agents, setAgents] = useState([])
+  const [authorities, setAuthorities] = useState([])
+  const [caAction, setCaAction] = useState(null)
+  const [caBusy, setCaBusy] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [toast, setToast] = useState(null)
@@ -152,6 +218,7 @@ export default function Identity() {
       setTokens(Array.isArray(tokenList) ? tokenList : [])
       setSessions(await getSessions().catch(() => []))
       setAgents(await getAgents(false).catch(() => []))
+      setAuthorities(await getCaAuthorities().catch(() => []))
     } catch (e) {
       setError(e.message)
     } finally {
@@ -184,6 +251,32 @@ export default function Identity() {
     }),
     [userRows, nodeRows, labels, managementTokens, nodeTokens, users, nodes, control]
   )
+
+  const authoritiesByKind = useMemo(
+    () => Object.fromEntries((authorities || []).map((item) => [item.kind, item])),
+    [authorities]
+  )
+
+  const runCaAction = async () => {
+    if (!caAction) return
+    setCaBusy(true)
+    try {
+      const { type, kind, root } = caAction
+      let updated
+      if (type === 'rotate') updated = await rotateCaAuthority(kind)
+      else if (type === 'activate') updated = await activateCaAuthority(kind, root.id)
+      else updated = await decommissionCaAuthority(kind, root.id)
+      setAuthorities((current) =>
+        current.map((item) => (item.kind === updated.kind ? updated : item))
+      )
+      setCaAction(null)
+      setToast({ tone: 'ok', message: t('identity.caDone') })
+    } catch (e) {
+      setToast({ tone: 'error', message: e.message })
+    } finally {
+      setCaBusy(false)
+    }
+  }
 
   const refresh = async () => {
     await load()
@@ -483,6 +576,12 @@ export default function Identity() {
             aria-labelledby="ident-tab-users"
             hidden={tab !== 'users'}
           >
+            <CaRootsPanel
+              authority={authoritiesByKind.users}
+              t={t}
+              busy={caBusy}
+              onAction={setCaAction}
+            />
             <div className="ident-group">
               <div className="ident-group-head">
                 <span className="ident-group-title">{t('identity.usersCertsTitle')}</span>
@@ -581,6 +680,12 @@ export default function Identity() {
             aria-labelledby="ident-tab-nodes"
             hidden={tab !== 'nodes'}
           >
+            <CaRootsPanel
+              authority={authoritiesByKind.nodes}
+              t={t}
+              busy={caBusy}
+              onAction={setCaAction}
+            />
             <div className="ident-group">
               <div className="ident-group-head">
                 <span className="ident-group-title">{t('identity.nodeCertsTitle')}</span>
@@ -693,6 +798,12 @@ export default function Identity() {
             aria-labelledby="ident-tab-control"
             hidden={tab !== 'control'}
           >
+            <CaRootsPanel
+              authority={authoritiesByKind.control}
+              t={t}
+              busy={caBusy}
+              onAction={setCaAction}
+            />
             <div className="ident-group">
               <div className="ident-group-head">
                 <span className="ident-group-title">{t('identity.controlTitle')}</span>
@@ -869,6 +980,47 @@ export default function Identity() {
             onChange={(event) => setReason(event.target.value)}
             options={REASONS.map((item) => ({ value: item.value, label: t(item.key) }))}
           />
+        </Modal>
+      )}
+
+      {caAction && (
+        <Modal
+          title={
+            caAction?.type === 'rotate'
+              ? t('identity.caRotateTitle')
+              : caAction?.type === 'activate'
+                ? t('identity.caActivateTitle')
+                : t('identity.caDecommissionTitle')
+          }
+          onClose={() => !caBusy && setCaAction(null)}
+          footer={
+            <>
+              <Button variant="ghost" onClick={() => setCaAction(null)} disabled={caBusy}>
+                {t('identity.cancel')}
+              </Button>
+              <Button
+                variant={caAction?.type === 'decommission' ? 'danger' : 'primary'}
+                onClick={runCaAction}
+                disabled={caBusy}
+              >
+                {caBusy ? t('identity.caWorking') : t('identity.caConfirm')}
+              </Button>
+            </>
+          }
+        >
+          <p className="ident-hint">
+            {caAction?.type === 'rotate'
+              ? t('identity.caRotateMessage')
+              : caAction?.type === 'activate'
+                ? t('identity.caActivateMessage')
+                : t('identity.caDecommissionMessage')}
+          </p>
+          {caAction?.root && (
+            <dl className="ident-target">
+              <dt>{t('identity.caRootId')}</dt>
+              <dd className="td-mono">{caAction.root.id}</dd>
+            </dl>
+          )}
         </Modal>
       )}
 

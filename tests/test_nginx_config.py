@@ -204,6 +204,7 @@ def test_nginx_reloads_itself_on_crl_change():
     script = (ROOT / "webui" / "deploy" / "nginx" / "kurrent-watch.sh").read_text(encoding="utf-8")
     assert "nginx -s reload" in script
     assert "nginx.reload" in script and "nginx.ack" in script
+    assert "tls-management.conf" in script and "tls-boot.conf" in script
     # 控制面与 nginx 共享 kurrent-run 卷（哨兵文件载体）
     compose = COMPOSE.read_text(encoding="utf-8")
     nginx = _service_block(compose, "kurrent-nginx")
@@ -269,10 +270,14 @@ def test_secureboot_compose_port_and_cert_wait():
 
 
 def test_edge_hardening_headers_and_tls():
-    """不回显版本；TLS 1.2（iPXE 上限）+ 1.3 并存；基础安全响应头。"""
+    """不回显版本；TLS 协议由 spec.crypto 渲染片段提供；基础安全响应头。"""
     text = CONF.read_text(encoding="utf-8")
     assert "server_tokens off;" in text
-    assert "ssl_protocols TLSv1.2 TLSv1.3;" in text
+    assert "include /etc/nginx/pki/tls-management.conf;" in text
+    assert "include /etc/nginx/pki/tls-boot.conf;" in text
+    assert "ssl_protocols " not in text
+    dockerfile = (ROOT / "webui" / "deploy" / "Dockerfile").read_text(encoding="utf-8")
+    assert "tls-management.conf" in dockerfile and "tls-boot.conf" in dockerfile
     for header in ("X-Content-Type-Options nosniff",
                    "X-Frame-Options SAMEORIGIN",
                    "Referrer-Policy no-referrer"):
