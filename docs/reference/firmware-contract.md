@@ -88,6 +88,26 @@ quote ${nonce}
 | AK 签名 | ECC P-256 为 ASN.1 DER；RSA-2048 为 PKCS#1 v1.5，SHA-256 |
 | 传输编码 | hex（quote 与签名均为 hex） |
 
+证明请求支持两种编码，两者共用同一套验签与基线校验：
+
+- **v1 四字段**：`nonce`、`quote`、`quote_sig` 与设备台账登记的 AK。
+- **v2 信封**：单个 `attestation` 查询参数，值为 URL 编码的 JSON；显式携带版本、AK 声明与签名算法。
+
+v2 信封结构：
+
+| 字段 | 值 |
+| --- | --- |
+| `version` | `2` |
+| `ak.type` | `ecc_p256` 或 `rsa2048`，必须与设备台账登记的类型一致 |
+| `ak.public` | AK 公钥 SPKI DER hex，必须与登记值一致；信封不能替换验证密钥 |
+| `signature.alg` | `ecdsa-sha256-p256` 或 `rsassa-pkcs1v15-sha256-2048`，必须与实际 AK 类型一致 |
+| `signature.value` | 对 quote 字节的签名 hex |
+| `quote` | TPMS_ATTEST 原始字节 hex（同上表约束） |
+| `pcr.bank` | `sha256` |
+| `pcr.selection` | `[0, 2, 4, 7]` |
+
+`attestation` 与 `quote` / `quote_sig` 不得同时出现。未知 `version`、字段缺失或结构不符按 `quote_invalid` 拒绝；`signature.alg` 与 AK 类型不符按 `algorithm_unsupported` 拒绝。两类错误都不消耗 nonce。控制面在设备台账与审计中记录本次证明的版本与签名算法。
+
 nonce 一次性使用、短 TTL、绑定 MAC。设备不存在、未认领或已吊销时挑战端点返回 404。证明不包含主机名：身份由 MAC 对应的设备台账、AK 与一次性 nonce 约束。
 
 ## 设备上报
@@ -122,9 +142,10 @@ GET /devices/report?mac=<MAC>&ak_public=<hex>&ak_name=<hex>&ak_type=ecc_p256&sb=
 
 ```text
 GET /boot-vars?mac=<MAC>&hostname=<name>&nonce=<nonce>&quote=<hex>&quote_sig=<hex>
+GET /boot-vars?mac=<MAC>&hostname=<name>&nonce=<nonce>&attestation=<url-encoded JSON>
 ```
 
-响应默认为 `#!ipxe` 脚本；加 `format=json` 返回同字段的 JSON（snake_case）。编码方式不改变准入条件。
+第一条为 v1 四字段编码，第二条为 v2 信封编码（结构见[挑战-证明](#挑战-证明)）。响应默认为 `#!ipxe` 脚本；加 `format=json` 返回同字段的 JSON（snake_case）。编码方式不改变准入条件。
 
 准入顺序：
 
@@ -196,6 +217,7 @@ NBCT 只存在于内存，不落 NVRAM。initramfs 的 `nbft-connect` 读取 `/s
 
 - 完整链路要求固件包含 NVMe/TCP、认证、NVS、TOFU、TPM AK 与 quote、Host NQN 与 NBCT 补丁；缺少 TPM 身份的固件无法入池，也无法取得凭据。
 - 控制面不向未通过证明的请求下发任何密钥；证明强制默认开启。
+- 证明请求同时接受 v1 四字段与 v2 信封；设备台账记录最近一次证明的版本与签名算法。
 - 升级控制面不要求同时升级固件，但新增变量（例如新的 TLS 端口）需要固件侧能够消费；升级前应核对固件能力。
 
 ## 安全边界

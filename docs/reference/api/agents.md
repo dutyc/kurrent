@@ -160,7 +160,7 @@ curl -s -X POST "$BASE_URL/agents" \
 | 字段 | 必填 | 说明 |
 |---|---:|---|
 | `base_url` | 是 | Agent 控制面 API 地址，须以 `http://` 或 `https://` 开头 |
-| `agent_id` | 否 | 可选；探测不使用该字段 |
+| `agent_id` | 否 | 给定后按 `agent-<id>` 校验对端 serving 证书 CN；缺省仍要求对端证书为 `agent-<12 位小写 hex>` |
 
 ### curl
 

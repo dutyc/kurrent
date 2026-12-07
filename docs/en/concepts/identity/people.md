@@ -16,6 +16,12 @@ The control-plane service itself has no TCP listener; it listens on an in-contai
 
 nginx trusts only the users + nodes bundle and derives the principal class from the issuer. Every control-plane route declares its accepted classes, **denying by default**: component certificates cannot reach management routes, human certificates cannot call component renewal endpoints, and control-domain certificates do not enter 443.
 
+### CA root rotation
+
+Each CA keeps one active root and zero or more retiring roots. The active root issues new certificates; retiring roots stop issuing but remain in trust bundles and CRLs, so already-issued certificates keep working. Rotation, switching back to an older root, and decommissioning are explicit management operations recorded in the audit log; decommissioning is rejected while unexpired leaf certificates remain. Root material lives under `state/pki/ca/<kind>/roots/<root_id>/`, with `ca.crt` and `ca.key` as symlinks to the active root.
+
+CRLs are generated per root and concatenated for distribution; revocation entries go to the CRL of their issuing root. Components obtain the latest trust bundles and CRLs through `/enroll/crl` within 60 seconds by default. When the set of trusted roots changes, the component re-executes itself to rebuild its inbound TLS context (a brief management-plane interruption); nginx reloads after a root state change.
+
 ## User Certificates
 
 An administrator or user generates the private key and CSR locally:

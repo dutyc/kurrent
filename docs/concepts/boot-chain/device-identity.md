@@ -46,7 +46,8 @@ nonce 的作用是防重放：它只用一次，旧的 quote 无法拿来冒充�
 | `window_closed` | 窗口关闭或额度用尽 | 登记 |
 | `ak_mismatch` | 已知设备换了一把 AK | 认领 |
 | `ak_unregistered` | 台账无 AK，无从验签 | `/boot-vars` |
-| `quote_invalid` | quote 缺失、格式或签名错误 | `/boot-vars` |
+| `quote_invalid` | quote 缺失、格式或签名错误；v2 信封版本未知或与 v1 字段混用 | `/boot-vars` |
+| `algorithm_unsupported` | v2 信封的签名算法与 AK 类型不符 | `/boot-vars` |
 | `nonce_invalid` | nonce 过期、已用或绑定错误 | `/boot-vars` |
 | `pcr_mismatch` | PCR 摘要与基线不符 | `/boot-vars`（留待批） |
 | `missing_mac` | 强制模式下未携带 MAC | `/boot-vars` |

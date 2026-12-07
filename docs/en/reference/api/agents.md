@@ -154,7 +154,7 @@ Probes an Agent and auto-derives registration parameters (**read-only preview, n
 | Field | Required | Description |
 |---|---:|---|
 | `base_url` | Yes | Agent Control Plane API address. Must start with `http://` or `https://`. |
-| `agent_id` | No | Optional; the probe does not use this field. |
+| `agent_id` | No | When set, pins the peer serving certificate CN to `agent-<id>`; without it the peer must still present an `agent-<12 lowercase hex>` certificate. |
 
 ### curl
 

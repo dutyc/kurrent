@@ -46,7 +46,7 @@ The Control Plane keeps its ledgers in one SQLite database (`state/kurrent.db`, 
 | `state/kurrent.db` → `users` | Management-plane user→group map (CN → groups; admin entry bootstrapped on first start, then groups resolve by cert CN) |
 | `state/kurrent.db` → `sessions` | Server-side session registry (key = `sha256(jti)`; deleting an entry invalidates it, `epoch` invalidates all) |
 | `state/kurrent.db` → `auth_audit` | Authentication/authorization/credential audit and alarms (see [Authentication](./auth.md); separate from the `operations` table) |
-| `state/pki/ca/{users,nodes,control}/` | Three separate root CAs (users=humans, nodes=node components, control=control-plane clients) |
+| `state/pki/ca/{users,nodes,control}/` | Three separate root CAs (users=humans, nodes=node components, control=control-plane clients; active and retiring roots live under `roots/`) |
 | `state/pki/users/issued.yml` | users-domain certificate registry (by serial; includes revocation time and reason) |
 | `state/pki/components/issued.yml` | nodes-domain component certificate registry (agent / nvmet-host, written at issuance; includes revocation time and reason) |
 | `state/pki/control/issued.yml` | control-domain certificate registry (control-plane clients, written at issuance; includes revocation time and reason) |

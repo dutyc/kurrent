@@ -154,7 +154,7 @@ agent 组件引导（`POST /enroll`，Bearer = 绑定该节点身份的 bootstra
 - `base_url` 非空时必须为 `http://` / `https://` 开头，否则 400（不自动登记）
 - 已登记 agent 再次 enroll/renew 时只刷新 `role.cd`；**`base_url` 不写回登记表**（登记值由管理员经 `PUT /agents/{id}` 维护），上报地址与登记值的主机不同时记一条 `agent.address.drift` 审计（只报告、不改写）；控制面属性 `enabled` / `storager_ip` / `tags` / `remark` **不碰**，节点未上报的字段保留现有值
 - agent 上报 `backend=nvmet` → 响应附加 `nvmet_token`（派生 nvmet-host 凭据）；stgt/lio 或旧 agent 无此字段
-- 响应附带 `nodes_crl` / `control_crl`（PEM）与 `next_update`：组件落盘后用于入站/出站的吊销校验；CRL 生成失败时省略该组字段（尽力而为），组件启动后经 `/enroll/crl` 补齐
+- 响应附带 `nodes_crl` / `control_crl`（各根 CRL 拼接的 PEM）、`ca_nodes_crt` / `ca_control_crt`（各根证书拼接的信任包）与 `next_update`：组件落盘后用于入站/出站的吊销校验；CRL 生成失败时省略该组字段（尽力而为），组件启动后经 `/enroll/crl` 补齐
 
 ### 一键加入命令（节点侧）
 
@@ -180,12 +180,16 @@ kurrent join https://<cp-host> --token a1b2c3.0123456789abcdef --agent-id <agent
 {
   "nodes_crl": "-----BEGIN X509 CRL-----\n...",
   "control_crl": "-----BEGIN X509 CRL-----\n...",
+  "ca_nodes_crt": "-----BEGIN CERTIFICATE-----\n...",
+  "ca_control_crt": "-----BEGIN CERTIFICATE-----\n...",
   "next_update": "2026-11-23T09:00:00+00:00"
 }
 ```
 
-- `nodes_crl` 由 nodes CA 签发：组件校验**同伴**（agent ↔ nvmet-host）
-- `control_crl` 由 control CA 签发：组件校验**控制面客户端**（4840 入站）
+- `nodes_crl` 由 nodes CA 的每个根各签发一张后拼接：组件校验**同伴**（agent ↔ nvmet-host）
+- `control_crl` 由 control CA 的每个根各签发一张后拼接：组件校验**控制面客户端**（4840 入站）
+- `ca_nodes_crt` / `ca_control_crt` 是各根证书的信任包；组件每次刷新同时更新，CA 轮换无需重新 enroll
+- `next_update` 取各根 CRL 中最早的一张
 - 控制面出站（agent_client）与 agent → nvmet-host 出站同样加载 nodes CRL，并在每次建连时校验新鲜度。CRL 缺失或已过 `nextUpdate` 时**拒绝连接**（fail-closed，非降级放行）
 - 组件默认每 60 秒刷新一次（`KURRENT_COMPONENT_CRL_REFRESH_SECONDS`，`<=0` 关闭）。拉取失败保留上一份快照，过期后按上面的规则拒绝
 - 吊销生效时间 = 控制面写 CRL 后的下一次组件刷新（默认 ≤60 秒），无需重启组件
@@ -355,6 +359,61 @@ curl -s -X DELETE "$BASE_URL/pki/control/control-plane?reason=key_compromise" \
 
 ```json
 { "revoked": "control-plane", "serials": ["1de29ec7"], "reason": "key_compromise" }
+```
+
+## CA 根轮换
+
+users / nodes / control 三类 CA 各自维护一个活动根与零到多个待下线根。新证书只由活动根签发；待下线根停止签发，但继续出现在信任包与 CRL 中，直到显式下线。根材料位于 `state/pki/ca/<kind>/roots/<root_id>/`，`ca.crt`、`ca.key` 是指向活动根的符号链接。
+
+| 端点 | 作用 |
+| --- | --- |
+| `GET /pki/authorities` | 列出三类 CA 的活动根与待下线根（`id`、`fingerprint`、`algorithm`、`state`、`since`、`not_after`） |
+| `POST /pki/authorities/{kind}/rotate` | 生成新根并设为活动根；原活动根转为待下线 |
+| `PUT /pki/authorities/{kind}/active/{root_id}` | 把某个待下线根切回活动根；已签发证书继续有效 |
+| `DELETE /pki/authorities/{kind}/retiring/{root_id}` | 下线待下线根；仍有未过期叶证书时返回 `409` |
+
+`kind` 取 `users` / `nodes` / `control`。根状态变更后控制面重写信任包与 CRL 并 reload nginx：
+
+- `ca-bundle.pem`：users + nodes 全部根，443 管理面客户端证书信任；
+- `trust-nodes.pem`：nodes 全部根，控制面出站校验组件 serving 证书；
+- `clients.crl`：users + nodes 每个根各一张 CRL 拼接；`nodes.crl`、`control.crl` 同理；
+- 组件经 `/enroll/crl` 刷新时同时取得最新信任包与 CRL，默认 60 秒内生效；信任根集合变化时组件重新执行进程以重建入站 TLS 上下文（管理面瞬断），CRL 变化由应用层热更新。
+
+吊销条目按签发根进入对应 CRL；缺失 issuer 的存量条目进入每个根的 CRL，确保轮换不放松吊销。读取登记表时用本地证书文件回填 users/control 条目的 issuer；组件证书在控制面无本地副本，未知 issuer 仍保守计入。下线前检查对应登记表中该根名下（含 issuer 未知的存量条目）仍未过期的证书。
+
+```bash
+curl -s -X POST "$BASE_URL/pki/authorities/nodes/rotate" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+```json
+{
+  "kind": "nodes",
+  "active": {
+    "kind": "nodes",
+    "id": "1cd69954c240dc69",
+    "state": "active",
+    "since": "2026-12-07T04:00:00+00:00",
+    "fingerprint": "1cd69954c240dc69e7f0b6a1c2d3e4f5061728394a5b6c7d8e9f0a1b2c3d4e5f",
+    "algorithm": "rsa-3072",
+    "subject": "OU=ca-root-1ee4f8ca904f3609bf7f047962d6d468e1a1be36,CN=kurrent-ca-nodes",
+    "not_before": "2026-12-07T03:55:00+00:00",
+    "not_after": "2036-12-04T04:00:00+00:00"
+  },
+  "retiring": [
+    {
+      "kind": "nodes",
+      "id": "2ec918325389fae1",
+      "state": "retiring",
+      "since": "2026-12-07T04:00:00+00:00",
+      "fingerprint": "2ec918325389fae1c0d1e2f3a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7",
+      "algorithm": "rsa-3072",
+      "subject": "OU=ca-root-1ee4f8ca904f3609bf7f047962d6d468e1a1be36,CN=kurrent-ca-nodes",
+      "not_before": "2026-11-01T08:00:00+00:00",
+      "not_after": "2036-10-29T08:00:00+00:00"
+    }
+  ]
+}
 ```
 
 ---

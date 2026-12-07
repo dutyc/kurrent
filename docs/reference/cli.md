@@ -55,7 +55,7 @@ kurrent [--credentials PATH] [--server URL] [--token T] <group> <verb> [args]
 | `init` | — | 首次部署事务：校验、状态根准备、启动、凭据交换、自检；失败回滚或可续 |
 | `join` | — | 节点加入：生成或合并声明，收敛启动 Agent |
 | `deployment` | `show [-o yaml\|env]` | 只读展示部署记录、仓库根、状态根与手工 compose 变量 |
-| | `teardown [--role ...] [--dry-run] [--delete-disks] [--purge-state [--backup PATH]] [--force]` | 分层拆除部署；默认保留系统盘与状态根 |
+| `reset` | `[--role control\|storage\|all] [--dry-run] [--purge [--backup PATH]] [--force]` | 分层拆除部署；默认保留系统盘与状态根，`--purge` 才删盘、清状态与用户凭据快照 |
 | `host` | `check` | 只读宿主基线：监听面、Docker 暴露、防火墙、凭据权限、状态根与存储节点内核前置 |
 | `token` | `create` / `list` / `revoke` | 签发、列出、吊销 bootstrap 与管理 token |
 | `sessions` | `list` / `revoke` / `revoke-all` | 管理面会话台账与逐个/全部吊销 |

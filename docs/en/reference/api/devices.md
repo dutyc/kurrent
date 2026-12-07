@@ -46,7 +46,9 @@ devices:
     attestation:                  # result of the latest attestation
       state: proven               # unproven | proven | mismatch
       last_at: 2026-08-15T12:00:00+08:00
-      last_reason: null           # ak_unregistered | quote_invalid | nonce_invalid | pcr_mismatch | baseline_approved
+      last_reason: null           # ak_unregistered | quote_invalid | algorithm_unsupported | nonce_invalid | pcr_mismatch | baseline_approved
+      version: 2                  # proof encoding: 1 = four fields, 2 = attestation envelope (recorded after parsing succeeds)
+      algorithm: ecdsa-sha256-p256  # AK signature algorithm of that proof
     source: ipxe                  # ipxe (auto) | manual (manual entry/import)
     boot_firmware: snponly        # first-hop firmware: snponly (default, UEFI SNP) | full (all drivers)
     fingerprint:                  # reported values; updated by device reports

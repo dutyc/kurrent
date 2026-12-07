@@ -100,6 +100,23 @@ The window itself is runtime state, opened only briefly during deployment; the d
 | `rotationHours` | `24` | 0–8760 | DHHC-1 rotation period in hours; `0` disables |
 | `reconcileIntervalSeconds` | `60` | 0–86400 | Credential push reconciliation period; `0` disables |
 
+### `spec.crypto`
+
+Algorithm allowlists and TLS policy; defaults match the existing behavior. The management plane (443) and boot plane (4443) are configured separately; signature policy governs CA generation and issued leaf certificates (users, components, admin), not certificates already issued.
+
+| Field | Default | Range | Description |
+| --- | --- | --- | --- |
+| `tls.management.minVersion` | `1.2` | `1.2` / `1.3` | Minimum TLS version on 443 |
+| `tls.management.kexGroups` | `[]` | OpenSSL group names | Empty keeps the library default; a non-empty list renders `ssl_conf_command Groups` |
+| `tls.management.hybridRequired` | `false` | | Requires TLS1.3 and an ML-KEM group in the list |
+| `tls.boot.*` | same as management | | Separate policy for 4443 so tightening management does not affect network boot |
+| `signatures.caKeys` | `[rsa-3072]` | | Key type for new CAs; existing CAs are unchanged by the declaration |
+| `signatures.leafKeys` | `[rsa-2048, ecdsa-p256]` | | CSR keys accepted for issuance; generated keys use the first entry |
+| `signatures.hashes` | `[sha256]` | `sha256` / `sha384` | Digest for issuance and CRLs, first entry wins |
+| `signatures.deprecate` | `[]` | `{algorithm, at}` | Startup warning when a deprecated algorithm is still in the allowlist after `at` |
+
+Rendered snippets are written to `<state>/control-plane/state/pki/nginx/tls-management.conf` and `tls-boot.conf` and mounted read-only by nginx; `derived.crypto` in `GET /config` reports whether each snippet matches the declaration.
+
 ### `spec.agentTimeoutSec`
 
 | Field | Default | Range | Meaning |

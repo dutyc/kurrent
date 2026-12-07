@@ -50,7 +50,9 @@ devices:
     attestation:                  # 最近一次证明结果
       state: proven               # unproven | proven | mismatch
       last_at: 2026-08-15T12:00:00+08:00
-      last_reason: null           # ak_unregistered | quote_invalid | nonce_invalid | pcr_mismatch | baseline_approved
+      last_reason: null           # ak_unregistered | quote_invalid | algorithm_unsupported | nonce_invalid | pcr_mismatch | baseline_approved
+      version: 2                  # 证明编码：1 = 四字段，2 = attestation 信封（成功解析后记录）
+      algorithm: ecdsa-sha256-p256  # 该次证明的 AK 签名算法
     source: ipxe                  # ipxe（自动入池）| manual（手动录入/导入）
     boot_firmware: snponly        # 首跳固件：snponly（默认，UEFI SNP）| full（全驱动）
     fingerprint:                  # 申报性质，设备上报更新

@@ -13,10 +13,29 @@
 
 ---
 
+## 2026-12-07
+
+### 新增
+
+- **CA 双根重叠轮换**：users / nodes / control 三类 CA 改为活动根 + 待下线根集合，新增 `GET /pki/authorities`、`POST /pki/authorities/{kind}/rotate`、`PUT /pki/authorities/{kind}/active/{root_id}` 与 `DELETE /pki/authorities/{kind}/retiring/{root_id}`。签发只使用活动根；信任包含全部根，CRL 按根生成后拼接下发，组件经 `/enroll/crl` 同步取得信任包与 CRL。轮换后旧证书继续通过 nginx 与组件验证；切回旧根只改变后续签发；下线前检查未过期叶证书并写审计。`/pki/authorities` 在身份页按三类 CA 展示根状态。
+
+### 变更
+
+- **组件信任根重载**：组件刷新 `/enroll/crl` 后若 CA 信任包内容变化，重新执行自身进程以重建入站 TLS 上下文（管理面瞬断），新根不再需要人工重启组件；CRL 变化仍在应用层热更新。
+- **证书台账 issuer 回填**：读取登记表时按本地证书文件回填 users/control 条目缺失的 `issuer`，迁移前签发的证书归入真实签发根，下线门禁不再把它们误计到每个根；组件证书在控制面无本地副本，未知 issuer 仍保守计入直至续期或过期。
+- **CLI 部署拆除命令**：新增顶级 `kurrent reset`，与 `init` / `join` 同属生命周期动词；`--role control|storage|all` 限定范围（默认全部），`--purge` 删除被移除 Worker 的系统盘（母盘不动）、本角色状态根与用户凭据快照，`--backup PATH` 先归档；`--force` 放行非空台账或不可达控制面，`--dry-run` 只打印计划。
+
+### 修复
+
+- **Agent 探测身份校验**：`POST /agents/probe` 不再忽略 `agent_id`。给定 ID 时按 `agent-<id>` 钉住对端 serving 证书 CN；未给定时仍要求对端证书为 `agent-<12 位小写 hex>`，避免把 nvmet-host 当成 Agent。
+- **host check 端口口径**：控制面角色放行 `KURRENT_HTTPS_PORT`（默认 443）与 `KURRENT_BOOT_HTTPS_PORT`（默认 4443），安全启动引导面不再被误报为意外公网监听。
+
 ## 2026-12-06
 
 ### 新增
 
+- **算法策略声明**：控制面声明新增 `spec.crypto`，管理面与引导面分别约束 TLS 最低版本、KEX 组与混合组要求，并约束 CA 生成、叶证书签发与 CRL 使用的密钥/摘要。默认值与既有行为一致；TLS 片段由声明渲染到状态根并由 nginx 只读加载，`GET /config` 报告片段与声明的漂移，`host check` 校验片段存在且不可被组/其他用户改写。
+- **证明信封版本**：`/boot-vars` 在 v1 四字段（`quote` / `quote_sig`）之外接受 v2 `attestation` 信封（URL 编码 JSON，显式 `version` / `ak` / `signature.alg` / `quote` / `pcr`）。信封中的 AK 必须与设备台账一致；未知版本按 `quote_invalid` 拒绝，签名算法与 AK 类型不符按新增原因码 `algorithm_unsupported` 拒绝，两类失败均不消耗 nonce。设备台账与审计记录最近一次证明的版本与算法，设备详情页展示。
 - **部署级拆除**：新增 `kurrent deployment teardown`，按层移除 Worker 目标、Agent 登记与 compose 项目。默认保留系统盘与状态根；`--delete-disks` 才删除被移除 Worker 的系统盘（母盘不动，目标节点不可达时失败）；`--purge-state` 清理本角色状态根与 `~/.kurrent` 快照，`--backup PATH` 先归档且备份失败不删除。`--role all|control|storage`、`--dry-run`、`--force` 分别限定范围、预演与放行非空台账/不可达控制面；逐层继续并在结束时汇总失败，任一步失败退出码为 1。
 
 ## 2026-12-05

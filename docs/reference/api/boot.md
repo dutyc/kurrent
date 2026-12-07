@@ -52,6 +52,8 @@ curl --cert client.crt --key client.key https://<host>/api/cp/boot-assets
 
 给 iPXE 启动脚本读取 per-worker 启动变量。该接口不鉴权，只暴露受控内网启动所需变量。NVMe-oF 凭据（`nbft_secret` / `nbft_tls_psk`）**只在 TPM 证明通过后注入**（`mac` + 一次性 `nonce` + 对该 nonce 的 PCR quote，见本节）。
 
+证明请求有两种编码：v1 用 `quote` 与 `quote_sig` 两个查询参数；v2 用单个 `attestation` 查询参数承载 URL 编码 JSON（`version` / `ak` / `signature.alg` / `quote` / `pcr`）。两者不得同时出现。未知版本或结构错误按 `quote_invalid` 拒绝，算法标识与 AK 类型不符按 `algorithm_unsupported` 拒绝，均不消耗 nonce。字段定义见[固件契约](../firmware-contract.md#挑战-证明)。
+
 > **说明：** 该端点**只读**（启动变量投影，无写副作用）。注册窗口期注册（新 MAC 携 TPM AK 入设备池）已收敛到 `GET /devices/report`（见[设备池](./devices.md)），由 `boot.ipxe.cfg` 在请求 `/boot-vars` 之前先 `chain`。
 
 **限速**：按来源 IP 滑窗限速（默认 240 次/分钟，`KURRENT_CP_RATE_LIMIT_BOOT_VARS` 可覆盖，`<=0` 关闭）。超限返回 `429` + `Retry-After` 并写 `boot_rate_limited` 告警。证明校验是这里最贵的操作，限速只抑制扫描，不作身份边界。
@@ -159,8 +161,9 @@ disk=<os_tag> -> menu_default=boot-os, os=<该盘 os>, os-version=<该盘 os_ver
 | `hostname` | 否 | 无 | 主机名，如 `worker-01` |
 | `format` | 否 | `ipxe` | `ipxe` 或 `json` |
 | `nonce` | 否 | 无 | 挑战-响应一次性 nonce（`/devices/challenge` 签发，见本节）；证明强制（默认开启）下缺失 → `quote_invalid` 拒绝 |
-| `quote` | 否 | 无 | TPMS_ATTEST 原始字节 hex（不含 TPM2B_ATTEST 的 2 字节长度前缀）：对 PCR 0/2/4/7（SHA-256）的 quote，extraData 必须等于 `nonce` 字符串的 ASCII 字节（见本节）；缺失或格式非法 → `quote_invalid` 拒绝 |
-| `quote_sig` | 否 | 无 | AK 私钥对 quote 的签名（hex；ECC P-256 为 DER，RSA-2048 为 PKCS#1 v1.5）；验签失败 → `quote_invalid` 拒绝 |
+| `quote` | 否 | 无 | v1 证明：TPMS_ATTEST 原始字节 hex（不含 TPM2B_ATTEST 的 2 字节长度前缀）：对 PCR 0/2/4/7（SHA-256）的 quote，extraData 必须等于 `nonce` 字符串的 ASCII 字节（见本节）；缺失或格式非法 → `quote_invalid` 拒绝。与 `attestation` 互斥 |
+| `quote_sig` | 否 | 无 | v1 证明：AK 私钥对 quote 的签名（hex；ECC P-256 为 DER，RSA-2048 为 PKCS#1 v1.5）；验签失败 → `quote_invalid` 拒绝。与 `attestation` 互斥 |
+| `attestation` | 否 | 无 | v2 证明：URL 编码 JSON 信封，字段 `version` / `ak` / `signature.alg` / `quote` / `pcr`（结构见[固件契约](../firmware-contract.md#挑战-证明)）；与 `quote` / `quote_sig` 互斥 |
 
 `mac` 和 `hostname` 至少建议传一个。iPXE 端推荐两个都传：
 
@@ -317,7 +320,8 @@ TTL 与额度上限来自声明 `spec.registration`（`windowMaxTtlMinutes` 默�
 |---|---|
 | `missing_mac` | 缺 `mac` |
 | `ak_unregistered` | 台账无 AK |
-| `quote_invalid` | 缺 `nonce`/`quote`/`quote_sig`，或 quote 结构、签名无效 |
+| `quote_invalid` | 缺 `nonce`/证明字段、v1 与 v2 字段混用，或 quote 结构、签名、信封版本无效 |
+| `algorithm_unsupported` | v2 信封的 `signature.alg` 与实际 AK 类型不符 |
 | `nonce_invalid` | nonce 重放或 extraData 不匹配 |
 | `pcr_mismatch` | PCR 摘要与平台基线不符 |
 

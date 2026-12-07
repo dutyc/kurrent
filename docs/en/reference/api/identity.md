@@ -131,7 +131,7 @@ First-report auto-registration: when an `agent` component enrolls (`POST /enroll
 - A non-empty `base_url` must start with `http://` / `https://`, otherwise 400 (no auto-registration)
 - When an already-registered agent enrolls/renews again, only `role.cd` is refreshed; **`base_url` is not written back to the registry** (the registered value is maintained by an administrator via `PUT /agents/{id}`), and a reported host that differs from the registered one only records an `agent.address.drift` audit entry (report-only, never rewritten); control-plane attributes `enabled` / `storager_ip` / `tags` / `remark` are **left untouched**, and fields the node does not report keep their current values
 - An agent reporting `backend=nvmet` gets an extra `nvmet_token` field in the response (derived nvmet-host credential); stgt/lio backends and legacy agents have no such field
-- The response also carries `nodes_crl` / `control_crl` (PEM) and `next_update`, which components persist for inbound/outbound revocation checks; if CRL generation fails these fields are omitted (best effort) and the component fetches them via `/enroll/crl` after startup
+- The response also carries `nodes_crl` / `control_crl` (concatenated per-root CRLs), `ca_nodes_crt` / `ca_control_crt` (concatenated per-root trust bundles) and `next_update`, which components persist for inbound/outbound revocation checks; if CRL generation fails these fields are omitted (best effort) and the component fetches them via `/enroll/crl` after startup
 
 ### One-command join (node side)
 
@@ -157,12 +157,16 @@ cert. The entry `/api/cp/enroll/crl` forces mTLS and admits only `class=componen
 {
   "nodes_crl": "-----BEGIN X509 CRL-----\n...",
   "control_crl": "-----BEGIN X509 CRL-----\n...",
+  "ca_nodes_crt": "-----BEGIN CERTIFICATE-----\n...",
+  "ca_control_crt": "-----BEGIN CERTIFICATE-----\n...",
   "next_update": "2026-11-23T09:00:00+00:00"
 }
 ```
 
-- `nodes_crl` is signed by the nodes CA: components verify **peers** (agent ↔ nvmet-host)
-- `control_crl` is signed by the control CA: components verify the **control-plane client** (4840 inbound)
+- `nodes_crl` contains one CRL per nodes root, concatenated: components verify **peers** (agent ↔ nvmet-host)
+- `control_crl` contains one CRL per control root, concatenated: components verify the **control-plane client** (4840 inbound)
+- `ca_nodes_crt` / `ca_control_crt` are the per-root trust bundles; components refresh them on every poll, so CA rotation needs no re-enrollment
+- `next_update` is the earliest `nextUpdate` among the bundled CRLs
 - Control-plane outbound (agent_client) and agent → nvmet-host outbound also load the nodes CRL and check freshness on every connection; a missing or stale (`nextUpdate` passed) CRL **refuses the connection** (fail-closed, not a degraded allow)
 - Components refresh every 60 seconds by default (`KURRENT_COMPONENT_CRL_REFRESH_SECONDS`; `<=0` disables); a failed fetch keeps the previous snapshot, which is refused once stale
 - Revocation takes effect at the component's next refresh after the control plane writes the CRL (≤60 s by default), with no component restart
@@ -383,6 +387,61 @@ curl -s -X DELETE "$BASE_URL/pki/control/control-plane?reason=key_compromise" \
 
 ```json
 { "revoked": "control-plane", "serials": ["1de29ec7"], "reason": "key_compromise" }
+```
+
+## CA root rotation
+
+Each of the users, nodes, and control CAs keeps one active root and zero or more retiring roots. New certificates are issued only by the active root; a retiring root stops issuing but remains in trust bundles and CRLs until it is explicitly decommissioned. Root material lives under `state/pki/ca/<kind>/roots/<root_id>/`; `ca.crt` and `ca.key` are symlinks to the active root.
+
+| Endpoint | Effect |
+| --- | --- |
+| `GET /pki/authorities` | List the active and retiring roots of all three CAs (`id`, `fingerprint`, `algorithm`, `state`, `since`, `not_after`) |
+| `POST /pki/authorities/{kind}/rotate` | Generate a new root as active; the previous active root becomes retiring |
+| `PUT /pki/authorities/{kind}/active/{root_id}` | Switch a retiring root back to active; issued certificates remain valid |
+| `DELETE /pki/authorities/{kind}/retiring/{root_id}` | Decommission a retiring root; returns `409` while unexpired leaf certificates remain |
+
+`kind` is `users`, `nodes`, or `control`. After a root state change the control plane rewrites trust bundles and CRLs and reloads nginx:
+
+- `ca-bundle.pem`: all users + nodes roots, used by the 443 management face for client certificates;
+- `trust-nodes.pem`: all nodes roots, used by the control plane to verify component serving certificates;
+- `clients.crl`: one CRL per users and nodes root, concatenated; `nodes.crl` and `control.crl` work the same way;
+- components receive the latest trust bundles and CRLs through `/enroll/crl`, effective within 60 seconds by default; when the set of trusted roots changes, a component re-executes itself to rebuild its inbound TLS context (a brief management-plane interruption), while CRL changes are applied in-process.
+
+Revocation entries are routed to the CRL of their issuing root. Legacy entries without an issuer are included in every root's CRL so rotation never relaxes revocation. Registry reads backfill the issuer of users/control entries from local certificate files; component certificates have no local copy on the control plane, so unknown-issuer entries remain conservatively counted. Before decommissioning, the control plane checks the corresponding registry for unexpired certificates under that root, including legacy entries with an unknown issuer.
+
+```bash
+curl -s -X POST "$BASE_URL/pki/authorities/nodes/rotate" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+```json
+{
+  "kind": "nodes",
+  "active": {
+    "kind": "nodes",
+    "id": "1cd69954c240dc69",
+    "state": "active",
+    "since": "2026-12-07T04:00:00+00:00",
+    "fingerprint": "1cd69954c240dc69e7f0b6a1c2d3e4f5061728394a5b6c7d8e9f0a1b2c3d4e5f",
+    "algorithm": "rsa-3072",
+    "subject": "OU=ca-root-1ee4f8ca904f3609bf7f047962d6d468e1a1be36,CN=kurrent-ca-nodes",
+    "not_before": "2026-12-07T03:55:00+00:00",
+    "not_after": "2036-12-04T04:00:00+00:00"
+  },
+  "retiring": [
+    {
+      "kind": "nodes",
+      "id": "2ec918325389fae1",
+      "state": "retiring",
+      "since": "2026-12-07T04:00:00+00:00",
+      "fingerprint": "2ec918325389fae1c0d1e2f3a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7",
+      "algorithm": "rsa-3072",
+      "subject": "OU=ca-root-1ee4f8ca904f3609bf7f047962d6d468e1a1be36,CN=kurrent-ca-nodes",
+      "not_before": "2026-11-01T08:00:00+00:00",
+      "not_after": "2036-10-29T08:00:00+00:00"
+    }
+  ]
+}
 ```
 
 ---
