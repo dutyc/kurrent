@@ -28,6 +28,8 @@ import urllib.parse
 from pathlib import Path
 from typing import Any
 
+from .security import load_pem_crls
+
 from cryptography import x509
 from cryptography.x509.oid import NameOID
 from fastapi import HTTPException
@@ -116,10 +118,13 @@ class NvmetHostClient:
         """每次请求新建上下文：CRL 刷新后立即生效；缺失/过期 fail-closed。"""
         crl_path = self.pki_dir / "nodes.crl"
         try:
-            crl = x509.load_pem_x509_crl(crl_path.read_bytes())
+            crls = load_pem_crls(crl_path.read_bytes())
         except (OSError, ValueError):
             raise NvmetHostError(0, f"nodes CRL unavailable: {crl_path}") from None
-        if _dt.datetime.now(_dt.timezone.utc) >= crl.next_update_utc:
+        if not crls:
+            raise NvmetHostError(0, f"nodes CRL bundle is empty: {crl_path}")
+        now = _dt.datetime.now(_dt.timezone.utc)
+        if any(now >= crl.next_update_utc for crl in crls):
             raise NvmetHostError(0, f"nodes CRL expired: {crl_path}")
         ctx = ssl.create_default_context(cafile=str(self.pki_dir / "ca-nodes.crt"))
         ctx.load_verify_locations(str(crl_path))

@@ -876,7 +876,8 @@ if __name__ == "__main__":
         log.warning("component security disabled: %s=1", security.INSECURE_ENV)
     pki_dir = DEFAULT_PKI_DIR
     context = security.build_server_context(Path(pki_dir), "ca-nodes.crt")
-    security.start_refresh_thread(build_client(), Path(pki_dir), security.CRL_STORE)
+    security.start_refresh_thread(build_client(), Path(pki_dir), security.CRL_STORE,
+                                  on_trust_change=security.exec_restart("app.main"))
     uvicorn.run(
         app, uds=sock, http="h11", log_level="info", proxy_headers=False,
         ssl_context_factory=lambda _config, _default: context,

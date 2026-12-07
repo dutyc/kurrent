@@ -5,6 +5,7 @@ import datetime as dt
 import http.client
 import json
 import os
+import re
 import socket
 import ssl
 import sys
@@ -42,10 +43,13 @@ def main() -> int:
     crl_path = os.path.join(PKI_DIR, "nodes.crl")
     try:
         with open(crl_path, "rb") as fh:
-            crl = x509.load_pem_x509_crl(fh.read())
+            text = fh.read().decode("utf-8", errors="strict")
+        crls = [x509.load_pem_x509_crl(block.encode()) for block in
+                re.findall(r"-----BEGIN X509 CRL-----.*?-----END X509 CRL-----", text, re.S)]
     except (OSError, ValueError):
         return 1
-    if dt.datetime.now(dt.timezone.utc) >= crl.next_update_utc:
+    now = dt.datetime.now(dt.timezone.utc)
+    if not crls or any(now >= crl.next_update_utc for crl in crls):
         return 1
     ctx = ssl.create_default_context(cafile=os.path.join(PKI_DIR, "ca-nodes.crt"))
     ctx.load_verify_locations(crl_path)

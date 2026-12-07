@@ -9,16 +9,20 @@ agent-<id>（正常调用）与 nvmet-<id>（本组件健康检查自检）。
 """
 
 import functools
+import hashlib
 import inspect
 import logging
 import os
+import re
 import ssl
+import sys
 import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
 from cryptography import x509
+from cryptography.hazmat.primitives import hashes
 from cryptography.x509.oid import NameOID
 from fastapi import HTTPException
 
@@ -64,11 +68,12 @@ class CrlStore:
         self._snapshots: dict[str, CrlSnapshot] = {}
 
     def update(self, kind: str, crl) -> None:
-        snapshot = CrlSnapshot(
-            revoked=frozenset(entry.serial_number for entry in crl),
-            next_update=crl.next_update_utc,
-            fetched_at=datetime.now(timezone.utc),
-        )
+        self.update_many(kind, frozenset(entry.serial_number for entry in crl),
+                         crl.next_update_utc)
+
+    def update_many(self, kind: str, revoked: frozenset[int], next_update: datetime) -> None:
+        snapshot = CrlSnapshot(revoked=revoked, next_update=next_update,
+                               fetched_at=datetime.now(timezone.utc))
         with self._lock:
             self._snapshots[kind] = snapshot
 
@@ -174,27 +179,80 @@ def verify_peer(scope, *, allowed_cns: set[str], issuer_cn: str,
     return ident
 
 
+def load_pem_crls(data: bytes) -> list[x509.CertificateRevocationList]:
+    """解析拼接的 CRL PEM 包（cryptography 单次加载只读第一张）。"""
+    text = data.decode("utf-8", errors="strict")
+    blocks = re.findall(r"-----BEGIN X509 CRL-----.*?-----END X509 CRL-----", text, re.S)
+    return [x509.load_pem_x509_crl(block.encode()) for block in blocks]
+
+
+def _load_ca_bundle_data(data: bytes) -> list:
+    text = data.decode("utf-8", errors="strict")
+    blocks = re.findall(r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", text, re.S)
+    return [x509.load_pem_x509_certificate(block.encode()) for block in blocks]
+
+
+def _load_local_ca_bundle(path: Path) -> list:
+    try:
+        return _load_ca_bundle_data(path.read_bytes())
+    except (OSError, ValueError):
+        return []
+
+
+def _write_text(path: Path, text: str, ref: Path) -> None:
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
+    _align_owner(path, ref)
+
+
 def write_crls(pki_dir: Path, data: dict, store: CrlStore) -> None:
-    """校验 issuer 与签名后原子落盘 nodes.crl/control.crl 并更新内存快照。"""
+    """校验信任包与 CRL 后原子落盘，并按全部根合并吊销集合与最早 next_update。"""
+    pki_dir = Path(pki_dir)
+    ca_bundles: dict[str, tuple[str, list]] = {}
+    for kind, field in (("nodes", "ca_nodes_crt"), ("control", "ca_control_crt")):
+        pem = str(data.get(field) or "")
+        if not pem:
+            continue
+        certs = _load_ca_bundle_data(pem.encode())
+        if not certs:
+            raise ValueError(f"ca response has no certificates: {field}")
+        ca_bundles[kind] = (pem, certs)
+
+    updates: list[tuple[str, str, frozenset[int], datetime]] = []
     for kind, field in (("nodes", "nodes_crl"), ("control", "control_crl")):
         pem = str(data.get(field) or "")
         if not pem:
             raise ValueError(f"crl response missing {field}")
-        crl = x509.load_pem_x509_crl(pem.encode())
-        ca_path = Path(pki_dir) / CRL_CA_FILES[kind]
-        if _name_cn(crl.issuer) != ca_subject_cn(str(ca_path)):
-            raise ValueError(f"{field} issuer mismatch")
-        ca = x509.load_pem_x509_certificate(ca_path.read_bytes())
-        if not crl.is_signature_valid(ca.public_key()):
-            raise ValueError(f"{field} signature mismatch")
-        path = Path(pki_dir) / f"{kind}.crl"
-        tmp = path.with_suffix(".crl.tmp")
-        tmp.write_text(pem, encoding="utf-8")
-        os.chmod(tmp, 0o644)
-        os.replace(tmp, path)
-        _align_owner(path, Path(pki_dir))
-        store.update(kind, crl)
+        crls = load_pem_crls(pem.encode())
+        if not crls:
+            raise ValueError(f"crl response has no CRLs: {field}")
+        ca_path = pki_dir / CRL_CA_FILES[kind]
+        certs = list((ca_bundles.get(kind) or ("", []))[1])
+        seen = {cert.fingerprint(hashes.SHA256()) for cert in certs}
+        for cert in _load_local_ca_bundle(ca_path):
+            if cert.fingerprint(hashes.SHA256()) not in seen:
+                certs.append(cert)
+                seen.add(cert.fingerprint(hashes.SHA256()))
+        revoked: set[int] = set()
+        next_update = None
+        for crl in crls:
+            issuer = next((cert for cert in certs
+                           if crl.issuer == cert.subject and crl.is_signature_valid(cert.public_key())),
+                          None)
+            if issuer is None:
+                raise ValueError(f"{field} issuer mismatch or signature mismatch")
+            revoked.update(entry.serial_number for entry in crl)
+            if next_update is None or crl.next_update_utc < next_update:
+                next_update = crl.next_update_utc
+        updates.append((kind, pem, frozenset(revoked), next_update))
 
+    for kind, (pem, _) in ca_bundles.items():
+        _write_text(pki_dir / CRL_CA_FILES[kind], pem, pki_dir)
+    for kind, pem, revoked, next_update in updates:
+        _write_text(pki_dir / f"{kind}.crl", pem, pki_dir)
+        store.update_many(kind, revoked, next_update)
 
 def refresh_once(client, pki_dir: Path, store: CrlStore) -> None:
     write_crls(Path(pki_dir), client.fetch_crls(), store)
@@ -220,25 +278,66 @@ def _initial_fetch(client, pki_dir: Path, store: CrlStore,
     return False
 
 
-def start_refresh_thread(client, pki_dir: Path, store: CrlStore) -> threading.Thread | None:
-    """后台初始重试 + 周期刷新；初始失败不退出（degraded，入站 fail-closed）。"""
+def trust_bundle_digest(pki_dir: Path) -> str:
+    """两份 CA 信任包的内容摘要；变化意味着入站 TLS 的信任根集合变了。"""
+    digest = hashlib.sha256()
+    for kind in sorted(CRL_CA_FILES):
+        digest.update(kind.encode())
+        try:
+            digest.update((Path(pki_dir) / CRL_CA_FILES[kind]).read_bytes())
+        except FileNotFoundError:
+            pass
+    return digest.hexdigest()
+
+
+def exec_restart(module: str):
+    """重新执行本进程；入站 SSLContext 只能在启动时加载 CA，故靠进程重建生效。"""
+    def _restart() -> None:
+        log.warning("trust bundle changed; re-exec %s to load new CA roots", module)
+        logging.shutdown()
+        os.execv(sys.executable, [sys.executable, "-m", module])
+    return _restart
+
+
+def _watch_trust_digest(pki_dir: Path, state: dict, on_change) -> None:
+    current = trust_bundle_digest(pki_dir)
+    if current == state["digest"]:
+        return
+    state["digest"] = current
+    if on_change is None:
+        log.warning("trust bundle changed; restart required to load new CA roots")
+        return
+    on_change()
+
+
+def start_refresh_thread(client, pki_dir: Path, store: CrlStore,
+                         on_trust_change=None) -> threading.Thread | None:
+    """后台初始重试 + 周期刷新；初始失败不退出（degraded，入站 fail-closed）。
+
+    信任包变化时调用 on_trust_change：运行中的入站 SSLContext 无法热加载 CA，
+    组件据此重建进程（见 exec_restart）。CRL 仍由应用层热更新，不触发重建。
+    """
     try:
         interval = int(os.environ.get(REFRESH_ENV, DEFAULT_REFRESH_SECONDS))
     except ValueError:
         interval = DEFAULT_REFRESH_SECONDS
+    state = {"digest": trust_bundle_digest(pki_dir)}
     if interval <= 0:
         log.warning("crl: refresh disabled (%s=%s)", REFRESH_ENV, interval)
         _initial_fetch(client, pki_dir, store)
+        _watch_trust_digest(pki_dir, state, on_trust_change)
         return None
 
     def _loop() -> None:
         _initial_fetch(client, pki_dir, store)
+        _watch_trust_digest(pki_dir, state, on_trust_change)
         while True:
             threading.Event().wait(interval)
             try:
                 refresh_once(client, pki_dir, store)
             except Exception as exc:
                 log.warning("crl: refresh failed: %s", exc)
+            _watch_trust_digest(pki_dir, state, on_trust_change)
 
     thread = threading.Thread(target=_loop, name="crl-refresh", daemon=True)
     thread.start()

@@ -20,6 +20,7 @@ import ipaddress
 import json
 import logging
 import os
+import re
 import ssl
 import urllib.error
 import urllib.request
@@ -41,6 +42,18 @@ SELF_CHECK_ENV = "KURRENT_PKI_SELF_CHECK"
 # 后端 ISO 光驱能力（与各 backend capabilities() 的 cd 字段一致）：stgt 支持，lio/nvmet 不支持。
 # agent 引导时随 enroll 上报，控制面自动登记据此推导 role.cd 与标签。
 BACKEND_CD_CAPABILITY = {"stgt": True, "lio": False, "nvmet": False}
+
+
+def _load_pem_crls(data: bytes) -> list[x509.CertificateRevocationList]:
+    text = data.decode("utf-8", errors="strict")
+    blocks = re.findall(r"-----BEGIN X509 CRL-----.*?-----END X509 CRL-----", text, re.S)
+    return [x509.load_pem_x509_crl(block.encode()) for block in blocks]
+
+
+def _load_ca_bundle(path: Path) -> list:
+    text = path.read_text(encoding="utf-8")
+    blocks = re.findall(r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", text, re.S)
+    return [x509.load_pem_x509_certificate(block.encode()) for block in blocks]
 
 
 def _san(value: str):
@@ -198,8 +211,8 @@ class PkiClient:
         仅当 CRL 可验证且命中序列号时才触发重新 enroll。"""
         if os.environ.get(SELF_CHECK_ENV) == "0":
             return False
-        crl = self._fetch_public_crl()
-        if crl is None:
+        crls = self._fetch_public_crls()
+        if crls is None:
             return False
         for name in ("client.crt", "serving.crt"):
             path = self.pki_dir / name
@@ -207,15 +220,16 @@ class PkiClient:
                 cert = x509.load_pem_x509_certificate(path.read_bytes())
             except (OSError, ValueError):
                 continue
-            if crl.get_revoked_certificate_by_serial_number(cert.serial_number) is not None:
+            if any(crl.get_revoked_certificate_by_serial_number(cert.serial_number) is not None
+                   for crl in crls):
                 log.warning("pki: %s serial %x is revoked", name, cert.serial_number)
                 return True
         return False
 
-    def _fetch_public_crl(self):
+    def _fetch_public_crls(self):
         ca_path = self.pki_dir / "ca-nodes.crt"
         try:
-            ca = x509.load_pem_x509_certificate(ca_path.read_bytes())
+            cas = _load_ca_bundle(ca_path)
         except (OSError, ValueError):
             log.warning("pki: cannot load %s for revocation self-check", ca_path)
             return None
@@ -224,17 +238,23 @@ class PkiClient:
                 f"{self.cp_base}{PUBLIC_NODES_CRL_PATH}", method="GET")
             with urllib.request.urlopen(
                     req, context=self._cp_context(False), timeout=CRL_FETCH_TIMEOUT) as resp:
-                crl = x509.load_pem_x509_crl(resp.read())
+                crls = _load_pem_crls(resp.read())
         except (urllib.error.URLError, OSError, ValueError) as exc:
             log.warning("pki: revocation self-check skipped (%s)", exc)
             return None
-        if crl.issuer != ca.subject or not crl.is_signature_valid(ca.public_key()):
-            log.warning("pki: public CRL issuer/signature mismatch; ignoring")
+        if not crls:
+            log.warning("pki: public CRL bundle is empty; ignoring")
             return None
-        if crl.next_update_utc is None or crl.next_update_utc <= _dt.datetime.now(_dt.timezone.utc):
-            log.warning("pki: public CRL is stale; ignoring")
-            return None
-        return crl
+        now = _dt.datetime.now(_dt.timezone.utc)
+        for crl in crls:
+            if not any(crl.issuer == ca.subject and crl.is_signature_valid(ca.public_key())
+                       for ca in cas):
+                log.warning("pki: public CRL issuer/signature mismatch; ignoring")
+                return None
+            if crl.next_update_utc is None or crl.next_update_utc <= now:
+                log.warning("pki: public CRL is stale; ignoring")
+                return None
+        return crls
 
     # ---- 内部 ----
 
