@@ -32,7 +32,7 @@ func Do(method, path string, body any) []byte {
 }
 
 // Try 发送请求并返回状态码与响应体：网络/构建错误以 error 返回，非 2xx 不退出。
-// 供需要逐项汇总失败、继续后续步骤的命令使用（例如部署级 teardown）。
+// 供需要逐项汇总失败、继续后续步骤的命令使用（例如部署级 reset）。
 func Try(method, path string, body any) (int, []byte, error) {
 	client, server := endpoint()
 	var rd io.Reader

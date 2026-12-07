@@ -34,7 +34,7 @@ eval "$(kurrent deployment show -o env)"
 docker compose ps
 ```
 
-`kurrent deployment teardown` 按层拆除本机部署，默认保留数据：系统盘与状态根都不动。`--delete-disks` 删除被移除 Worker 的系统盘（母盘永不删除，目标节点不可达时该步失败）；`--purge-state` 删除本角色对应的状态根与 `~/.kurrent` 快照，`--backup PATH` 先归档、备份失败则不删除。`--role control` 保留 Worker 与 Agent 台账。台账非空或控制面不可达但本地状态仍在时须加 `--force`；`--dry-run` 只打印计划，不发控制面写请求、不改本地文件。某层失败仍继续后续层并在结束时汇总，任一步失败退出码为 1。
+`kurrent reset` 按层拆除本机部署，默认保留数据：系统盘与状态根都不动。`--purge` 才删除被移除 Worker 的系统盘（母盘永不删除，目标节点不可达时该步失败），并清理本角色状态根与 `~/.kurrent` 快照；`--backup PATH` 先归档、备份失败则不删除。`--role control|storage|all` 限定范围（默认全部）：`control` 保留 Worker 与 Agent 台账，`storage` 只处理本机 Worker。台账非空或控制面不可达但本地状态仍在时须加 `--force`；`--dry-run` 只打印计划，不发控制面写请求、不改本地文件。某层失败仍继续后续层并在结束时汇总，任一步失败退出码为 1。
 
 ## 配置
 
@@ -149,12 +149,11 @@ kurrent [--credentials PATH] [--server URL] [--token T] <group> <verb> [args]
                                               --adopt-state 迁移仓库内旧状态）
   deployment show [-o yaml|env]               只读展示部署记录、仓库根/状态根；env 输出
                                               手工 compose 所需的插值变量
-  deployment teardown [--role all|control|storage] [--dry-run]
-       [--delete-disks] [--purge-state [--backup PATH]] [--force]
+  delete [control|storage] [--dry-run] [--purge [--backup PATH]] [--force]
                                               分层拆除部署：移除 Worker 目标、Agent 登记与
                                               compose 项目；默认保留系统盘与状态根，
-                                              --delete-disks 才删 Worker 系统盘（母盘不动），
-                                              --purge-state 才清状态根与用户凭据快照
+                                              --purge 才删 Worker 系统盘（母盘不动）并清
+                                              状态根与用户凭据快照
   join <cp-url> [--agent-id ID] [--config PATH] [--token T] [--dir PATH]
        [--state-dir PATH] [--cp-ca FILE] [--adopt-state]
                                               节点侧加入：
