@@ -3,10 +3,12 @@
 import logging
 
 from cryptography import x509
-from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 import datetime as _dt
+
+from . import profile as crypto_profile
 
 log = logging.getLogger("control-plane")
 
@@ -24,7 +26,7 @@ def _build_csr(key, cn: str, sans: list[str] | None = None, orgs: list[str] | No
             ),
             critical=False,
         )
-    return builder.sign(key, hashes.SHA256()).public_bytes(serialization.Encoding.PEM)
+    return builder.sign(key, crypto_profile.digest()).public_bytes(serialization.Encoding.PEM)
 
 
 def _ip_or_dns(value: str):
@@ -42,6 +44,8 @@ def _parse_csr(csr_pem: bytes) -> x509.CertificateSigningRequest:
     pub = csr.public_key()
     if isinstance(pub, rsa.RSAPublicKey) and pub.key_size < 2048:
         raise ValueError(f"csr rsa key too small: {pub.key_size}")
+    if not crypto_profile.csr_key_allowed(pub):
+        raise ValueError("csr key algorithm is not allowed by spec.crypto.signatures.leafKeys")
     return csr
 
 
@@ -88,7 +92,7 @@ def _sign_csr(ca_cert, ca_key, csr_pem: bytes, usage: str,
     )
     if sans:
         builder = builder.add_extension(x509.SubjectAlternativeName([_ip_or_dns(s) for s in sans]), critical=False)
-    cert = builder.sign(private_key=ca_key, algorithm=hashes.SHA256())
+    cert = builder.sign(private_key=ca_key, algorithm=crypto_profile.digest())
     return cert.public_bytes(serialization.Encoding.PEM)
 
 

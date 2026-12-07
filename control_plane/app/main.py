@@ -147,6 +147,10 @@ try:
     pki.ensure_admin_credentials(
         config.settings.pki_dir, *ca_set["users"], config.settings.admin_conf,
     )
+    # TLS 协议/组由 spec.crypto 渲染；nginx 只读挂载该目录（启动前等待文件就绪）。
+    pki.write_tls_snippets(config.settings.pki_dir)
+    for warning in pki.deprecation_warnings():
+        log.warning("crypto: %s", warning)
     pki.write_nginx_trust_bundle(config.settings.pki_dir)
     # CRL 缺失会让 nginx 启动失败（ssl_crl 引用该文件）：启动时无条件重签
     # clients.crl（users + nodes），即使尚无吊销条目。

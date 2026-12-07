@@ -216,6 +216,102 @@ class CredentialsSpec(BaseModel):
         60, alias="reconcileIntervalSeconds", ge=0, le=86400)
 
 
+class TlsFaceSpec(BaseModel):
+    """单个 TLS 面的策略：管理面 443 与引导面 4443 各一份。"""
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    min_version: Literal["1.2", "1.3"] = Field("1.2", alias="minVersion")
+    # 空列表 = 沿用 OpenSSL 库默认组；非空时渲染为 ssl_conf_command Groups
+    kex_groups: list[str] = Field(default_factory=list, alias="kexGroups")
+    hybrid_required: bool = Field(False, alias="hybridRequired")
+
+    @field_validator("kex_groups")
+    @classmethod
+    def _check_groups(cls, value: list[str]) -> list[str]:
+        if len(set(value)) != len(value):
+            raise ValueError("kexGroups must not contain duplicates")
+        for group in value:
+            if not re.fullmatch(r"[A-Za-z0-9-]+", group):
+                raise ValueError(f"invalid kex group name: {group}")
+        return value
+
+    @model_validator(mode="after")
+    def _check_hybrid(self) -> "TlsFaceSpec":
+        if self.hybrid_required:
+            if self.min_version != "1.3":
+                raise ValueError("hybridRequired requires minVersion 1.3")
+            if not any("MLKEM" in group.upper() for group in self.kex_groups):
+                raise ValueError("hybridRequired requires a hybrid group in kexGroups")
+        return self
+
+
+class TlsProfileSpec(BaseModel):
+    """spec.crypto.tls：管理面与引导面分档。"""
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    management: TlsFaceSpec = Field(default_factory=TlsFaceSpec)
+    boot: TlsFaceSpec = Field(default_factory=TlsFaceSpec)
+
+
+class DeprecationEntry(BaseModel):
+    """算法弃用日期：到期后继续留在允许集里会告警。"""
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    algorithm: str = Field(alias="algorithm", min_length=1, max_length=32)
+    at: str = Field(alias="at", min_length=10, max_length=10)
+
+    @field_validator("at")
+    @classmethod
+    def _check_date(cls, value: str) -> str:
+        import datetime as _dt
+        try:
+            _dt.date.fromisoformat(value)
+        except ValueError as exc:
+            raise ValueError("at must be an ISO date (YYYY-MM-DD)") from exc
+        return value
+
+
+class SignaturePolicySpec(BaseModel):
+    """spec.crypto.signatures：签发允许的密钥/摘要集合。"""
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    ca_keys: list[Literal["rsa-3072"]] = Field(default_factory=lambda: ["rsa-3072"], alias="caKeys")
+    leaf_keys: list[Literal["rsa-2048", "ecdsa-p256"]] = Field(
+        default_factory=lambda: ["rsa-2048", "ecdsa-p256"], alias="leafKeys")
+    hashes: list[Literal["sha256", "sha384"]] = Field(
+        default_factory=lambda: ["sha256"], alias="hashes")
+    deprecate: list[DeprecationEntry] = Field(default_factory=list)
+
+    @field_validator("ca_keys", "leaf_keys", "hashes")
+    @classmethod
+    def _check_non_empty_unique(cls, value: list[str], info) -> list[str]:
+        if not value:
+            raise ValueError(f"{info.field_name} must contain at least one value")
+        if len(set(value)) != len(value):
+            raise ValueError(f"{info.field_name} must not contain duplicates")
+        return value
+
+    @model_validator(mode="after")
+    def _check_deprecations(self) -> "SignaturePolicySpec":
+        allowed = set(self.ca_keys) | set(self.leaf_keys) | set(self.hashes)
+        seen: set[str] = set()
+        for entry in self.deprecate:
+            if entry.algorithm not in allowed:
+                raise ValueError(f"deprecate entry names an algorithm outside the allowlists: {entry.algorithm}")
+            if entry.algorithm in seen:
+                raise ValueError(f"duplicate deprecate entry: {entry.algorithm}")
+            seen.add(entry.algorithm)
+        return self
+
+
+class CryptoSpec(BaseModel):
+    """spec.crypto：算法允许集与 TLS 策略（默认值等于既有行为）。"""
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    tls: TlsProfileSpec = Field(default_factory=TlsProfileSpec)
+    signatures: SignaturePolicySpec = Field(default_factory=SignaturePolicySpec)
+
+
 class Spec(BaseModel):
     """spec：networking 必填，其余块带默认值；未知字段拒绝。"""
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
@@ -227,6 +323,7 @@ class Spec(BaseModel):
     auth: AuthSpec = Field(default_factory=AuthSpec)
     registration: RegistrationSpec = Field(default_factory=RegistrationSpec)
     credentials: CredentialsSpec = Field(default_factory=CredentialsSpec)
+    crypto: CryptoSpec = Field(default_factory=CryptoSpec)
     agent_timeout_sec: float = Field(10, alias="agentTimeoutSec", gt=0, le=600)
 
 

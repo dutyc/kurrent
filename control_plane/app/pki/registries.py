@@ -4,13 +4,16 @@ import logging
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
+
+from . import profile as crypto_profile
 from pathlib import Path
 import datetime as _dt
 import os
 import re
 import yaml
-from .common import CA_FILENAME, CA_KEY_FILENAME, COMPONENT_CRL_NEXT_UPDATE_DAYS, CRL_NEXT_UPDATE_DAYS, REVOCATION_REASONS, USERS_REGISTRY_FILENAME, _CRL_LOCK
-from .common import _align_owner, _issuer_cn, _load_cert, _load_key, _parse_ts, _subject_cn, ca_dir
+from .common import COMPONENT_CRL_NEXT_UPDATE_DAYS, CRL_NEXT_UPDATE_DAYS, REVOCATION_REASONS, USERS_REGISTRY_FILENAME, _CRL_LOCK
+from .common import _align_owner, _load_cert, _load_key, _parse_ts, _subject_cn
+from .ca import ca_trust_pem, issuer_root_id, root_paths
 
 log = logging.getLogger("control-plane")
 
@@ -18,11 +21,12 @@ def _registry_path(pki_dir: Path) -> Path:
     return Path(pki_dir) / "users" / USERS_REGISTRY_FILENAME
 
 
-def _cert_registry_entry(cert) -> dict:
+def _cert_registry_entry(cert, issuer: str = "") -> dict:
     return {
         "cn": _subject_cn(cert),
         "serial": int(cert.serial_number),
         "fingerprint": cert.fingerprint(hashes.SHA256()).hex(),
+        "issuer": issuer,
         "created_at": cert.not_valid_before_utc.isoformat(),
         "expires_at": cert.not_valid_after_utc.isoformat(),
         "revoked_at": "",
@@ -49,19 +53,28 @@ def _save_user_registry(pki_dir: Path, registry: dict) -> None:
 
 
 def _sync_user_registry(pki_dir: Path) -> dict:
-    """把 pki/users/*/client.crt 中未登记的证书补进登记表（兼容旧版本签发的证书）。"""
+    """登记 pki/users 下的证书文件；旧条目缺 issuer 时按证书文件回填。
+
+    回填让迁移前签发的证书归入其真实签发根，下线门禁不再把它们计入每个根。
+    """
     registry = _load_user_registry(pki_dir)
     changed = False
-    for cert_path in sorted((Path(pki_dir) / "users").glob("*/client.crt")):
+    paths = list((Path(pki_dir) / "users").glob("*/client.crt"))
+    paths += list((Path(pki_dir) / "users").glob("*/issued/*.crt"))
+    for cert_path in sorted(paths):
         try:
             cert = _load_cert(cert_path)
         except (OSError, ValueError):
             continue
         key = format(cert.serial_number, "x")
-        if key in registry:
-            continue
-        registry[key] = _cert_registry_entry(cert)
-        changed = True
+        issuer = issuer_root_id(pki_dir, "users", cert)
+        entry = registry.get(key)
+        if entry is None:
+            registry[key] = _cert_registry_entry(cert, issuer)
+            changed = True
+        elif not entry.get("issuer") and issuer:
+            entry["issuer"] = issuer
+            changed = True
     if changed:
         _save_user_registry(pki_dir, registry)
     return registry
@@ -75,7 +88,7 @@ def register_user_cert(pki_dir: Path, cert_path: Path) -> None:
         registry = _load_user_registry(pki_dir)
         if key in registry:
             return
-        registry[key] = _cert_registry_entry(cert)
+        registry[key] = _cert_registry_entry(cert, issuer_root_id(pki_dir, "users", cert))
         _save_user_registry(pki_dir, registry)
 
 
@@ -93,6 +106,7 @@ def list_user_certs(pki_dir: Path) -> list[dict]:
                 "cn": str(entry.get("cn") or ""),
                 "serial": key,
                 "fingerprint": str(entry.get("fingerprint") or ""),
+                "issuer": str(entry.get("issuer") or ""),
                 "created_at": str(entry.get("created_at") or ""),
                 "expires_at": str(entry.get("expires_at") or ""),
                 "revoked_at": str(entry.get("revoked_at") or ""),
@@ -189,7 +203,7 @@ def register_component_cert(pki_dir: Path, cert_pem: bytes, agent_id: str, kind:
         registry = _load_component_registry(pki_dir)
         if key in registry:
             return
-        entry = _cert_registry_entry(cert)
+        entry = _cert_registry_entry(cert, issuer_root_id(pki_dir, "nodes", cert))
         entry["agent_id"] = agent_id
         entry["kind"] = kind
         registry[key] = entry
@@ -212,6 +226,7 @@ def list_component_certs(pki_dir: Path) -> list[dict]:
                 "kind": str(entry.get("kind") or ""),
                 "serial": key,
                 "fingerprint": str(entry.get("fingerprint") or ""),
+                "issuer": str(entry.get("issuer") or ""),
                 "created_at": str(entry.get("created_at") or ""),
                 "expires_at": str(entry.get("expires_at") or ""),
                 "revoked_at": str(entry.get("revoked_at") or ""),
@@ -310,24 +325,23 @@ def _sync_control_registry(pki_dir: Path) -> dict:
     落在 components/<component>/client.crt，可按 issuer 识别。
     """
     registry = _load_control_registry(pki_dir)
-    try:
-        control_ca = _load_cert(ca_dir(pki_dir, "control") / CA_FILENAME)
-        issuer_cn = _subject_cn(control_ca)
-    except (OSError, ValueError):
-        return registry
     changed = False
     for cert_path in sorted((Path(pki_dir) / "components").glob("*/client.crt")):
         try:
             cert = _load_cert(cert_path)
         except (OSError, ValueError):
             continue
-        if _issuer_cn(cert) != issuer_cn:
+        issuer = issuer_root_id(pki_dir, "control", cert)
+        if not issuer:
             continue
         key = format(cert.serial_number, "x")
-        if key in registry:
-            continue
-        registry[key] = _cert_registry_entry(cert)
-        changed = True
+        entry = registry.get(key)
+        if entry is None:
+            registry[key] = _cert_registry_entry(cert, issuer)
+            changed = True
+        elif not entry.get("issuer"):
+            entry["issuer"] = issuer
+            changed = True
     if changed:
         _save_control_registry(pki_dir, registry)
     return registry
@@ -341,7 +355,7 @@ def register_control_cert(pki_dir: Path, cert_pem: bytes) -> None:
         registry = _load_control_registry(pki_dir)
         if key in registry:
             return
-        registry[key] = _cert_registry_entry(cert)
+        registry[key] = _cert_registry_entry(cert, issuer_root_id(pki_dir, "control", cert))
         _save_control_registry(pki_dir, registry)
 
 
@@ -359,6 +373,7 @@ def list_control_certs(pki_dir: Path) -> list[dict]:
                 "cn": str(entry.get("cn") or ""),
                 "serial": key,
                 "fingerprint": str(entry.get("fingerprint") or ""),
+                "issuer": str(entry.get("issuer") or ""),
                 "created_at": str(entry.get("created_at") or ""),
                 "expires_at": str(entry.get("expires_at") or ""),
                 "revoked_at": str(entry.get("revoked_at") or ""),
@@ -417,11 +432,11 @@ def revoke_control_cert(pki_dir: Path, cn: str, reason: str = "unspecified",
         ]
 
 
-def _build_crl(pki_dir: Path, kind: str, revoked: list[dict],
+def _build_crl(root_cert_path: Path, root_key_path: Path, revoked: list[dict],
                next_update_days: int = CRL_NEXT_UPDATE_DAYS) -> bytes:
-    """按指定 CA 签发一张 CRL；revoked 条目为登记表记录（含 serial/revoked_at/reason）。"""
-    ca_cert = _load_cert(ca_dir(pki_dir, kind) / CA_FILENAME)
-    ca_key = _load_key(ca_dir(pki_dir, kind) / CA_KEY_FILENAME)
+    """由某一根签发一张 CRL；revoked 条目为登记表记录（含 serial/revoked_at/reason）。"""
+    ca_cert = _load_cert(root_cert_path)
+    ca_key = _load_key(root_key_path)
     now = _dt.datetime.now(_dt.timezone.utc)
     builder = (
         x509.CertificateRevocationListBuilder()
@@ -446,41 +461,59 @@ def _build_crl(pki_dir: Path, kind: str, revoked: list[dict],
         x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_key.public_key()),
         critical=False,
     )
-    crl = builder.sign(private_key=ca_key, algorithm=hashes.SHA256())
+    crl = builder.sign(private_key=ca_key, algorithm=crypto_profile.digest())
     return crl.public_bytes(serialization.Encoding.PEM)
 
 
-def write_nginx_crl(pki_dir: Path) -> Path:
-    """重签 users/nodes/control CRL 并写入 nginx 卷。
+def _revoked_entries(registry: dict) -> list[dict]:
+    return [
+        e for e in registry.values()
+        if isinstance(e, dict) and e.get("revoked_at") and e.get("serial") is not None
+    ]
 
-    - clients.crl：users + nodes 拼接，nginx 443 的 ssl_crl 使用；
-    - nodes.crl：组件域（agent/nvmet-host）单独使用，出站 TLS 加载；
-    - control.crl：控制面自身证书，组件入站校验使用。
+
+def _entries_for_root(entries: list[dict], root_id: str) -> list[dict]:
+    """按 issuer 路由吊销条目；缺失 issuer 的存量条目进入每个根的 CRL（不放松吊销）。"""
+    return [e for e in entries if not e.get("issuer") or e.get("issuer") == root_id]
+
+
+def _kind_crl_pem(pki_dir: Path, kind: str, revoked: list[dict],
+                  next_update_days: int = CRL_NEXT_UPDATE_DAYS) -> bytes:
+    """为某类 CA 的每个根各签一张 CRL，按 active → retiring 顺序拼接。"""
+    parts = []
+    for root in root_paths(pki_dir, kind):
+        parts.append(_build_crl(
+            root["cert_path"], root["key_path"],
+            _entries_for_root(revoked, root["id"]), next_update_days))
+    return b"".join(parts)
+
+
+def load_pem_crls(data: bytes) -> list[x509.CertificateRevocationList]:
+    """解析拼接的 CRL PEM 包（cryptography 单次加载只读第一张）。"""
+    text = data.decode("utf-8", errors="strict")
+    blocks = re.findall(
+        r"-----BEGIN X509 CRL-----.*?-----END X509 CRL-----", text, re.S)
+    return [x509.load_pem_x509_crl(block.encode()) for block in blocks]
+
+
+def write_nginx_crl(pki_dir: Path) -> Path:
+    """按根重签 users/nodes/control CRL 并写入 nginx 卷。
+
+    - clients.crl：users + nodes 全部根拼接，nginx 443 的 ssl_crl 使用；
+    - nodes.crl：组件域（agent/nvmet-host）全部根，出站 TLS 加载；
+    - control.crl：控制面自身证书全部根，组件入站校验使用。
 
     幂等：启动时即使无吊销也写空 CRL（nginx 配置引用 clients.crl，缺失会导致启动失败）。
     组件域 next_update 放宽到 30 天，容忍控制面短暂不可达。
     """
     with _CRL_LOCK:
-        registry = _sync_user_registry(pki_dir)
-        users_revoked = [
-            e for e in registry.values()
-            if isinstance(e, dict) and e.get("revoked_at") and e.get("serial") is not None
-        ]
-        users_pem = _build_crl(pki_dir, "users", users_revoked)
-        component_registry = _sync_component_registry(pki_dir)
-        nodes_revoked = [
-            e for e in component_registry.values()
-            if isinstance(e, dict) and e.get("revoked_at") and e.get("serial") is not None
-        ]
-        nodes_pem = _build_crl(pki_dir, "nodes", nodes_revoked,
-                               COMPONENT_CRL_NEXT_UPDATE_DAYS)
-        control_registry = _sync_control_registry(pki_dir)
-        control_revoked = [
-            e for e in control_registry.values()
-            if isinstance(e, dict) and e.get("revoked_at") and e.get("serial") is not None
-        ]
-        control_pem = _build_crl(pki_dir, "control", control_revoked,
-                                 COMPONENT_CRL_NEXT_UPDATE_DAYS)
+        users_pem = _kind_crl_pem(pki_dir, "users", _revoked_entries(_sync_user_registry(pki_dir)))
+        nodes_pem = _kind_crl_pem(
+            pki_dir, "nodes", _revoked_entries(_sync_component_registry(pki_dir)),
+            COMPONENT_CRL_NEXT_UPDATE_DAYS)
+        control_pem = _kind_crl_pem(
+            pki_dir, "control", _revoked_entries(_sync_control_registry(pki_dir)),
+            COMPONENT_CRL_NEXT_UPDATE_DAYS)
         target_dir = Path(pki_dir) / "nginx"
         target_dir.mkdir(parents=True, exist_ok=True)
         for name, data in (
@@ -498,8 +531,41 @@ def write_nginx_crl(pki_dir: Path) -> Path:
         return target_dir / "clients.crl"
 
 
+def root_unexpired_leaves(pki_dir: Path, kind: str, root_id: str) -> list[dict]:
+    """某 retiring 根名下仍未过期的叶证书；未知 issuer 的存量条目按潜在匹配计入。"""
+    loaders = {
+        "users": _sync_user_registry,
+        "nodes": _sync_component_registry,
+        "control": _sync_control_registry,
+    }
+    loader = loaders.get(kind)
+    if loader is None:
+        raise ValueError(f"unknown CA kind: {kind}")
+    now = _dt.datetime.now(_dt.timezone.utc)
+    blocking: list[dict] = []
+    with _CRL_LOCK:
+        registry = loader(pki_dir)
+    for key, entry in registry.items():
+        if not isinstance(entry, dict):
+            continue
+        issuer = str(entry.get("issuer") or "")
+        if issuer and issuer != root_id:
+            continue
+        expires = _parse_ts(str(entry.get("expires_at") or ""))
+        if expires is not None and expires <= now:
+            continue
+        blocking.append({
+            "cn": str(entry.get("cn") or ""),
+            "serial": key,
+            "agent_id": str(entry.get("agent_id") or ""),
+            "expires_at": str(entry.get("expires_at") or ""),
+        })
+    blocking.sort(key=lambda e: (e["expires_at"] or "9999", e["serial"]))
+    return blocking
+
+
 def component_crls(pki_dir: Path) -> dict[str, str]:
-    """组件分发用 CRL：返回 nodes/control 的 PEM 文本与 next_update。
+    """组件分发用 CRL：返回 nodes/control 的 PEM 文本与 next_update（取各根最早者）。
 
     文件缺失时补签一次（升级后首次 enroll 可能早于启动重签）。
     """
@@ -511,9 +577,14 @@ def component_crls(pki_dir: Path) -> dict[str, str]:
             write_nginx_crl(pki_dir)
         nodes_pem = nodes_path.read_text(encoding="utf-8")
         control_pem = control_path.read_text(encoding="utf-8")
-        nodes_crl = x509.load_pem_x509_crl(nodes_pem.encode())
+        crls = load_pem_crls(nodes_pem.encode())
+        if not crls:
+            raise ValueError("nodes CRL bundle is empty")
+        next_update = min(crl.next_update_utc for crl in crls)
         return {
             "nodes_crl": nodes_pem,
             "control_crl": control_pem,
-            "next_update": nodes_crl.next_update_utc.isoformat(),
+            "ca_nodes_crt": ca_trust_pem(pki_dir, "nodes").decode(),
+            "ca_control_crt": ca_trust_pem(pki_dir, "control").decode(),
+            "next_update": next_update.isoformat(),
         }

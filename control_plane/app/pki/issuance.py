@@ -6,7 +6,6 @@ from ..core import config
 from ..core.utils import AGENT_ID_RE
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 from pathlib import Path
 import datetime as _dt
@@ -14,7 +13,9 @@ import os
 import secrets
 import yaml
 from .common import CA_FILENAME, CA_KEY_FILENAME, COMPONENT_PREFIX, USER_CN_PATTERN
-from .common import _align_owner, _chown_like, _issuer_cn, _load_cert, _load_key, _subject_cn, _write_private, ca_dir
+from .ca import active_root_id, issuer_root_id
+from .common import _align_owner, _chown_like, _load_cert, _load_key, _write_private, ca_dir
+from . import profile as crypto_profile
 from .registries import register_component_cert, register_control_cert, register_user_cert
 from .signing import _build_csr, _csr_cn, _parse_csr, _sign_csr
 
@@ -55,7 +56,9 @@ def issue_user_cert(pki_dir: Path, cn: str, csr_pem: bytes, days: int | None = N
     _align_owner(cert_path)
     register_user_cert(pki_dir, cert_path)
     from ..auth import audit
-    audit.alarm("user_cert_issued", detail=f"cn={cn}, serial={serial}, days={days}",
+    audit.alarm("user_cert_issued",
+                detail=f"cn={cn}, serial={serial}, days={days}, "
+                       f"key={cert.public_key().__class__.__name__}, hash={crypto_profile.digest_name()}",
                 route="pki", principal=cn)
     return {
         "cn": cn,
@@ -116,13 +119,13 @@ def ensure_control_plane_client_cert(pki_dir: Path, ca_cert, ca_key,
         try:
             cert = _load_cert(cert_path)
             if (cert.not_valid_after_utc > _dt.datetime.now(_dt.timezone.utc)
-                    and _issuer_cn(cert) == _subject_cn(ca_cert)):
+                    and issuer_root_id(pki_dir, "control", cert) == active_root_id(pki_dir, "control")):
                 register_control_cert(pki_dir, cert_path.read_bytes())
                 return cert_path, key_path
-            log.warning("pki: control-plane client cert expired or issued by another CA, rotating")
+            log.warning("pki: control-plane client cert expired or issued by a non-active CA root, rotating")
         except ValueError:
             pass
-    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    key = crypto_profile.generate_leaf_key()
     csr_pem = _build_csr(key, component)
     cert = _sign_csr(ca_cert, ca_key, csr_pem, "clientAuth", [],
                      config.CONFIG.spec.pki.component_cert_days, subject_cn=component)
@@ -152,11 +155,11 @@ def ensure_admin_credentials(pki_dir: Path, ca_cert, ca_key, admin_conf_path: Pa
         try:
             cert = _load_cert(cert_path)
             fresh = (cert.not_valid_after_utc > _dt.datetime.now(_dt.timezone.utc)
-                     and _issuer_cn(cert) == _subject_cn(ca_cert))
+                     and issuer_root_id(pki_dir, "users", cert) == active_root_id(pki_dir, "users"))
         except ValueError:
             fresh = False
     if not fresh:
-        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        key = crypto_profile.generate_leaf_key()
         csr_pem = _build_csr(key, cn)
         cert = _sign_csr(ca_cert, ca_key, csr_pem, "clientAuth", [], days, subject_cn=cn)
         _write_private(key_path, key.private_bytes(
@@ -166,7 +169,8 @@ def ensure_admin_credentials(pki_dir: Path, ca_cert, ca_key, admin_conf_path: Pa
         ))
         cert_path.write_bytes(cert)
         _align_owner(cert_path)
-        log.info("pki: admin client cert issued (cn=%s, %d days)", cn, days)
+        log.info("pki: admin client cert issued (cn=%s, %d days, hash=%s)",
+                 cn, days, crypto_profile.digest_name())
         from ..auth import audit
         audit.alarm("admin_cert_issued", detail=f"cn={cn}, days={days}", route="pki",
                     principal=cn)

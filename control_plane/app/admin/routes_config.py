@@ -15,6 +15,7 @@ from fastapi import Depends
 from ..auth import cert_bootstrap
 from ..core import config
 from ..boot import conf as dnsmasq_conf
+from ..pki import profile as crypto_profile
 from ..core import runtime_status
 from ..auth.auth import authenticate, authorize_request
 from ..auth.principal import PrincipalRouter
@@ -38,6 +39,15 @@ def get_config():
     except OSError:
         conf_matches = False
 
+    tls_faces = {}
+    for face in ("management", "boot"):
+        path = crypto_profile.snippet_path(settings.pki_dir, face)
+        try:
+            matches = path.read_text(encoding="utf-8") == crypto_profile.render_tls_snippet(face)
+        except OSError:
+            matches = False
+        tls_faces[face] = {"path": str(path), "matchesDeclaration": matches}
+
     cert = cert_bootstrap.inspect_server_cert(
         settings.cert_dir, settings.cert_san, settings.cert_days)
     cert["rotateOnChange"] = bool(settings.cert_rotate_on_change)
@@ -54,6 +64,10 @@ def get_config():
                 "matchesDeclaration": conf_matches,
             },
             "serverCert": cert,
+            "crypto": {
+                "tls": tls_faces,
+                "deprecationWarnings": crypto_profile.deprecation_warnings(),
+            },
         },
         "startup": {
             "errors": runtime_status.errors(),

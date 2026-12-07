@@ -15,6 +15,8 @@ token，断掉「吊销后再 enroll 一张新证书」的路径。
 from fastapi import Depends, HTTPException, Request
 from pydantic import BaseModel
 
+from ..auth import audit
+
 from .. import pki
 from ..auth import sessions
 from ..auth import users
@@ -228,3 +230,125 @@ def revoke_component_cert(agent_id: str, request: Request, reason: str = "unspec
         "kinds": [e["kind"] for e in revoked],
         "reason": reason,
     }
+
+
+def _authority(kind: str) -> dict:
+    if kind not in pki.CA_KINDS:
+        raise HTTPException(status_code=404, detail=f"unknown CA kind: {kind}")
+    roots = pki.list_ca_roots(settings.pki_dir, kind)
+    active = next((root for root in roots if root["state"] == "active"), None)
+    if active is None:
+        raise HTTPException(status_code=500, detail=f"active CA root missing for {kind}")
+    return {
+        "kind": kind,
+        "active": active,
+        "retiring": [root for root in roots if root["state"] == "retiring"],
+    }
+
+
+def _publish_ca_state() -> None:
+    pki.write_nginx_trust_bundle(settings.pki_dir)
+    pki.write_nginx_crl(settings.pki_dir)
+    reload_nginx()
+
+
+@router.get("/pki/authorities")
+def list_authorities() -> list[dict]:
+    """列出三类 CA 的 active 与 retiring 根（不含私钥材料）。"""
+    return [_authority(kind) for kind in pki.CA_KINDS]
+
+
+@router.post("/pki/authorities/{kind}/rotate")
+def rotate_authority(kind: str, request: Request) -> dict:
+    """生成新根并设为 active；原 active 转入 retiring，两类根同时受信。"""
+    _authority(kind)
+    try:
+        result = pki.rotate_ca(settings.pki_dir, kind)
+    except ValueError as exc:
+        record("pki.ca.rotate", "failed", client=client_host(request), kind=kind,
+               error=str(exc))
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    try:
+        _publish_ca_state()
+    except Exception as exc:
+        record("pki.ca.rotate", "failed", client=client_host(request), kind=kind,
+               active=result["active"], previous=result["previous"], error=str(exc))
+        raise HTTPException(
+            status_code=500,
+            detail=f"CA rotated but publishing trust/CRL or nginx reload failed: {exc}",
+        ) from exc
+    audit.alarm("ca_rotated", detail=f"{kind}: {result['previous']} -> {result['active']}",
+                route="pki")
+    record("pki.ca.rotate", "ok", client=client_host(request), kind=kind,
+           active=result["active"], previous=result["previous"])
+    return _authority(kind)
+
+
+@router.put("/pki/authorities/{kind}/active/{root_id}")
+def activate_authority(kind: str, root_id: str, request: Request) -> dict:
+    """把 retiring 根切回 active；已签发证书继续有效，后续签发使用该根。"""
+    _authority(kind)
+    try:
+        result = pki.activate_ca(settings.pki_dir, kind, root_id)
+    except ValueError as exc:
+        status = 404 if "unknown" in str(exc) else 400
+        record("pki.ca.activate", "failed", client=client_host(request), kind=kind,
+               root=root_id, error=str(exc))
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
+    try:
+        _publish_ca_state()
+    except Exception as exc:
+        record("pki.ca.activate", "failed", client=client_host(request), kind=kind,
+               root=root_id, error=str(exc))
+        raise HTTPException(
+            status_code=500,
+            detail=f"active CA switched but publishing trust/CRL or nginx reload failed: {exc}",
+        ) from exc
+    audit.alarm("ca_root_activated",
+                detail=f"{kind}: {result['previous']} -> {result['active']}", route="pki")
+    record("pki.ca.activate", "ok", client=client_host(request), kind=kind,
+           active=result["active"], previous=result["previous"])
+    return _authority(kind)
+
+
+@router.delete("/pki/authorities/{kind}/retiring/{root_id}")
+def decommission_authority(kind: str, root_id: str, request: Request) -> dict:
+    """下线 retiring 根；仍有未过期叶证书时拒绝。"""
+    authority = _authority(kind)
+    if root_id == authority["active"]["id"]:
+        raise HTTPException(status_code=409, detail="cannot remove the active CA root")
+    if root_id not in {root["id"] for root in authority["retiring"]}:
+        raise HTTPException(status_code=404, detail=f"unknown retiring CA root: {kind}/{root_id}")
+    try:
+        blocking = pki.root_unexpired_leaves(settings.pki_dir, kind, root_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    if blocking:
+        latest = blocking[-1]["expires_at"] or "unknown"
+        record("pki.ca.decommission", "failed", client=client_host(request), kind=kind,
+               root=root_id, unexpired=len(blocking), latest=latest)
+        raise HTTPException(
+            status_code=409,
+            detail=(f"retiring CA root has {len(blocking)} unexpired leaf certificate(s); "
+                    f"latest expires at {latest}"),
+        )
+    try:
+        pki.remove_retiring_ca(settings.pki_dir, kind, root_id)
+    except ValueError as exc:
+        status = 404 if "unknown" in str(exc) else 409
+        record("pki.ca.decommission", "failed", client=client_host(request), kind=kind,
+               root=root_id, error=str(exc))
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
+    try:
+        _publish_ca_state()
+    except Exception as exc:
+        record("pki.ca.decommission", "failed", client=client_host(request), kind=kind,
+               root=root_id, error=str(exc))
+        raise HTTPException(
+            status_code=500,
+            detail=f"retiring CA removed but publishing trust/CRL or nginx reload failed: {exc}",
+        ) from exc
+    audit.alarm("ca_root_decommissioned", detail=f"{kind}: {root_id}", route="pki")
+    record("pki.ca.decommission", "ok", client=client_host(request), kind=kind,
+           root=root_id)
+    return _authority(kind)

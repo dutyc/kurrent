@@ -77,9 +77,8 @@ def test_startup_writes_crl_bundle():
     assert path.exists()
     crls = _crls(path)
     assert len(crls) == 2
-    assert {crl.issuer.rfc4514_string() for crl in crls} == {
-        "CN=kurrent-ca-users", "CN=kurrent-ca-nodes",
-    }
+    assert {crl.issuer.get_attributes_for_oid(NameOID.COMMON_NAME)[0].value
+            for crl in crls} == {"kurrent-ca-users", "kurrent-ca-nodes"}
 
 
 def test_periodic_refresh_rewrites_crl_and_reloads(monkeypatch):
@@ -233,7 +232,7 @@ def test_issue_user_cert_signs_csr_and_registers(client):
     cert = x509.load_pem_x509_certificate(body["certificate"].encode())
 
     assert cert.subject.rfc4514_string() == "CN=frank-certs"
-    assert cert.issuer.rfc4514_string() == "CN=kurrent-ca-users"
+    assert cert.issuer.get_attributes_for_oid(NameOID.COMMON_NAME)[0].value == "kurrent-ca-users"
 
     def _pub_der(pub):
         return pub.public_bytes(serialization.Encoding.DER,

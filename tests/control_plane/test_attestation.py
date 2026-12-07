@@ -176,6 +176,118 @@ class TestVerifyQuote:
         assert exc.value.reason == att.QUOTE_INVALID
 
 
+def build_envelope(key, spki: str, nonce: str = NONCE,
+                   ak_type: str = att.AK_TYPE_ECC_P256,
+                   alg: str | None = None) -> dict:
+    blob = build_quote(extra_data=nonce.encode())
+    if ak_type == att.AK_TYPE_RSA2048:
+        signature = key.sign(blob, padding.PKCS1v15(), hashes.SHA256())
+    else:
+        signature = key.sign(blob, ec.ECDSA(hashes.SHA256()))
+    return {
+        "version": att.ENVELOPE_VERSION,
+        "ak": {"type": ak_type, "public": spki},
+        "signature": {"alg": alg or att.SIGNATURE_ALGORITHMS[ak_type],
+                      "value": signature.hex()},
+        "quote": blob.hex(),
+        "pcr": {"bank": att.PCR_BANK_SHA256, "selection": list(att.PCR_SELECTION)},
+    }
+
+
+class TestParseEnvelope:
+    def test_ecc_envelope_parses(self, ec_identity):
+        key, spki = ec_identity
+        doc = build_envelope(key, spki)
+        parsed = att.parse_envelope(json.dumps(doc), spki, att.AK_TYPE_ECC_P256)
+        assert parsed["quote"] == doc["quote"]
+        assert parsed["signature"] == doc["signature"]["value"]
+        assert parsed["alg"] == "ecdsa-sha256-p256"
+
+    def test_rsa_envelope_parses(self, rsa_identity):
+        key, spki = rsa_identity
+        doc = build_envelope(key, spki, ak_type=att.AK_TYPE_RSA2048)
+        parsed = att.parse_envelope(json.dumps(doc), spki, att.AK_TYPE_RSA2048)
+        assert parsed["alg"] == "rsassa-pkcs1v15-sha256-2048"
+
+    def test_rejects_unknown_version(self, ec_identity):
+        key, spki = ec_identity
+        doc = build_envelope(key, spki)
+        doc["version"] = 3
+        with pytest.raises(att.QuoteError) as exc:
+            att.parse_envelope(json.dumps(doc), spki, att.AK_TYPE_ECC_P256)
+        assert exc.value.reason == att.QUOTE_INVALID
+
+    def test_rejects_string_version(self, ec_identity):
+        key, spki = ec_identity
+        doc = build_envelope(key, spki)
+        doc["version"] = "2"
+        with pytest.raises(att.QuoteError) as exc:
+            att.parse_envelope(json.dumps(doc), spki, att.AK_TYPE_ECC_P256)
+        assert exc.value.reason == att.QUOTE_INVALID
+
+    def test_rejects_algorithm_mismatch(self, ec_identity):
+        key, spki = ec_identity
+        doc = build_envelope(key, spki, alg="rsassa-pkcs1v15-sha256-2048")
+        with pytest.raises(att.QuoteError) as exc:
+            att.parse_envelope(json.dumps(doc), spki, att.AK_TYPE_ECC_P256)
+        assert exc.value.reason == att.ALGORITHM_UNSUPPORTED
+
+    def test_rejects_self_asserted_ak(self, ec_identity):
+        key, spki = ec_identity
+        doc = build_envelope(key, spki)
+        doc["ak"]["public"] = "00" * 91
+        with pytest.raises(att.QuoteError) as exc:
+            att.parse_envelope(json.dumps(doc), spki, att.AK_TYPE_ECC_P256)
+        assert exc.value.reason == att.QUOTE_INVALID
+
+    def test_rejects_ak_type_mismatch(self, ec_identity):
+        key, spki = ec_identity
+        doc = build_envelope(key, spki)
+        doc["ak"]["type"] = att.AK_TYPE_RSA2048
+        with pytest.raises(att.QuoteError) as exc:
+            att.parse_envelope(json.dumps(doc), spki, att.AK_TYPE_ECC_P256)
+        assert exc.value.reason == att.QUOTE_INVALID
+
+    def test_rejects_wrong_pcr_bank(self, ec_identity):
+        key, spki = ec_identity
+        doc = build_envelope(key, spki)
+        doc["pcr"]["bank"] = "sha384"
+        with pytest.raises(att.QuoteError) as exc:
+            att.parse_envelope(json.dumps(doc), spki, att.AK_TYPE_ECC_P256)
+        assert exc.value.reason == att.QUOTE_INVALID
+
+    def test_rejects_wrong_pcr_selection(self, ec_identity):
+        key, spki = ec_identity
+        doc = build_envelope(key, spki)
+        doc["pcr"]["selection"] = [0, 2, 4]
+        with pytest.raises(att.QuoteError) as exc:
+            att.parse_envelope(json.dumps(doc), spki, att.AK_TYPE_ECC_P256)
+        assert exc.value.reason == att.QUOTE_INVALID
+
+    def test_rejects_extra_key(self, ec_identity):
+        key, spki = ec_identity
+        doc = build_envelope(key, spki)
+        doc["extra"] = True
+        with pytest.raises(att.QuoteError) as exc:
+            att.parse_envelope(json.dumps(doc), spki, att.AK_TYPE_ECC_P256)
+        assert exc.value.reason == att.QUOTE_INVALID
+
+    def test_rejects_invalid_json(self, ec_identity):
+        _, spki = ec_identity
+        with pytest.raises(att.QuoteError) as exc:
+            att.parse_envelope("{not json", spki, att.AK_TYPE_ECC_P256)
+        assert exc.value.reason == att.QUOTE_INVALID
+
+    def test_normalizes_uppercase_hex(self, ec_identity):
+        key, spki = ec_identity
+        doc = build_envelope(key, spki)
+        doc["quote"] = doc["quote"].upper()
+        doc["signature"]["value"] = doc["signature"]["value"].upper()
+        parsed = att.parse_envelope(json.dumps(doc), spki.upper(), att.AK_TYPE_ECC_P256)
+        assert parsed["quote"] == doc["quote"].lower()
+        assert parsed["signature"] == doc["signature"]["value"].lower()
+
+
 class TestBaseline:
     def test_matches_ignores_case(self):
         assert att.baseline_matches("AB" * 32, "ab" * 32)
