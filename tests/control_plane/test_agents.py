@@ -2,7 +2,8 @@
 
 import pytest
 
-from control_plane.app.fleet.client import AgentClient
+from control_plane.app.fleet import routes_agents as fleet_routes
+from control_plane.app.fleet.client import AgentClient, _agent_cn_error
 
 
 @pytest.fixture()
@@ -203,6 +204,28 @@ class TestAgentProbe:
         res = client.post("/agents/probe", json={"base_url": "http://d4e5f6012345:8000/"}, headers=auth_headers)
         assert res.status_code == 502
         assert res.json()["detail"] == {"agent": "http://d4e5f6012345:8000", "error": "capabilities exploded"}
+
+    def test_probe_identity_pin_follows_agent_id(self, client, auth_headers, monkeypatch):
+        """给定 agent_id 时钉住 serving 证书 CN；未给定时只要求是 agent-<12hex>。"""
+        seen = []
+
+        class FakeClient:
+            def __init__(self, agent, timeout, **kwargs):
+                seen.append((agent.id, kwargs.get("pin_identity")))
+
+            def healthz(self):
+                return {"status": "ok"}
+
+            def capabilities(self):
+                return {"backend": "stgt"}
+
+        monkeypatch.setattr(fleet_routes, "AgentClient", FakeClient)
+        for payload in ({"base_url": "http://x:8000"},
+                        {"base_url": "http://x:8000", "agent_id": ""},
+                        {"base_url": "http://x:8000", "agent_id": "a1b2c3d4e5f6"}):
+            res = client.post("/agents/probe", json=payload, headers=auth_headers)
+            assert res.status_code == 200, res.text
+        assert seen == [("_probe", False), ("_probe", False), ("a1b2c3d4e5f6", True)]
 
     def test_probe_edit_scenario(self, client, auth_headers, monkeypatch):
         """编辑场景探测：经控制面 mTLS 客户端证书鉴权（鉴权不用 token），
@@ -448,3 +471,12 @@ class TestStoragerIpValidation:
                          json={**agent_payload, "storager_ip": "1.2.3.4;reboot"},
                          headers=auth_headers)
         assert res.status_code == 400
+
+
+def test_agent_cn_validation():
+    """探测身份校验：钉住时精确匹配，未钉住时只接受 agent-<12hex>。"""
+    assert _agent_cn_error("agent-a1b2c3d4e5f6", "agent-a1b2c3d4e5f6") is None
+    assert "mismatch" in _agent_cn_error("agent-ffffffffffff", "agent-a1b2c3d4e5f6")
+    assert _agent_cn_error("agent-a1b2c3d4e5f6", None) is None
+    assert "not an agent" in _agent_cn_error("nvmet-a1b2c3d4e5f6", None)
+    assert "not an agent" in _agent_cn_error("agent-XYZ", None)

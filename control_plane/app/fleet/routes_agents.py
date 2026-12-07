@@ -140,14 +140,16 @@ def probe_agent(req: ProbeAgentRequest, request: Request):
     if not base_url.startswith(("http://", "https://")):
         raise HTTPException(400, "base_url must start with http:// or https://")
 
-    # 临时 AgentConfig 探测（不落盘，不进入注册表）
+    # 临时 AgentConfig 探测（不落盘，不进入注册表）；给定 agent_id 时按身份钉住
+    # serving 证书 CN，未给定时仍要求对端是 agent-<12hex> 证书。
+    agent_id = (req.agent_id or "").strip()
     probe_cfg = AgentConfig(
-        id="_probe",
+        id=agent_id or "_probe",
         base_url=base_url,
         role_disk=True,
         role_cd=False,
     )
-    client = AgentClient(probe_cfg, agents.timeout)
+    client = AgentClient(probe_cfg, agents.timeout, pin_identity=bool(agent_id))
     try:
         client.healthz()
     except Exception as exc:
