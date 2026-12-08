@@ -187,6 +187,7 @@ spec:
 | --- | --- | --- | --- | --- |
 | `backend` | string | 否 | `nvmet` / `stgt` / `lio`，默认 `nvmet` | 数据面后端 |
 | `advertiseUrl` | string | 否 | http(s) URL，可空 | 控制面可达的 Agent 地址；首次 enroll 时写入登记表，之后改地址在控制面经 `PUT /agents/{id}` 操作 |
+| `storagerIp` | string | 否 | IP 地址 | 数据面地址，`/boot-vars` 原样写入引导脚本作网关；自动登记要求可解析为 IP（`advertiseUrl` 为主机名时必须提供，否则 enroll 400） |
 | `diskDir` | string | 是 | 宿主绝对路径 | 盘镜像目录；join 以 `KURRENT_DISK_DIR` 注入 compose 挂载源 |
 | `nqnBase` | string | 是 | `nqn.<yyyy-mm>.<reverse-domain>` | Host NQN 与盘 NQN 的命名域 |
 
@@ -205,6 +206,7 @@ spec:
   agent:
     backend: nvmet
     advertiseUrl: https://192.168.80.10:4840
+    storagerIp: 192.168.80.10
     diskDir: /storager_img
     nqnBase: nqn.2026-07.com.kurrent
   controlPlane:

@@ -15,6 +15,7 @@ spec.controlPlane（enroll 入口）；spec.agent 块由 agent 组件消费，�
 apiVersion/kind 锁定、身份/路径/NQN 语义校验。
 """
 
+import ipaddress
 import os
 import re
 from pathlib import Path
@@ -60,6 +61,7 @@ class AgentSpec(BaseModel):
 
     backend: BackendType = Field("nvmet", alias="backend")
     advertise_url: str = Field("", alias="advertiseUrl", max_length=2048)
+    storager_ip: str = Field("", alias="storagerIp", max_length=64)
     disk_dir: str = Field(alias="diskDir", min_length=1, max_length=4096)
     nqn_base: str = Field(alias="nqnBase", min_length=1, max_length=256)
 
@@ -68,6 +70,20 @@ class AgentSpec(BaseModel):
     def _check_advertise_url(cls, value: str) -> str:
         value = value.strip()
         return value if not value else _check_url(value, "advertiseUrl")
+
+    @field_validator("storager_ip")
+    @classmethod
+    def _check_storager_ip(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            return value
+        try:
+            ipaddress.ip_address(value)
+        except ValueError:
+            raise ValueError(
+                "storagerIp must be an IP address, e.g. 192.168.1.10",
+            ) from None
+        return value
 
     @field_validator("disk_dir")
     @classmethod

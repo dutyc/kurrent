@@ -118,7 +118,8 @@ class PkiClient:
 
     def __init__(self, agent_id: str, component: str, pki_dir: Path,
                  cp_base: str, cp_ca: Path | None, bootstrap_token: str | None,
-                 advertise_url: str | None = None, capabilities: dict | None = None,
+                 advertise_url: str | None = None, storager_ip: str | None = None,
+                 capabilities: dict | None = None,
                  derived_token_file: Path | None = None):
         self.component = component          # agent | nvmet-host（与控制面 COMPONENT_PREFIX 键一致）
         self.agent_id = agent_id
@@ -130,6 +131,7 @@ class PkiClient:
         self.cp_ca = cp_ca          # nginx 服务器证书（自签，作为信任根）
         self.bootstrap_token = bootstrap_token
         self.advertise_url = (advertise_url or "").strip()  # 自动登记时写入 agents.yml
+        self.storager_ip = (storager_ip or "").strip()  # 数据面 IP：自动登记必须可路由
         self.capabilities = capabilities or {}  # 后端能力摘要（backend/cd），自动登记时推导角色/标签
         # nvmet-host 派生凭据落盘路径（仅 agent 组件）：控制面按 backend=nvmet 能力签发
         # 随 enroll/renew 响应下发，本组件写入供 nvmet-host 容器引导（compose 共享目录）
@@ -268,6 +270,8 @@ class PkiClient:
             "csr_serving": _build_csr(serving_key, self.cn, []).decode(),
             # 控制面可达地址（声明 spec.agent.advertiseUrl）：控制面自动登记时写入 agents.yml
             "base_url": self.advertise_url,
+            # 数据面 IP（声明 spec.agent.storagerIp）：自动登记要求是 IP，主机名回退会被拒绝
+            "storager_ip": self.storager_ip or None,
             # 自身能力摘要（声明 spec.agent.backend → cd 能力）：控制面自动登记推导 role.cd 与标签
             "capabilities": self.capabilities,
         }
@@ -385,7 +389,7 @@ def build_client() -> PkiClient:
         NODE_ID, "agent", Path(DEFAULT_PKI_DIR), spec.control_plane.url,
         Path(DEFAULT_CP_CA),
         _read_bootstrap_token(Path(DEFAULT_BOOTSTRAP_TOKEN_FILE)),
-        spec.agent.advertise_url or None, capabilities,
+        spec.agent.advertise_url or None, spec.agent.storager_ip or None, capabilities,
         derived_token_file=Path(DEFAULT_NVMET_BOOTSTRAP_TOKEN_FILE))
 
 

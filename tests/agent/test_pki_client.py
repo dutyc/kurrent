@@ -51,17 +51,27 @@ def captured():
 
 
 def test_enroll_payload_carries_advertise_url(monkeypatch, pki_dir, captured):
-    """enroll 请求体携带 base_url（KURRENT_ADVERTISE_URL → 控制面自动登记）。"""
+    """enroll 请求体携带 base_url 与数据面 IP（声明 advertiseUrl / storagerIp → 自动登记）。"""
     c = _client(monkeypatch, pki_dir, captured,
-                bootstrap_token="tok.123", advertise_url="https://192.168.1.50:4840")
+                bootstrap_token="tok.123", advertise_url="https://192.168.1.50:4840",
+                storager_ip="192.168.1.50")
     c._enroll(renew=False)
     assert captured["url"] == "https://cp/api/cp/enroll"
     assert captured["auth"] == "Bearer tok.123"
     assert captured["body"]["agent_id"] == "23456789abce"
     assert captured["body"]["component"] == "agent"
     assert captured["body"]["base_url"] == "https://192.168.1.50:4840"
+    assert captured["body"]["storager_ip"] == "192.168.1.50"
     assert "csr_client" in captured["body"] and "csr_serving" in captured["body"]
     assert "remark" not in captured["body"]  # 昵称归控制面台账，enroll 不上报
+
+
+def test_enroll_payload_without_storager_ip_sends_null(monkeypatch, pki_dir, captured):
+    """未声明 storagerIp 时上报 null，由控制面按 advertiseUrl 主机校验并决定拒绝。"""
+    c = _client(monkeypatch, pki_dir, captured,
+                bootstrap_token="tok.123", advertise_url="https://192.168.1.50:4840")
+    c._enroll(renew=False)
+    assert captured["body"]["storager_ip"] is None
 
 
 def test_renew_payload_without_bearer(monkeypatch, pki_dir, captured):
