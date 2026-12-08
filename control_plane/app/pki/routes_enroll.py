@@ -14,6 +14,7 @@
 两个接口都不挂 verify_control_token（那是 webui 的鉴权；组件凭据是证书/token 本身）。
 """
 
+import ipaddress
 import logging
 
 from urllib.parse import urlsplit
@@ -41,6 +42,7 @@ class EnrollReq(BaseModel):
     csr_client: str  # PEM，CN = <prefix>-<agent_id>
     csr_serving: str  # PEM，CN 同上；签发 serving cert 用
     base_url: str = ""  # 控制面可达地址；agent 首次引导时上报，自动登记写入
+    storager_ip: str | None = None  # 数据面 IP（声明 spec.agent.storagerIp）；自动登记写入
     capabilities: dict = {}  # agent 上报自身能力（backend/cd），自动登记推导角色/标签；旧 agent 可缺省
 
     @field_validator("agent_id")
@@ -91,13 +93,26 @@ def _issue(agent_id: str, component: str, req: EnrollReq) -> dict:
         # 后端类型不进 tags：它是节点运行事实，由 /boot-vars 实时查 /capabilities 判定
         # （标签与实况漂移且标签优先，会拼出错误的 iSCSI 连接符）。
         base_url = req.base_url.strip().rstrip("/")
+        # 数据面地址必须是 IP：/boot-vars 会把它原样写进 iPXE 脚本当网关，
+        # 主机名（单机实验的 host.docker.internal 等）设备不可路由。
+        data_ip = (req.storager_ip or "").strip() or base_url_host
+        try:
+            ipaddress.ip_address(data_ip)
+        except ValueError:
+            raise HTTPException(
+                400,
+                "auto-registration requires a data-plane IP: set spec.agent.storagerIp "
+                "in the node declaration (advertiseUrl host "
+                f"{base_url_host or '<empty>'!r} is not an IP address)",
+            ) from None
         backend = str(req.capabilities.get("backend") or "").strip()
         tags = ("auto", "storage") if backend else ("auto",)
         agents.add(agent_id, base_url, role_disk=True,
                    role_cd=bool(req.capabilities.get("cd")),
+                   storager_ip=data_ip,
                    enabled=True, tags=tags)
-        log.info("enroll: auto-registered agent %s (base_url=%s, backend=%s)",
-                 agent_id, base_url, backend or "-")
+        log.info("enroll: auto-registered agent %s (base_url=%s, storager_ip=%s, backend=%s)",
+                 agent_id, base_url, data_ip, backend or "-")
     else:
         # 已在册：地址归管理面，不再按请求改写——否则持有该 agent_id 的 token 或
         # 证书的人可以把明文凭据的投递目标改到自己的主机。声明与登记不一致时只

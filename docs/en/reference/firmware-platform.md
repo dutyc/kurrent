@@ -177,14 +177,17 @@ sanboot nvme://10.0.2.2:4420/nqn.2026-07.com.kurrent:worker-01.ubuntu.0123456789
 
 On success the log shows `sending Property Set (CC)`, `namespace 1: N blocks of 4096 bytes`, and `I/O queue established`, after which control passes to GRUB on the disk.
 
-Keys are never embedded in firmware. Device identity is a TPM 2.0 AK whose private key cannot be exported: `akgen` creates and persists it on first boot, `akpub` exports the SPKI and TPM2B_NAME for `/devices/report` enrollment, and each subsequent boot uses `quote` to attest PCR 0/2/4/7 with SHA-256. The control plane injects credentials from `/boot-vars` only after verifying the signature, the nonce binding, and the PCR baseline:
+Keys are never embedded in firmware. Device identity is a TPM 2.0 AK whose private key cannot be exported: `akgen` creates and persists it on first boot, `akpub` exports the SPKI and TPM2B_NAME for `/devices/report` enrollment, and each subsequent boot uses `quote` to attest PCR 0/2/4/7 with SHA-256, reported as a v2 envelope (a single URL-encoded `attestation` parameter). The control plane injects credentials from `/boot-vars` only after verifying the signature, the nonce binding, and the PCR baseline:
 
 ```ipxe
 dhcp || goto failed
 chain --autofree https://<control-plane>/devices/challenge?mac=${net0/mac} || goto failed
 isset ${nonce} || goto failed
 quote ${nonce} || goto failed
-chain --autofree https://<control-plane>/boot-vars?mac=${net0/mac}&hostname=${hostname}&nonce=${nonce}&quote=${quote}&quote_sig=${quote-sig} \
+set sigalg ecdsa-sha256-p256
+iseq ${ak-type} rsa2048 && set sigalg rsassa-pkcs1v15-sha256-2048 ||
+set attestation {"version":2,"ak":{"type":"${ak-type}","public":"${ak-public}"},"signature":{"alg":"${sigalg}","value":"${quote-sig}"},"quote":"${quote}","pcr":{"bank":"sha256","selection":[0,2,4,7]}}
+chain --autofree https://<control-plane>/boot-vars?mac=${net0/mac}&hostname=${hostname}&nonce=${nonce}&attestation=${attestation:uristring} \
   || goto failed
 sanboot nvme://<traddr>:<trsvcid>/<nqn>?secret=${nbft-secret}
 :failed

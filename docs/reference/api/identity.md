@@ -141,7 +141,7 @@ curl -s -X DELETE "$BASE_URL/pki/tokens/a1b2c3" \
 
 agent 组件引导（`POST /enroll`，Bearer = 绑定该节点身份的 bootstrap token）时，若 `kurrent.db 的 agents 表` 无该 id，**自动创建条目**：role_disk=True、role_cd=False、enabled=True、tags=`("auto", "storage")`。旧 agent 不上报能力时仅 `("auto",)`。**后端类型不进 tags**，它由 `/boot-vars` 实时查 `/capabilities` 判定。
 
-请求体 `base_url` 字段（agent 侧 `spec.agent.advertiseUrl`，控制面可达地址）写入台账。昵称不随引导写入，注册后由管理员在 WebUI 或通过「更新 Agent」设置。
+请求体 `base_url` 字段（agent 侧 `spec.agent.advertiseUrl`，控制面可达地址）写入台账。数据面地址取请求体 `storager_ip`（agent 侧 `spec.agent.storagerIp`），未上报时取 `base_url` 的主机；两者都必须能解析为 IP，否则 400（不自动登记，额度退回）。昵称不随引导写入，注册后由管理员在 WebUI 或通过「更新 Agent」设置。
 
 响应同时下发两张证书（client / serving，nodes CA 签发，subject 只含 CN）与**两个信任锚**：`ca_nodes_crt`（校验同伴组件）与 `ca_control_crt`（校验控制面客户端）。
 
@@ -152,6 +152,7 @@ agent 组件引导（`POST /enroll`，Bearer = 绑定该节点身份的 bootstra
 - 响应附带 `renew_threshold`（声明 `spec.pki.renewThreshold`，默认 0.2）：组件落盘为 `policy.json`，按证书剩余生命周期低于该比例时 renew；旧组件忽略该字段（保留内置默认）
 - `nvmet-host` 组件**不自动登记**（与 agent 共享 agent_id，须 agent 组件先行在册；否则 400，容器重启重试；额度不消耗）
 - `base_url` 非空时必须为 `http://` / `https://` 开头，否则 400（不自动登记）
+- 数据面地址必须是 IP：`storager_ip` 缺省取 `base_url` 主机，主机名（如单机实验的 `host.docker.internal`）不可路由，按 400 拒绝自动登记并在 `spec.agent.storagerIp` 中给出提示；该地址由 `/boot-vars` 原样写入引导脚本作网关
 - 已登记 agent 再次 enroll/renew 时只刷新 `role.cd`；**`base_url` 不写回登记表**（登记值由管理员经 `PUT /agents/{id}` 维护），上报地址与登记值的主机不同时记一条 `agent.address.drift` 审计（只报告、不改写）；控制面属性 `enabled` / `storager_ip` / `tags` / `remark` **不碰**，节点未上报的字段保留现有值
 - agent 上报 `backend=nvmet` → 响应附加 `nvmet_token`（派生 nvmet-host 凭据）；stgt/lio 或旧 agent 无此字段
 - 响应附带 `nodes_crl` / `control_crl`（各根 CRL 拼接的 PEM）、`ca_nodes_crt` / `ca_control_crt`（各根证书拼接的信任包）与 `next_update`：组件落盘后用于入站/出站的吊销校验；CRL 生成失败时省略该组字段（尽力而为），组件启动后经 `/enroll/crl` 补齐

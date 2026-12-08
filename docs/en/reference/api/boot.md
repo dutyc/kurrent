@@ -246,7 +246,10 @@ chain --autofree ${https-url}devices/challenge?mac=${mac} && goto quoted || goto
 
 :quoted
 quote ${nonce} || goto bootvars
-chain --autofree ${https-url}boot-vars?mac=${mac}&hostname=${hostname}&nonce=${nonce}&quote=${quote}&quote_sig=${quote-sig} || goto vars-done
+set sigalg ecdsa-sha256-p256
+iseq ${ak-type} rsa2048 && set sigalg rsassa-pkcs1v15-sha256-2048 ||
+set attestation {"version":2,"ak":{"type":"${ak-type}","public":"${ak-public}"},"signature":{"alg":"${sigalg}","value":"${quote-sig}"},"quote":"${quote}","pcr":{"bank":"sha256","selection":[0,2,4,7]}}
+chain --autofree ${https-url}boot-vars?mac=${mac}&hostname=${hostname}&nonce=${nonce}&attestation=${attestation:uristring} || goto vars-done
 goto vars-done
 
 # Degraded path (challenge failed: no registered AK, or legacy firmware):

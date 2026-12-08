@@ -24,6 +24,8 @@
 - **组件信任根重载**：组件刷新 `/enroll/crl` 后若 CA 信任包内容变化，重新执行自身进程以重建入站 TLS 上下文（管理面瞬断），新根不再需要人工重启组件；CRL 变化仍在应用层热更新。
 - **证书台账 issuer 回填**：读取登记表时按本地证书文件回填 users/control 条目缺失的 `issuer`，迁移前签发的证书归入真实签发根，下线门禁不再把它们误计到每个根；组件证书在控制面无本地副本，未知 issuer 仍保守计入直至续期或过期。
 - **CLI 部署拆除命令**：新增顶级 `kurrent reset`，与 `init` / `join` 同属生命周期动词；`--role control|storage|all` 限定范围（默认全部），`--purge` 删除被移除 Worker 的系统盘（母盘不动）、本角色状态根与用户凭据快照，`--backup PATH` 先归档；`--force` 放行非空台账或不可达控制面，`--dry-run` 只打印计划。
+- **数据面地址校验**：enroll 自动登记要求数据面地址可解析为 IP。节点声明新增 `spec.agent.storagerIp`（缺省取 `advertiseUrl` 主机），主机名或空值按 400 拒绝并退回额度，避免 `host.docker.internal` 一类不可路由主机名被 `/boot-vars` 原样下发为网关；已登记节点不受影响。
+- **引导脚本 v2 信封**：非 Secure Boot 引导脚本改用 v2 `attestation` 信封上报证明（URL 编码 JSON，含 `version` / `ak` / `signature.alg` / `quote` / `pcr`），与固件内嵌脚本一致；控制面同时接受 v1 字段与 v2 信封。
 
 ### 修复
 

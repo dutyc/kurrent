@@ -65,6 +65,12 @@ CORPUS = [
                               "controlPlane": {"url": "https://10.0.0.1"}}},
     {**_valid_node(), "spec": {"agent": {"diskDir": "/x", "nqnBase": "nqn.2026-07.com.x"},
                               "controlPlane": {"url": "ftp://10.0.0.1"}}},
+    {**_valid_node(), "spec": {"agent": {"diskDir": "/x", "nqnBase": "nqn.2026-07.com.x",
+                                        "storagerIp": "192.168.1.10"},
+                              "controlPlane": {"url": "https://10.0.0.1"}}},
+    {**_valid_node(), "spec": {"agent": {"diskDir": "/x", "nqnBase": "nqn.2026-07.com.x",
+                                        "storagerIp": "host.docker.internal"},
+                              "controlPlane": {"url": "https://10.0.0.1"}}},
 ]
 
 

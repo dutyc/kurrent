@@ -48,6 +48,21 @@ bootstrap）属部署清单 compose 职责，不在 yml 声明。"""
     spec = _load(tmp_path, _valid()).spec
     assert spec.agent.backend == "nvmet"
     assert spec.agent.advertise_url == ""
+    assert spec.agent.storager_ip == ""
+
+
+def test_storager_ip_accepts_address(tmp_path):
+    data = _valid()
+    data["spec"]["agent"]["storagerIp"] = "192.168.1.10"
+    assert _load(tmp_path, data).spec.agent.storager_ip == "192.168.1.10"
+
+
+def test_storager_ip_rejects_hostname(tmp_path):
+    """数据面地址必须可路由：主机名在声明阶段就拒绝。"""
+    data = _valid()
+    data["spec"]["agent"]["storagerIp"] = "host.docker.internal"
+    with pytest.raises(RuntimeError, match="storagerIp must be an IP address"):
+        _load(tmp_path, data)
 
 
 def test_metadata_rejected(tmp_path):

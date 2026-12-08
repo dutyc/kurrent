@@ -195,9 +195,12 @@ def test_repo_boot_chain_keeps_tftp_to_pointer():
     # 设备身份随引导脚本一起交付：缺任一步都会让设备拿不到凭据
     for token in ("akgen", "akpub", "quote ${nonce}",
                   "ak_public=${ak-public}", "ak_name=${ak-name}", "sb=${sb}",
-                  "quote_sig=${quote-sig}"):
+                  "attestation=${attestation:uristring}",
+                  '"version":2', '"pcr":{"bank":"sha256","selection":[0,2,4,7]}'):
         assert token in cfg_code, token
-    for stale in ("keygen", "sign ${nonce}", "sig=${sig}"):
+    # v2 信封是唯一生产格式：v1 的 quote/quote_sig 请求参数不再出现
+    for stale in ("keygen", "sign ${nonce}", "sig=${sig}",
+                  "quote=${quote}", "quote_sig=${quote-sig}"):
         assert stale not in cfg_code, stale
 
     # 无 TPM 也要上报（控制面记 no_tpm），但不带 AK 参数

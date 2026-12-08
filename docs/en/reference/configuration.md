@@ -185,6 +185,7 @@ The node declaration has no `metadata` block: the node identity (12 lowercase he
 | --- | --- | --- | --- | --- |
 | `backend` | string | no | `nvmet` / `stgt` / `lio`, default `nvmet` | Data-plane backend |
 | `advertiseUrl` | string | no | http(s) URL, may be empty | Agent address reachable from the control plane; written to the registry on the first enroll, after which address changes are made in the control plane via `PUT /agents/{id}` |
+| `storagerIp` | string | no | IP address | Data-plane address written verbatim by `/boot-vars` into the boot script as the gateway; auto-registration requires an IP literal (mandatory when `advertiseUrl` uses a hostname, otherwise enroll returns 400) |
 | `diskDir` | string | yes | Absolute host path | Disk image directory; join injects it as `KURRENT_DISK_DIR` for the compose mount |
 | `nqnBase` | string | yes | `nqn.<yyyy-mm>.<reverse-domain>` | Namespace for Host NQN and disk NQNs |
 
@@ -203,6 +204,7 @@ spec:
   agent:
     backend: nvmet
     advertiseUrl: https://192.168.80.10:4840
+    storagerIp: 192.168.80.10
     diskDir: /storager_img
     nqnBase: nqn.2026-07.com.kurrent
   controlPlane:

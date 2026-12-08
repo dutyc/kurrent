@@ -52,7 +52,8 @@ def _token(tmp_pki, agent_id, component="agent", max_uses=1):
                                          max_uses=max_uses)
 
 
-def _enroll(client, token, agent_id, component, base_url="", capabilities=None):
+def _enroll(client, token, agent_id, component, base_url="", capabilities=None,
+            storager_ip=None):
     body = {
         "agent_id": agent_id, "component": component,
         "csr_client": "FAKE", "csr_serving": "FAKE",
@@ -60,6 +61,8 @@ def _enroll(client, token, agent_id, component, base_url="", capabilities=None):
     }
     if capabilities is not None:
         body["capabilities"] = capabilities
+    if storager_ip is not None:
+        body["storager_ip"] = storager_ip
     return client.post("/enroll", json=body, headers={"Authorization": f"Bearer {token}"})
 
 
@@ -84,6 +87,7 @@ class TestEnrollAutoRegister:
         assert resp.json()["ca_control_crt"] == "FAKE-CA"
         a = agents.get("456789abcdef")
         assert a.base_url == "https://192.168.1.50:4840"
+        assert a.storager_ip == "192.168.1.50"
         assert a.role_disk and not a.role_cd and a.enabled
 
     def test_auto_registered_without_remark(self, client, tmp_pki, monkeypatch):
@@ -95,12 +99,39 @@ class TestEnrollAutoRegister:
         assert agents.get("def012345678").remark == ""
 
     def test_auto_registered_without_base_url(self, client, tmp_pki, monkeypatch):
-        """无 base_url 也自动登记（空地址，控制面不探测，WebUI/CLI 可补）。"""
+        """无 base_url 且未上报数据面 IP → 400（数据面地址必须可路由），额度不消耗。"""
         _mock_issue(monkeypatch)
         token = _token(tmp_pki, "56789abcdef0")
         resp = _enroll(client, token, "56789abcdef0", "agent")
+        assert resp.status_code == 400
+        assert "storagerIp" in resp.json()["detail"]
+        with pytest.raises(KeyError):
+            agents.get("56789abcdef0")
+        # 400 释放额度：同一一次性 token 补上报数据面 IP 后重试成功
+        resp = _enroll(client, token, "56789abcdef0", "agent", storager_ip="192.168.1.60")
         assert resp.status_code == 201
-        assert agents.get("56789abcdef0").base_url == ""
+        assert agents.get("56789abcdef0").storager_ip == "192.168.1.60"
+
+    def test_auto_register_rejects_hostname_data_plane(self, client, tmp_pki, monkeypatch):
+        """advertiseUrl 主机名且未上报 storagerIp → 400（host.docker.internal 不可路由）。"""
+        _mock_issue(monkeypatch)
+        token = _token(tmp_pki, "56789abcdef1")
+        resp = _enroll(client, token, "56789abcdef1", "agent", "https://host.docker.internal:4840")
+        assert resp.status_code == 400
+        assert "host.docker.internal" in resp.json()["detail"]
+        with pytest.raises(KeyError):
+            agents.get("56789abcdef1")
+
+    def test_auto_register_with_hostname_and_explicit_ip(self, client, tmp_pki, monkeypatch):
+        """advertiseUrl 用主机名时须显式上报 storagerIp：登记写入该 IP，base_url 不变。"""
+        _mock_issue(monkeypatch)
+        token = _token(tmp_pki, "56789abcdef2")
+        resp = _enroll(client, token, "56789abcdef2", "agent",
+                       "https://host.docker.internal:4840", storager_ip="192.168.1.61")
+        assert resp.status_code == 201
+        a = agents.get("56789abcdef2")
+        assert a.storager_ip == "192.168.1.61"
+        assert a.base_url == "https://host.docker.internal:4840"
 
     def test_reenroll_refreshes_non_address_declaration_fields(self, client, tmp_pki, monkeypatch):
         """已注册 agent 再 enroll/renew：role.cd 随声明刷新；base_url 归管理面
@@ -153,7 +184,8 @@ class TestEnrollAutoRegister:
         """token 绑定 agent_id：同一 token 不能引导另一个节点（默认拒绝）。"""
         _mock_issue(monkeypatch)
         token = _token(tmp_pki, "23456789abcd")
-        assert _enroll(client, token, "23456789abcd", "agent").status_code == 201
+        assert _enroll(client, token, "23456789abcd", "agent",
+                       storager_ip="192.168.1.50").status_code == 201
         assert _enroll(client, token, "3456789abcde", "agent").status_code == 401
         with pytest.raises(KeyError):
             agents.get("3456789abcde")
@@ -177,7 +209,8 @@ class TestEnrollAutoRegister:
         # 派生 token 引导 nvmet-host（agent 已登记）→ 201
         assert _enroll(client, nvmet_token, "abcdef012345", "nvmet-host").status_code == 201
         # 派生 token 绑 agent_id：换 id 使用 → 401（对方 agent 在册时才走到 token 校验）
-        assert _enroll(client, _token(tmp_pki, "fedcba987650"), "fedcba987650", "agent").status_code == 201
+        assert _enroll(client, _token(tmp_pki, "fedcba987650"), "fedcba987650", "agent",
+                       storager_ip="192.168.1.52").status_code == 201
         assert _enroll(client, nvmet_token, "fedcba987650", "nvmet-host").status_code == 401
 
     def test_stgt_no_derivation(self, client, tmp_pki, monkeypatch):
@@ -196,7 +229,7 @@ class TestEnrollAutoRegister:
         """旧 agent 不上报能力 → 兼容默认（仅 auto 标签、无 cd 角色、不派生）。"""
         _mock_issue(monkeypatch)
         token = _token(tmp_pki, "cdef01234567")
-        resp = _enroll(client, token, "cdef01234567", "agent")
+        resp = _enroll(client, token, "cdef01234567", "agent", storager_ip="192.168.1.53")
         assert resp.status_code == 201
         assert "nvmet_token" not in resp.json()
         a = agents.get("cdef01234567")
@@ -233,7 +266,8 @@ class TestEnrollAutoRegister:
         assert _enroll(client, nvmet_tok, "9abcdef01234", "nvmet-host").status_code == 400
         # agent 组件登记后，用同一 nvmet token 重试 → 201（token 未被消耗）
         agent_tok = _token(tmp_pki, "9abcdef01234")
-        assert _enroll(client, agent_tok, "9abcdef01234", "agent").status_code == 201
+        assert _enroll(client, agent_tok, "9abcdef01234", "agent",
+                       storager_ip="192.168.1.54").status_code == 201
         assert _enroll(client, nvmet_tok, "9abcdef01234", "nvmet-host").status_code == 201
 
 
@@ -345,7 +379,8 @@ class TestEnrollDualComponent:
         agent_tok = _token(tmp_pki, "89abcdef0123")
         nvmet_tok = _token(tmp_pki, "89abcdef0123", "nvmet-host")
         assert agent_tok and nvmet_tok
-        assert _enroll(client, agent_tok, "89abcdef0123", "agent").status_code == 201
+        assert _enroll(client, agent_tok, "89abcdef0123", "agent",
+                       storager_ip="192.168.1.55").status_code == 201
         # agent 在册后，nvmet 组件用自己 token 引导
         resp = _enroll(client, nvmet_tok, "89abcdef0123", "nvmet-host")
         assert resp.status_code == 201
@@ -407,7 +442,8 @@ class TestServingSansDerivation:
     def test_agent_dns_base_url_yields_dns_san(self, client, tmp_pki):
         token = _token(tmp_pki, "c0ffee654321")
         resp = _enroll_real(client, token, "c0ffee654321", "agent",
-                            "https://node1.example:4840")
+                            "https://node1.example:4840",
+                            {"storager_ip": "192.168.1.56"})
         assert resp.status_code == 201, resp.text
         san = _san_values(resp.json()["certificates"]["serving.crt"])
         assert san.get_values_for_type(x509.DNSName) == ["node1.example"]
