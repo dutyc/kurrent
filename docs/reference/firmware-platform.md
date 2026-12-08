@@ -187,14 +187,17 @@ sanboot nvme://10.0.2.2:4420/nqn.2026-07.com.kurrent:worker-01.ubuntu.0123456789
 
 密钥不固化在固件中。设备身份是 TPM 2.0 AK（私钥不可导出）：首次启动由 `akgen` 创建并持久化，`akpub` 导出 SPKI 与 TPM2B_NAME，随 `/devices/report` 入池。
 
-之后每次启动用 `quote` 对 PCR 0/2/4/7 做 SHA-256 证明，控制面在 `/boot-vars` 验证签名、nonce 绑定与 PCR 基线后才注入凭据：
+之后每次启动用 `quote` 对 PCR 0/2/4/7 做 SHA-256 证明，以 v2 信封（单个 URL 编码的 `attestation` 参数）上报，控制面在 `/boot-vars` 验证签名、nonce 绑定与 PCR 基线后才注入凭据：
 
 ```ipxe
 dhcp || goto failed
 chain --autofree https://<control-plane>/devices/challenge?mac=${net0/mac} || goto failed
 isset ${nonce} || goto failed
 quote ${nonce} || goto failed
-chain --autofree https://<control-plane>/boot-vars?mac=${net0/mac}&hostname=${hostname}&nonce=${nonce}&quote=${quote}&quote_sig=${quote-sig} \
+set sigalg ecdsa-sha256-p256
+iseq ${ak-type} rsa2048 && set sigalg rsassa-pkcs1v15-sha256-2048 ||
+set attestation {"version":2,"ak":{"type":"${ak-type}","public":"${ak-public}"},"signature":{"alg":"${sigalg}","value":"${quote-sig}"},"quote":"${quote}","pcr":{"bank":"sha256","selection":[0,2,4,7]}}
+chain --autofree https://<control-plane>/boot-vars?mac=${net0/mac}&hostname=${hostname}&nonce=${nonce}&attestation=${attestation:uristring} \
   || goto failed
 sanboot nvme://<traddr>:<trsvcid>/<nqn>?secret=${nbft-secret}
 :failed
