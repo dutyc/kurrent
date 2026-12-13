@@ -1,0 +1,312 @@
+name: Security
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    # 每周一 03:17 UTC：重扫镜像与依赖，捕获未改动依赖的新披露。
+    - cron: '17 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOVULNCHECK_VERSION: v1.11.0
+  PIP_AUDIT_VERSION: 2.10.1
+  OSV_SCANNER_VERSION: v2.7.1
+  TRIVY_VERSION: 0.77.0
+
+jobs:
+  dependencies:
+    name: Dependency scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: |
+            control_plane/requirements.txt
+            storager/agent/requirements.txt
+            storager/nvmeof/nvmet-host/requirements.txt
+
+      - name: Install pip-audit
+        run: pip install --disable-pip-version-check "pip-audit==${PIP_AUDIT_VERSION}"
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: cli/go.mod
+          cache-dependency-path: cli/go.sum
+
+      - name: Install Go scanners
+        run: |
+          go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"
+          go install "github.com/google/osv-scanner/v2/cmd/osv-scanner@${OSV_SCANNER_VERSION}"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: webui/app/package-lock.json
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/trivy
+          key: trivy-db-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: |
+            trivy-db-${{ runner.os }}-
+
+      - name: Install Trivy
+        run: |
+          set -euo pipefail
+          version="${TRIVY_VERSION#v}"
+          base="https://github.com/aquasecurity/trivy/releases/download/v${version}"
+          asset="trivy_${version}_Linux-64bit.tar.gz"
+          cd "$RUNNER_TEMP"
+          curl -sSfL -o "$asset" "$base/$asset"
+          curl -sSfL -o trivy_checksums.txt "$base/trivy_${version}_checksums.txt"
+          grep " ${asset}$" trivy_checksums.txt | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/trivy-bin"
+          tar -xzf "$asset" -C "$RUNNER_TEMP/trivy-bin" trivy
+          echo "$RUNNER_TEMP/trivy-bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/trivy-bin/trivy" --version
+
+      - name: Audit Python dependencies
+        id: pip_audit
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          for req in \
+            control_plane/requirements.txt \
+            storager/agent/requirements.txt \
+            storager/nvmeof/nvmet-host/requirements.txt; do
+            echo "== $req =="
+            pip-audit --strict --disable-pip --no-deps --progress-spinner off -r "$req"
+          done
+
+      - name: Scan Go reachable vulnerabilities
+        id: govulncheck
+        continue-on-error: true
+        working-directory: cli
+        run: govulncheck -format sarif ./... > "$GITHUB_WORKSPACE/govulncheck.sarif"
+
+      - name: Enforce reachable Go vulnerabilities
+        id: govulncheck_gate
+        if: always()
+        run: |
+          set -euo pipefail
+          count=$(jq '[.runs[].results[]? | select(.level == "error")] | length' govulncheck.sarif)
+          echo "govulncheck reachable findings: $count"
+          [ "$count" -eq 0 ]
+
+      - name: Audit webui production dependencies
+        id: npm_audit
+        continue-on-error: true
+        working-directory: webui/app
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Scan repository dependencies with Trivy
+        id: trivy_fs
+        continue-on-error: true
+        run: |
+          trivy fs \
+            --scanners vuln \
+            --severity HIGH,CRITICAL \
+            --ignore-unfixed \
+            --exit-code 1 \
+            --ignorefile .trivyignore.yaml \
+            --skip-dirs .git \
+            --skip-dirs node_modules \
+            --skip-dirs .local \
+            --skip-dirs docs/.vitepress/cache \
+            --skip-dirs docs/.vitepress/dist \
+            --skip-dirs webui/app/dist \
+            --format sarif \
+            --output trivy-fs.sarif \
+            .
+
+      - name: Scan lockfiles with OSV-Scanner
+        id: osv
+        continue-on-error: true
+        run: |
+          osv-scanner scan source --recursive \
+            --format sarif \
+            --output-file osv.sarif \
+            cli control_plane storager/agent storager/nvmeof/nvmet-host webui/app
+
+      - name: Audit docs development dependencies
+        id: npm_docs
+        continue-on-error: true
+        run: npm audit --audit-level=critical
+
+      - name: Upload govulncheck SARIF
+        if: >-
+          always() && hashFiles('govulncheck.sarif') != '' &&
+          (github.event_name != 'pull_request' ||
+          github.event.pull_request.head.repo.full_name == github.repository) &&
+          github.actor != 'dependabot[bot]'
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: govulncheck.sarif
+          category: govulncheck
+
+      - name: Upload Trivy SARIF
+        if: >-
+          always() && hashFiles('trivy-fs.sarif') != '' &&
+          (github.event_name != 'pull_request' ||
+          github.event.pull_request.head.repo.full_name == github.repository) &&
+          github.actor != 'dependabot[bot]'
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-fs.sarif
+          category: trivy-fs
+
+      - name: Upload OSV SARIF
+        if: >-
+          always() && hashFiles('osv.sarif') != '' &&
+          (github.event_name != 'pull_request' ||
+          github.event.pull_request.head.repo.full_name == github.repository) &&
+          github.actor != 'dependabot[bot]'
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: osv.sarif
+          category: osv-scanner
+
+      - name: Enforce dependency gate
+        if: always()
+        run: |
+          set -euo pipefail
+          failed=0
+          check() {
+            if [ "$2" != "success" ]; then
+              echo "FAILED: $1 ($2)" >&2
+              failed=1
+            fi
+          }
+          check pip-audit "${{ steps.pip_audit.outcome }}"
+          check govulncheck-scan "${{ steps.govulncheck.outcome }}"
+          check govulncheck-results "${{ steps.govulncheck_gate.outcome }}"
+          check npm-audit "${{ steps.npm_audit.outcome }}"
+          check trivy-fs "${{ steps.trivy_fs.outcome }}"
+          exit "$failed"
+
+  images:
+    name: Image scan (${{ matrix.image }})
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: kurrent-control-plane
+            context: control_plane
+          - image: kurrent-dnsmasq
+            context: dnsmasq
+          - image: kurrent-webui
+            context: webui/deploy
+          - image: storager-agent
+            context: storager/agent
+          - image: kurrent-nvmet-host
+            context: storager/nvmeof/nvmet-host
+          - image: kurrent-lio
+            context: storager/iscsi/lio
+          - image: kurrent-stgt
+            context: storager/iscsi/stgt
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/trivy
+          key: trivy-db-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: |
+            trivy-db-${{ runner.os }}-
+
+      - name: Install Trivy
+        run: |
+          set -euo pipefail
+          version="${TRIVY_VERSION#v}"
+          base="https://github.com/aquasecurity/trivy/releases/download/v${version}"
+          asset="trivy_${version}_Linux-64bit.tar.gz"
+          cd "$RUNNER_TEMP"
+          curl -sSfL -o "$asset" "$base/$asset"
+          curl -sSfL -o trivy_checksums.txt "$base/trivy_${version}_checksums.txt"
+          grep " ${asset}$" trivy_checksums.txt | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/trivy-bin"
+          tar -xzf "$asset" -C "$RUNNER_TEMP/trivy-bin" trivy
+          echo "$RUNNER_TEMP/trivy-bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/trivy-bin/trivy" --version
+
+      - name: Build image
+        run: docker build --pull -t "${{ matrix.image }}" "${{ matrix.context }}"
+
+      # 镜像扫描是每周盘点：findings 进 Code Scanning 与 SBOM，不阻断 PR。
+      - name: Scan image
+        id: scan
+        continue-on-error: true
+        run: |
+          trivy image \
+            --severity HIGH,CRITICAL \
+            --ignore-unfixed \
+            --exit-code 0 \
+            --ignorefile .trivyignore.yaml \
+            --format sarif \
+            --output "trivy-${{ matrix.image }}.sarif" \
+            "${{ matrix.image }}"
+
+      - name: Generate SBOM
+        id: sbom
+        if: always()
+        continue-on-error: true
+        run: |
+          trivy image \
+            --format cyclonedx \
+            --output "sbom-${{ matrix.image }}.json" \
+            "${{ matrix.image }}"
+
+      - name: Upload image SARIF
+        if: always() && hashFiles('trivy-*.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-${{ matrix.image }}.sarif
+          category: trivy-image-${{ matrix.image }}
+
+      - name: Upload SBOM
+        if: always() && hashFiles('sbom-*.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom-${{ matrix.image }}
+          path: sbom-${{ matrix.image }}.json
+          retention-days: 30
+
+      - name: Enforce image gate
+        if: always()
+        run: |
+          set -euo pipefail
+          failed=0
+          check() {
+            if [ "$2" != "success" ]; then
+              echo "FAILED: $1 ($2)" >&2
+              failed=1
+            fi
+          }
+          check image-scan "${{ steps.scan.outcome }}"
+          check sbom "${{ steps.sbom.outcome }}"
+          exit "$failed"
