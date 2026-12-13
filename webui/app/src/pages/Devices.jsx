@@ -1036,10 +1036,10 @@ export default function Devices() {
               <table className="wizard-table">
                 <thead>
                   <tr>
-                    <th>mac</th>
-                    <th>worker_id</th>
+                    <th>{t('devices.wizard.colMac')}</th>
+                    <th>{t('devices.wizard.colWorkerId')}</th>
                     <th>{t('devices.state')}</th>
-                    <th>reason</th>
+                    <th>{t('devices.wizard.colReason')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1438,7 +1438,7 @@ export default function Devices() {
               {expanded === d.mac && (
                 <div className="devices-detail">
                   <div className="devices-detail-item">
-                    <span className="dd-label">uuid</span>
+                    <span className="dd-label">{t('devices.uuid')}</span>
                     <span className="td-mono">{d.uuid || '—'}</span>
                   </div>
                   <div className="devices-detail-item">
