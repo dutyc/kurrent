@@ -668,7 +668,7 @@ export default function Workers() {
                 className="ab-input ab-input-os"
                 value={diskOs}
                 onChange={(e) => setDiskOs(e.target.value)}
-                placeholder="ubuntu"
+                placeholder={t('workers.plan.osPlaceholder')}
               />
             </label>
             {diskType === 'master' ? (

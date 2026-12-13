@@ -383,7 +383,7 @@ function JoinAgentModal({ onClose }) {
             label={t('agents.cpUrlLabel')}
             value={cpUrl}
             onChange={(e) => setCpUrl(e.target.value)}
-            placeholder="https://<control-plane-host>"
+            placeholder={t('agents.cpUrlPlaceholder')}
           />
         </div>
         {error && <p className="create-error">{error}</p>}

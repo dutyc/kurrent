@@ -2,6 +2,7 @@
 package deploy
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -160,6 +161,95 @@ func TestAdoptLegacyDeploymentRecord(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(legacyDir, "deployment.yaml")); !os.IsNotExist(err) {
 		t.Fatalf("legacy record still present: %v", err)
+	}
+}
+
+func TestAdoptLegacyDeploymentRecordLeavesOtherDeployment(t *testing.T) {
+	home := t.TempDir()
+	oldHome := fsx.UserHomeDir
+	fsx.UserHomeDir = func() string { return home }
+	t.Cleanup(func() { fsx.UserHomeDir = oldHome })
+	t.Setenv("KURRENT_DEPLOYMENT_FILE", "")
+	state := t.TempDir()
+	legacyDir := filepath.Join(home, ".kurrent")
+	if err := os.MkdirAll(legacyDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	legacy := filepath.Join(legacyDir, "deployment.yaml")
+	body := "apiVersion: kurrent.io/v1\nkind: DeploymentRecord\nrepoRoot: /srv/kurrent\nstateDir: /srv/other-state\n"
+	if err := os.WriteFile(legacy, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	oldStderr := os.Stderr
+	read, write, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stderr = write
+	adopted, err := AdoptLegacyDeploymentRecord(state)
+	write.Close()
+	os.Stderr = oldStderr
+	out, _ := io.ReadAll(read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if adopted {
+		t.Fatal("adopted a record that belongs to another state root")
+	}
+	if !strings.Contains(string(out), "leaving it in place") {
+		t.Fatalf("no explicit warning for the other deployment: %q", out)
+	}
+	if _, err := os.Stat(legacy); err != nil {
+		t.Fatalf("legacy record was removed: %v", err)
+	}
+}
+
+func TestRemoveLegacyDeploymentRecord(t *testing.T) {
+	home := t.TempDir()
+	oldHome := fsx.UserHomeDir
+	fsx.UserHomeDir = func() string { return home }
+	t.Cleanup(func() { fsx.UserHomeDir = oldHome })
+	legacyDir := filepath.Join(home, ".kurrent")
+	if err := os.MkdirAll(legacyDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	legacy := filepath.Join(legacyDir, "deployment.yaml")
+	state := t.TempDir()
+	write := func(stateDir string) {
+		body := "apiVersion: kurrent.io/v1\nkind: DeploymentRecord\nrepoRoot: /srv/kurrent\nstateDir: " + stateDir + "\n"
+		if err := os.WriteFile(legacy, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	write("/srv/other-state")
+	removed, err := RemoveLegacyDeploymentRecord(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if removed {
+		t.Fatal("removed a record that belongs to another state root")
+	}
+	if _, err := os.Stat(legacy); err != nil {
+		t.Fatalf("legacy record was removed: %v", err)
+	}
+
+	write(state)
+	removed, err = RemoveLegacyDeploymentRecord(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !removed {
+		t.Fatal("matching legacy record was not removed")
+	}
+	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
+		t.Fatalf("legacy record still present: %v", err)
+	}
+
+	removed, err = RemoveLegacyDeploymentRecord(state)
+	if err != nil || removed {
+		t.Fatalf("absent record: removed=%v err=%v", removed, err)
 	}
 }
 
