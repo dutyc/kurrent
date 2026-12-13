@@ -1,0 +1,2 @@
+# Exceptions are time-bounded: Trivy stops ignoring a finding after expired_at.
+vulnerabilities: []
