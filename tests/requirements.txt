@@ -2,4 +2,4 @@
 -r ../control_plane/requirements.txt
 -r ../storager/agent/requirements.txt
 -r ../storager/nvmeof/nvmet-host/requirements.txt
-pytest==9.1.1
+pytest==9.2.0
