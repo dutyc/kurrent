@@ -3,7 +3,10 @@
 # 内核 nvmet target 始终在宿主（modprobe nvmet nvmet-tcp + 挂载 configfs），
 # 本镜像只承载 Python 管理进程：bind mount /sys/kernel/config 后，容器内 root
 # 写 configfs 是普通文件操作，无需 privileged（与 LIO 的 targetclid/dbus 依赖无关）。
-FROM python:3.11-slim@sha256:07d4824036af339fa1b6ef769cc99d9c10a141769538b52b3b597c84f7a7b535
+FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34
+
+# 基镜像 tag 的重建滞后于发行版安全仓库，构建时拉取安全更新。
+RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
