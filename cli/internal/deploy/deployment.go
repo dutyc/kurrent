@@ -167,11 +167,44 @@ func AdoptLegacyDeploymentRecord(stateDir string) (bool, error) {
 		return false, fmt.Errorf("legacy deployment record %s: apiVersion/kind must be %s/%s (remove it to start over)",
 			legacy, DeploymentAPIVersion, DeploymentKind)
 	}
-	if !filepath.IsAbs(rec.StateDir) || filepath.Clean(rec.StateDir) != filepath.Clean(stateDir) {
+	if !filepath.IsAbs(rec.StateDir) {
+		return false, nil
+	}
+	if filepath.Clean(rec.StateDir) != filepath.Clean(stateDir) {
+		fmt.Fprintf(os.Stderr, "kurrent: legacy deployment record %s points to state root %s; leaving it in place for %s (remove it if that deployment is gone)\n",
+			legacy, rec.StateDir, stateDir)
 		return false, nil
 	}
 	if err := WriteDeploymentRecord(&rec); err != nil {
 		return false, err
+	}
+	if err := os.Remove(legacy); err != nil {
+		return false, fmt.Errorf("remove legacy deployment record %s: %w", legacy, err)
+	}
+	return true, nil
+}
+
+// RemoveLegacyDeploymentRecord 移除指向给定状态根的旧位置部署记录
+// （~/.kurrent/deployment.yaml）。记录不存在或属于其他状态根时保留。
+func RemoveLegacyDeploymentRecord(stateDir string) (bool, error) {
+	legacyDir := fsx.UserCredentialsDir()
+	if legacyDir == "" {
+		return false, nil
+	}
+	legacy := filepath.Join(legacyDir, "deployment.yaml")
+	data, err := os.ReadFile(legacy)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read legacy deployment record %s: %w", legacy, err)
+	}
+	var rec DeploymentRecord
+	if err := yaml.Unmarshal(data, &rec); err != nil {
+		return false, fmt.Errorf("parse legacy deployment record %s: %w (remove it to start over)", legacy, err)
+	}
+	if !filepath.IsAbs(rec.StateDir) || filepath.Clean(rec.StateDir) != filepath.Clean(stateDir) {
+		return false, nil
 	}
 	if err := os.Remove(legacy); err != nil {
 		return false, fmt.Errorf("remove legacy deployment record %s: %w", legacy, err)

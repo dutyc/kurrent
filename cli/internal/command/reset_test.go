@@ -85,6 +85,7 @@ type resetExec struct {
 	compose    []string
 	backups    []string
 	creds      int
+	legacy     int
 	composeErr error
 	backupErr  error
 }
@@ -92,7 +93,7 @@ type resetExec struct {
 func stubResetExec(t *testing.T) *resetExec {
 	t.Helper()
 	e := &resetExec{}
-	oldCompose, oldBackup, oldCreds := resetComposeDown, resetBackupState, resetRemoveUserCredentials
+	oldCompose, oldBackup, oldCreds, oldLegacy := resetComposeDown, resetBackupState, resetRemoveUserCredentials, resetRemoveLegacyRecord
 	resetComposeDown = func(repo, file, project string, env []string) error {
 		e.compose = append(e.compose, project+"|"+file)
 		return e.composeErr
@@ -105,8 +106,12 @@ func stubResetExec(t *testing.T) *resetExec {
 		e.creds++
 		return nil
 	}
+	resetRemoveLegacyRecord = func(stateDir string) (bool, error) {
+		e.legacy++
+		return true, nil
+	}
 	t.Cleanup(func() {
-		resetComposeDown, resetBackupState, resetRemoveUserCredentials = oldCompose, oldBackup, oldCreds
+		resetComposeDown, resetBackupState, resetRemoveUserCredentials, resetRemoveLegacyRecord = oldCompose, oldBackup, oldCreds, oldLegacy
 	})
 	return e
 }
@@ -349,7 +354,7 @@ func TestResetKeepsDisksAndStateByDefault(t *testing.T) {
 	if len(exec.compose) != 2 {
 		t.Fatalf("compose calls = %v", exec.compose)
 	}
-	if exec.creds != 0 || len(exec.backups) != 0 {
+	if exec.creds != 0 || exec.legacy != 0 || len(exec.backups) != 0 {
 		t.Fatalf("default reset removed state/credentials: %+v", exec)
 	}
 	if _, err := os.Stat(controlFile); err != nil {
@@ -378,6 +383,9 @@ func TestResetPurgeDeletesDisksAndState(t *testing.T) {
 	}
 	if exec.creds != 1 {
 		t.Fatalf("purge did not remove the user credential snapshot")
+	}
+	if exec.legacy != 1 {
+		t.Fatalf("purge did not remove the matching legacy deployment record")
 	}
 	if len(exec.compose) != 2 {
 		t.Fatalf("compose calls = %v", exec.compose)

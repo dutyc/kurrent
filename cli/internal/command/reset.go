@@ -38,6 +38,7 @@ var resetSpec = cmdSpec{
 var (
 	resetComposeDown           = composeDown
 	resetBackupState           = backupStateRoot
+	resetRemoveLegacyRecord    = deploy.RemoveLegacyDeploymentRecord
 	resetRemoveUserCredentials = func() error {
 		if !fsx.FileExists(fsx.UserCredentialsPath()) {
 			return nil
@@ -481,6 +482,12 @@ func (r *resetRun) purge(backup string) {
 		fmt.Printf("state: removed %s\n", path)
 	}
 	if r.role != "storage" {
+		if removed, err := resetRemoveLegacyRecord(r.q.StateDir); err != nil {
+			fmt.Printf("state: legacy deployment record failed: %v\n", err)
+			r.failed++
+		} else if removed {
+			fmt.Println("state: removed legacy deployment record (~/.kurrent/deployment.yaml)")
+		}
 		if err := resetRemoveUserCredentials(); err != nil {
 			fmt.Printf("state: user credentials failed: %v\n", err)
 			r.failed++
