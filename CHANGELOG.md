@@ -13,6 +13,12 @@
 
 ---
 
+## 2026-12-12
+
+### 修复
+
+- **部署残留清理**：`kurrent reset --purge` 在清理控制面状态根与用户凭据快照时，一并移除指向同一状态根的 `~/.kurrent/deployment.yaml`；`kurrent init` / `join` 遇到指向其他状态根的旧记录时明确提示并保留原文件。
+
 ## 2026-12-07
 
 ### 新增
@@ -38,7 +44,6 @@
 
 - **算法策略声明**：控制面声明新增 `spec.crypto`，管理面与引导面分别约束 TLS 最低版本、KEX 组与混合组要求，并约束 CA 生成、叶证书签发与 CRL 使用的密钥/摘要。默认值与既有行为一致；TLS 片段由声明渲染到状态根并由 nginx 只读加载，`GET /config` 报告片段与声明的漂移，`host check` 校验片段存在且不可被组/其他用户改写。
 - **证明信封版本**：`/boot-vars` 在 v1 四字段（`quote` / `quote_sig`）之外接受 v2 `attestation` 信封（URL 编码 JSON，显式 `version` / `ak` / `signature.alg` / `quote` / `pcr`）。信封中的 AK 必须与设备台账一致；未知版本按 `quote_invalid` 拒绝，签名算法与 AK 类型不符按新增原因码 `algorithm_unsupported` 拒绝，两类失败均不消耗 nonce。设备台账与审计记录最近一次证明的版本与算法，设备详情页展示。
-- **部署级拆除**：新增 `kurrent deployment teardown`，按层移除 Worker 目标、Agent 登记与 compose 项目。默认保留系统盘与状态根；`--delete-disks` 才删除被移除 Worker 的系统盘（母盘不动，目标节点不可达时失败）；`--purge-state` 清理本角色状态根与 `~/.kurrent` 快照，`--backup PATH` 先归档且备份失败不删除。`--role all|control|storage`、`--dry-run`、`--force` 分别限定范围、预演与放行非空台账/不可达控制面；逐层继续并在结束时汇总失败，任一步失败退出码为 1。
 
 ## 2026-12-05
 
