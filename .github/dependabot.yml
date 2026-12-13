@@ -91,6 +91,9 @@ updates:
       day: monday
       time: "04:00"
       timezone: Etc/UTC
+    # Python 3.13 迁移单独评估；安全更新由构建时包升级覆盖。
+    ignore:
+      - dependency-name: "python"
     groups:
       control-plane-images:
         patterns: ["*"]
@@ -115,6 +118,9 @@ updates:
       day: monday
       time: "04:00"
       timezone: Etc/UTC
+    # Python 3.13 迁移单独评估；安全更新由构建时包升级覆盖。
+    ignore:
+      - dependency-name: "python"
     groups:
       agent-images:
         patterns: ["*"]
@@ -127,6 +133,9 @@ updates:
       day: monday
       time: "04:00"
       timezone: Etc/UTC
+    # Python 3.13 迁移单独评估；安全更新由构建时包升级覆盖。
+    ignore:
+      - dependency-name: "python"
     groups:
       nvmet-images:
         patterns: ["*"]

@@ -1,4 +1,7 @@
-FROM nginx:1.31.9-alpine@sha256:fb4658584bd9a916ffb6f6e365f97c25cfdb2923801f551ea08356e695f14ff7
+FROM nginx:1.31.11-alpine@sha256:05bbdd396baa23e1a0d84ea5d8794b5fc2ff3f1039570159041fd859d7fec96e
+
+# 基镜像 tag 的重建滞后于发行版安全仓库，构建时拉取安全更新。
+RUN apk upgrade --no-cache
 
 # Copy nginx config
 COPY nginx/nginx.conf /etc/nginx/nginx.conf

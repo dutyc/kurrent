@@ -10,6 +10,9 @@ RUN set -eux; \
         sed -i 's|deb.debian.org|mirrors.aliyun.com|g; s|security.debian.org|mirrors.aliyun.com|g' /etc/apt/sources.list; \
     fi
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# 基镜像 tag 的重建滞后于发行版安全仓库，构建时拉取安全更新。
+RUN apt-get update \
+    && apt-get upgrade -y \
+    && apt-get install -y --no-install-recommends \
         targetcli-fb dbus ca-certificates procps \
     && rm -rf /var/lib/apt/lists/*
