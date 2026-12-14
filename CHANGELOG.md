@@ -13,6 +13,14 @@
 
 ---
 
+## 2026-12-14
+
+### 变更
+
+- **部署注册窗口与 TPM 指纹 TOFU**：合并原设备注册窗口与平台注册窗口为 `GET/POST/DELETE /settings/enrollment-window`，一次授权覆盖 `/boot/phase`、`/devices/enroll-report`、`/devices/report`；`GET` 响应聚合窗口状态、放行额度与 `platform_enrolled` 清单，旧两个窗口端点移除。
+- **设备上报指纹固定**：`GET /devices/report` 新增必填 `ek_public_fingerprint` 与可选 `ek_cert_fingerprint`；控制面计算并在首次有效上报固定 `tpm_fingerprint`，后续 AK、EK 公钥指纹或可选 EK 证书指纹变化拒绝且不覆盖。绑定与批量绑定预览要求设备已有固定指纹；新增拒绝原因 `missing_tpm_fingerprint`、`invalid_tpm_fingerprint`、`fingerprint_unpinned`、`tpm_fingerprint_mismatch`。
+- **引导脚本与 WebUI**：`tftp/boot.ipxe.cfg` 增加 `ekpub` 采集与指纹上报参数；WebUI 设备页合并为单部署注册窗口面板，设备详情展示固定 TPM 指纹，Dashboard 接入统一窗口状态。
+
 ## 2026-12-12
 
 ### 修复

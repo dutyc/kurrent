@@ -6,7 +6,7 @@ Kurrent's security boundary consists of four independent trusts:
 | --- | --- | --- |
 | Management plane | Who may call management APIs | users CA certificates / management tokens / server-side sessions |
 | Component plane | Which storage-node components may join and renew | nodes CA + bootstrap token bound to a node identity + CRL |
-| Device plane | Which machine may obtain boot credentials | TPM AK + PCR baseline + registration window + binding; the boot chain adds a signed first hop and a fixed boot CA |
+| Device plane | Which machine may obtain boot credentials | TPM AK + PCR baseline + deployment enrollment window + binding; the boot chain adds a signed first hop and a fixed boot CA |
 | Data plane | Who may connect and whether content is encrypted | DH-HMAC-CHAP + TLS 1.3 PSK |
 
 They cannot substitute for each other. A compromised management plane does not let a device claim boot credentials; a non-exportable device identity key still grants no management access.
@@ -33,7 +33,7 @@ They cannot substitute for each other. A compromised management plane does not l
 - **Boot-plane and availability denial of service**: forged DHCP/ARP, link disruption, DHCP pool exhaustion and endpoint resource exhaustion can block or disturb boot; there is no complete DoS design.
 - **Platform baseline acceptance**: per-model PCR behavior for discrete TPMs and AMD fTPM, and per-model signed-firmware acceptance, are not complete.
 - **Host root and a single control plane**: control-plane or storage-host root is treated as loss of the corresponding boundary; the control plane is a single node with file state, and host failure requires backup recovery.
-- **Physical access**: clearing the TPM or replacing the mainboard loses the original AK; the device degrades to an unregistered machine that must be deleted from the ledger and re-admitted during the registration window. The original identity does not return.
+- **Physical access**: clearing the TPM or replacing the mainboard loses the original AK; the device degrades to an unregistered machine that must be deleted from the ledger and re-admitted during the deployment enrollment window. The original identity does not return.
 - **Encryption of keys at rest**: DHHC-1 keys, derived PSKs and CA keys exist in plaintext where the chain requires them (see the data plane); disk and backup encryption belong to the deployment.
 
 ## Management Plane
@@ -83,14 +83,14 @@ Every management request writes an audit record; if the write fails the request 
 
 Admission at boot rests on three trust objects that cannot substitute for each other: the first-hop code (the site signing certificate in the UEFI `db`), the boot server (the boot CA embedded in the signed firmware) and the device identity (a TPM AK whose private key is not exportable). Their anchors, verification timing and failure results are in [Boot Trust](../boot-chain/trust.md).
 
-The first hop signs the static scripts, boot CA and boot HTTPS port into one binary and leaves the controller address out by default, and TFTP delivers only that binary, so its contents cannot be replaced separately. The boot CA only issues the 4443 leaf; rotating it requires re-signing the firmware, and the platform keys do not change with it. Platform keys (PK / KEK / db) are written on the first network boot by the platform enrollment window (see [Provision Target Trust Stores](../../tasks/enroll-platform-keys.md)); once the window closes the PK is fixed and later changes need the offline keys. Admission requires Secure Boot enabled, so a deployment cannot bypass first-hop protection by disabling it.
+The first hop signs the static scripts, boot CA and boot HTTPS port into one binary and leaves the controller address out by default, and TFTP delivers only that binary, so its contents cannot be replaced separately. The boot CA only issues the 4443 leaf; rotating it requires re-signing the firmware, and the platform keys do not change with it. Platform keys (PK / KEK / db) are written on the first network boot by the deployment enrollment window (see [Provision Target Trust Stores](../../tasks/enroll-platform-keys.md)); once the window closes the PK is fixed and later changes need the offline keys. Admission requires Secure Boot enabled, so a deployment cannot bypass first-hop protection by disabling it.
 
 With all three anchors in place, an attacker on the same Layer 2 is limited to denial of service: forged DHCP/ARP or a link disruption can stall a device or make it retry, but cannot replace the first hop, swap scripts or impersonate the boot server.
 
 ### Device Identity and Admission
 
-- Device identity is a TPM 2.0 attestation key (AK): the private key is created inside the TPM, is not exportable, and cannot be read by a booted system.
-- The registration window only decides whether a device enters the pool; admission requires a valid AK and Secure Boot enabled, and devices without a TPM or with Secure Boot off are rejected.
+- Device identity is a TPM 2.0 attestation key (AK): the private key is created inside the TPM, is not exportable, and cannot be read by a booted system. The first report also pins the firmware-collected TPM fingerprint (EK public-key fingerprint + AK identity) and rejects later mismatches; the fingerprint is self-reported data and, without a vendor EK certificate chain, does not constitute a hardware trust-root proof.
+- The deployment enrollment window only decides whether a device enters the pool; admission requires a valid AK, an EK public-key fingerprint and Secure Boot enabled, and devices without a TPM, without a fingerprint, or with Secure Boot off are rejected. TOFU is used because general-purpose hardware does not guarantee a vendor EK certificate chain; TOFU pinning provides first-use binding and later continuity checks only, and the first-use race inside the window is treated as residual risk bounded by the provisioning environment and the window TTL.
 - The binding is `bound_worker_id` on the device side; `/boot-vars` verifies that the requesting MAC belongs to that Worker's bound device.
 - Challenge-attestation uses a one-shot nonce and a PCR quote with the nonce copied verbatim into `extraData`; enforcement is on by default, and no AK, an invalid quote, a replayed nonce or a PCR digest that does not match the baseline is rejected.
 - The control plane validates the quote structure and signature without side effects, then consumes the nonce, and only then compares the baseline, so a malformed quote does not burn the nonce.
@@ -99,7 +99,7 @@ With all three anchors in place, an attacker on the same Layer 2 is limited to d
 
 The PCR baseline covers firmware, Secure Boot policy and boot configuration. Upgrading firmware, changing Secure Boot keys or adjusting boot entries changes the PCRs; attestation is then rejected with `pcr_mismatch` and boot credentials stop flowing. After verifying the change, an administrator approves the device's latest reported digest in the device detail page, and the next boot is checked against the new baseline. This separates legitimate platform changes from unexplained measurement drift and never allows a silent pass.
 
-The baseline is recorded when the first attestation succeeds. If that first attestation happens under attacker control, the baseline is poisoned, so first enrollment must be verified against the provisioning environment; later digest changes only go through administrator approval.
+The baseline is recorded when the first attestation succeeds. If that first attestation happens under attacker control, the baseline is poisoned, so first enrollment must be verified against the provisioning environment; before the first pass there is no trusted history to compare against, which makes the provisioning environment the premise of the baseline, and later digest changes only go through administrator approval.
 
 ## Data Plane
 

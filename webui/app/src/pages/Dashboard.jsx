@@ -5,7 +5,7 @@ import {
   getBootAssets,
   getDevices,
   getOperations,
-  getRegistrationWindow,
+  getEnrollmentWindow,
   getWorkers,
 } from '../api/client'
 import { buildBootChecks, probePaths } from '../api/bootStatus'
@@ -73,7 +73,7 @@ export default function Dashboard() {
         getWorkers(),
         getDevices('all'),
         getAgents(true),
-        getRegistrationWindow(),
+        getEnrollmentWindow(),
         getOperations(0, 10, null, 'desc'),
       ])
       if (cancelled) return

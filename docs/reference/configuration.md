@@ -88,10 +88,10 @@ SAN 或天数变化默认只报告漂移；`rotateOnChange: true` 才会自动�
 
 | 字段 | 默认值 | 范围 | 说明 |
 | --- | --- | --- | --- |
-| `windowMaxTtlMinutes` | `60` | 1–1440 | 注册窗口单次可开启的最大时长 |
+| `windowMaxTtlMinutes` | `60` | 1–1440 | 部署注册窗口单次可开启的最大时长 |
 | `windowMaxDevices` | `1000` | 1–100000 | 单个窗口可放行的最大设备数 |
 
-注册窗口本身是运行时状态，只在部署期短开；声明只约束上限。
+部署注册窗口本身是运行时状态，只在部署期短开；声明只约束上限。
 
 ### `spec.credentials`
 
@@ -252,7 +252,7 @@ sudo kurrent join https://<control-plane> --token <token> --agent-id <agent_id>
 | 组件 PKI | `spec.pki` | 启动时校验；缺失或损坏导致健康检查失败 |
 | TLS 片段 | `spec.crypto` | 启动时重渲染；`GET /config` 报告漂移 |
 
-注册窗口、TPM 证明强制开关等运行时设置存放于 `state/kurrent.db 的 kv_settings 表`，不进入声明，也不参与 `configHash`。
+部署注册窗口、TPM 证明强制开关等运行时设置存放于 `state/kurrent.db 的 kv_settings 表`，不进入声明，也不参与 `configHash`。
 
 ## 环境变量
 

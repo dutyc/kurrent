@@ -10,7 +10,7 @@ The HTTP endpoints currently implemented by the control plane, including request
 
 The Control Plane is a persistent HTTP service on the control-plane host, responsible for:
 
-- Device inventory and the registration window: reporting, challenge-response, TPM attestation, and binding
+- Device inventory and the deployment enrollment window: reporting, challenge-response, TPM attestation, and binding
 - Worker identity, system disks, and default boot disk inventory
 - Agent registration, probing, draining, and storage placement
 - Boot-chain projection (`/boot-vars`, `/boot-assets`)
@@ -35,7 +35,7 @@ It does not configure storage backends directly or host boot static files: `menu
 | --- | --- |
 | [Authentication and Authorization](./auth.md) | Credential chain, principal classes, authorization and audit |
 | [Basics and State](./foundation.md) | Entry point, environment variables, state files and health checks |
-| [Boot and Device Admission](./boot.md) | Boot-chain status, boot variables, registration window and challenge-attestation |
+| [Boot and Device Admission](./boot.md) | Boot-chain status, boot variables, deployment enrollment window and challenge-attestation |
 | [Device Pool](./devices.md) | Device ledger, binding, revocation and attestation baselines |
 | [Workers](./workers.md) | Worker identity, queries, rebinding and batch operations |
 | [System Disks and Credentials](./disks.md) | Disk creation, default disk, deletion and NVMe-oF credentials |
@@ -71,14 +71,11 @@ It does not configure storage backends directly or host boot static files: `menu
 | `POST` | `/devices/bind/batch` | Batch-bind execution (per-item independent, see [Devices](./devices.md)) |
 | `DELETE` | `/devices/{mac}` | Revoke a device (see [Devices](./devices.md)) |
 | `DELETE` | `/devices/revoked` | Purge all revoked devices (optional `dry_run` preview, see [Devices](./devices.md)) |
-| `GET` | `/settings/registration-window` | Get registration window status (see [Boot chain](./boot.md)) |
-| `POST` | `/settings/registration-window` | Open the registration window (TTL hard cap 1-60 min; optional admission quota `max_devices` 1-1000, see [Boot chain](./boot.md)) |
-| `DELETE` | `/settings/registration-window` | Close the registration window early (see [Boot chain](./boot.md)) |
+| `GET` | `/settings/enrollment-window` | Get deployment enrollment window status and platform-enrolled list (see [Boot chain](./boot.md)) |
+| `POST` | `/settings/enrollment-window` | Open the deployment enrollment window (TTL and optional admission quota capped by `spec.registration`, see [Boot chain](./boot.md)) |
+| `DELETE` | `/settings/enrollment-window` | Close the deployment enrollment window early (see [Boot chain](./boot.md)) |
 | `GET` | `/settings/enforcement` | Get the TPM attestation enforcement switch (see [Boot chain](./boot.md)) |
 | `PUT` | `/settings/enforcement` | Toggle the TPM attestation enforcement switch (see [Boot chain](./boot.md)) |
-| `GET` | `/settings/platform-enrollment` | Get the platform enrollment window and enrolled devices (see [Boot chain](./boot.md)) |
-| `POST` | `/settings/platform-enrollment` | Open the platform enrollment window (see [Boot chain](./boot.md)) |
-| `DELETE` | `/settings/platform-enrollment` | Close the platform enrollment window (see [Boot chain](./boot.md)) |
 | `GET` | `/config` | Runtime declaration configuration and derived-artifact consistency (see [Basics](./foundation.md)) |
 | `GET` | `/agents` | List Agents and their capabilities (see [Agents and Storage](./agents.md)) |
 | `POST` | `/agents` | Register a new Agent (writes the agents table in kurrent.db; 409 if id exists, see [Agents and Storage](./agents.md)) |

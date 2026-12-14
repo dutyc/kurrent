@@ -196,9 +196,9 @@ class MasterTagRequest(BaseModel):
     remark: str = ""
 
 
-class OpenRegistrationWindowRequest(BaseModel):
-    """开启注册窗口（2026-08-21 裁定：注册只在窗口期，取代 auto_register 永久开关）。
-    ttl_minutes 为窗口时长，硬上限 60 分钟（代码层强制自动关闭，不可配置为永久）；
+class OpenEnrollmentWindowRequest(BaseModel):
+    """开启部署注册窗口：覆盖平台密钥注册与设备认领。
+    ttl_minutes 为窗口时长，硬上限来自 spec.registration（代码层强制自动关闭，不可配置为永久）；
     max_devices 为放行额度（台），省略/null = 不限（仍受 TTL 约束）——
     只约束未知设备自动入池，不约束密钥认领与管理员手动登记。"""
     ttl_minutes: int

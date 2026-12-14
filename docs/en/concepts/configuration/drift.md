@@ -21,7 +21,7 @@ Applying the same declaration twice yields the same configHash; file timestamps 
 | Server certificate | `spec.serverCert` plus first generation | Reports SAN/day drift by default; only `rotateOnChange` re-signs |
 | Component PKI | `spec.pki` | Idempotently filled at startup; deleting the PKI directory invalidates existing certificates, equivalent to rebuilding the trust root |
 | Credential rotation | `spec.credentials` | Read by the background periodic task |
-| Registration window | `spec.registration` | Caps the window; never opens it automatically |
+| deployment enrollment window | `spec.registration` | Caps the window; never opens it automatically |
 
 Re-signing a leaf certificate does not change the boot CA devices trust, so re-pooling is unnecessary; drift is reported by default and rotation must be enabled explicitly.
 

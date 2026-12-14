@@ -42,7 +42,7 @@ export function attestationFailures(devices) {
   }).length
 }
 
-// 注册窗口卡片模型：开启时给剩余分钟与额度；关闭时保留上次窗口时长与入池数。
+// 部署注册窗口卡片模型：开启时给剩余分钟与额度；关闭时保留上次窗口时长与入池数。
 export function windowModel(win) {
   if (!win) return null
   const admitted = Number.isInteger(win.admitted) ? win.admitted : 0

@@ -78,7 +78,7 @@ Our control plane is Python + FastAPI, and the file it modified was `main.py`.
 
 When I saw the report, I admit I was intimidated for a second—because I have deep respect for production environments, and any "high" severity deserves attention. Then I looked at that `+1 -1` diff. Two seconds later, I knew exactly what was wrong. Three seconds total.
 
-In those three seconds, what I saw was not the code; I saw the entire construction site: `/boot-vars` is an endpoint the boot firmware consumes before any operating system runs, device identity is established by TPM attestation and binding, and admission is gated by a registration window that is closed by default—these are the load-bearing walls of this building. Adding a shared token to an anonymous boot endpoint would both kill zero-touch boot and conjure a credential that anyone can read out of the anonymous script. The scanner had the whole structure backwards.
+In those three seconds, what I saw was not the code; I saw the entire construction site: `/boot-vars` is an endpoint the boot firmware consumes before any operating system runs, device identity is established by TPM attestation and binding, and admission is gated by a deployment enrollment window that is closed by default—these are the load-bearing walls of this building. Adding a shared token to an anonymous boot endpoint would both kill zero-touch boot and conjure a credential that anyone can read out of the anonymous script. The scanner had the whole structure backwards.
 
 **This was a construction worker standing in front of a load-bearing wall, saying: "There is no door here; that’s a risk. Let me open one." They knew how to install a door (syntax), but they did not understand the building (architecture).**
 

@@ -6,17 +6,19 @@ Device identity answers "is the requester that device" and yields a reviewable c
 
 On first boot, firmware creates an attestation key inside the local TPM (a restricted signing key; ECC P-256 or RSA-2048); the private key is non-exportable. Later boots reuse the same AK, and an existing AK is never recreated. The control plane records only the AK public key (SPKI DER), the AK name and the key type.
 
-The AK cannot be rotated online: device recovery or a mainboard swap goes through the administrator flow of deleting the entry and re-enrolling during a registration window.
+The AK cannot be rotated online: device recovery or a mainboard swap goes through the device layer — unbind if bound, revoke the device, purge the revoked entry, then re-enroll during a deployment enrollment window — without touching the Worker, system disks or Worker credentials.
+
+On the first report the firmware also collects the TPM EK public-key SPKI DER fingerprint (`ek_public_fingerprint`) and, when readable, the EK certificate fingerprint (`ek_cert_fingerprint`); the control plane combines the EK public-key fingerprint with the AK identity into `tpm_fingerprint` and pins it on first valid report (TOFU). Fingerprints are firmware-reported data, not a TPM proof; without a vendor EK certificate chain, the first-use race inside the window still exists. TOFU is used because general-purpose hardware does not guarantee a vendor EK certificate and certificate-chain sources and trust roots are not uniform, so a vendor chain cannot serve as the admission prerequisite for every device; the firmware-collected EK public-key fingerprint establishes first-use binding and later continuity checks, while the remaining first-use race is bounded by a controlled provisioning environment and a short-lived deployment enrollment window.
 
 ## Registration and Admission
 
-Firmware reports the 11-field fingerprint (MAC, UUID, SMBIOS, CPU, memory, NIC and others), the AK public key, name and type, and the Secure Boot state to `/devices/report`.
+Firmware reports the 11-field fingerprint (MAC, UUID, SMBIOS, CPU, memory, NIC and others), the AK public key, name and type, the EK public-key fingerprint, the optional EK certificate fingerprint, and the Secure Boot state to `/devices/report`.
 
 The control plane records devices by MAC, but **registration grants no privilege**:
 
-- an unknown device is admitted only while the registration window is open, within the admission quota, with a valid AK and `sb=1`;
+- an unknown device is admitted only while the deployment enrollment window is open, within the admission quota, with a valid AK, an EK public-key fingerprint and `sb=1`; the first valid report pins `tpm_fingerprint`, and later mismatches are rejected without overwriting;
 - once the window closes, reports from known devices still update the fingerprint; unknown devices are neither pooled nor written to the ledger;
-- devices without a TPM, or with Secure Boot off, are not admitted;
+- devices without a TPM, without an EK public-key fingerprint, or with Secure Boot off are not admitted;
 - a pooled but unbound device receives no boot credentials.
 
 ## Challenge and Attestation
@@ -42,8 +44,12 @@ The first baseline is only as trustworthy as the provisioning environment: if th
 | Reason code | Meaning | Raised at |
 | --- | --- | --- |
 | `no_tpm` | The report carries no valid AK | Registration |
+| `missing_tpm_fingerprint` | An AK is present but the EK public-key fingerprint is missing | Registration / Claim |
+| `invalid_tpm_fingerprint` | A fingerprint is malformed | Registration / Claim |
+| `fingerprint_unpinned` | A legacy record with an AK has no pinned fingerprint; delete it and re-register | Claim |
+| `tpm_fingerprint_mismatch` | A known device reports a different fingerprint or certificate fingerprint | Claim |
 | `sb_disabled` | Secure Boot is reported off | Registration |
-| `window_closed` | The registration window is closed or the quota is used up | Registration |
+| `window_closed` | The deployment enrollment window is closed or the quota is used up | Registration |
 | `ak_mismatch` | A known device reports a different AK | Claim |
 | `ak_unregistered` | The ledger has no AK to verify against | `/boot-vars` |
 | `quote_invalid` | The quote is missing, malformed or has a bad signature; a v2 envelope has an unknown version or is mixed with v1 fields | `/boot-vars` |

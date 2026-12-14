@@ -42,7 +42,7 @@ The Control Plane keeps its ledgers in one SQLite database (`state/kurrent.db`, 
 | `state/kurrent.db` → `credentials` | NVMe-oF key store (DHHC-1, key follows the Worker) |
 | `state/kurrent.db` → `credential_pushes` | Credential push-state ledger (per-Agent delivery results, for reconciliation and projection, see [System disks](./disks.md)) |
 | `state/kurrent.db` → `masters` | Master tag ledger (os / os_version annotations, see [Agents and storage](./agents.md)) |
-| `state/kurrent.db` → `kv_settings` | Runtime settings (registration window, enforcement switch) |
+| `state/kurrent.db` → `kv_settings` | Runtime settings (deployment enrollment window, enforcement switch) |
 | `state/kurrent.db` → `users` | Management-plane user→group map (CN → groups; admin entry bootstrapped on first start, then groups resolve by cert CN) |
 | `state/kurrent.db` → `sessions` | Server-side session registry (key = `sha256(jti)`; deleting an entry invalidates it, `epoch` invalidates all) |
 | `state/kurrent.db` → `auth_audit` | Authentication/authorization/credential audit and alarms (see [Authentication](./auth.md); separate from the `operations` table) |

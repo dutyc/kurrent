@@ -20,7 +20,7 @@ EMPTY_SCRIPT = "# no per-worker boot vars found"
 
 def _claim_and_bind(client, auth_headers, tpm_identity, mac=MAC_A, worker_id="worker-01"):
     """认领设备（上报 AK）→ 创建绑定 worker → 返回 hostname。"""
-    client.post("/settings/registration-window", json={"ttl_minutes": 30}, headers=auth_headers)
+    client.post("/settings/enrollment-window", json={"ttl_minutes": 30}, headers=auth_headers)
     res = client.get("/devices/report", params={"mac": mac, **tpm_identity["report_params"]})
     assert res.status_code == 200
     res = client.post("/workers", json={"worker_id": worker_id, "mac": mac}, headers=auth_headers)
@@ -305,7 +305,7 @@ class TestBootVarsProjection:
         assert EMPTY_SCRIPT in res.text
 
     def test_pooled_device_gets_reboot_payload(self, client, auth_headers, tpm_identity):
-        client.post("/settings/registration-window", json={"ttl_minutes": 30}, headers=auth_headers)
+        client.post("/settings/enrollment-window", json={"ttl_minutes": 30}, headers=auth_headers)
         client.get("/devices/report", params={"mac": MAC_A, **tpm_identity["report_params"]})
         res = _boot_vars(client, mac=MAC_A)
         assert res.status_code == 200
@@ -321,7 +321,7 @@ class TestBootVarsProjection:
     def test_unbound_other_device_gets_empty_script(self, client, auth_headers, tpm_identity):
         # 防冒领：绑定 worker-01 的设备是 MAC_A，MAC_C 带 worker-01 hostname 请求 → 拒绝
         hostname = _claim_and_bind(client, auth_headers, tpm_identity, mac=MAC_A, worker_id="worker-01")
-        client.post("/settings/registration-window", json={"ttl_minutes": 30}, headers=auth_headers)
+        client.post("/settings/enrollment-window", json={"ttl_minutes": 30}, headers=auth_headers)
         client.get("/devices/report", params={"mac": MAC_C, **tpm_identity["report_params"]})
         res = _boot_vars(client, mac=MAC_C, hostname=hostname)
         assert res.status_code == 200

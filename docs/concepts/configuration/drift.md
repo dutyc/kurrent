@@ -21,7 +21,7 @@ kurrent config show      # 注入默认值后的生效形态
 | 服务器证书 | `spec.serverCert` + 首次生成 | 默认只报告 SAN/天数漂移；`rotateOnChange` 才重签 |
 | 组件 PKI | `spec.pki` | 启动时幂等补齐；删除 PKI 目录会使既有证书失效，等同于重建信任根 |
 | 凭据轮换 | `spec.credentials` | 后台周期任务读取 |
-| 注册窗口 | `spec.registration` | 约束窗口上限，不自动开窗 |
+| 部署注册窗口 | `spec.registration` | 约束窗口上限，不自动开窗 |
 
 重签叶证书不改变设备信任的 boot CA，不需要重新入池；默认只报告漂移，轮换必须显式开启。
 

@@ -142,7 +142,7 @@ The nvmet backend issues the credential at disk creation; these commands are for
 
 ## Device and Worker Lifecycle
 
-- **Register a device** — WebUI → Devices → open registration window; only devices with a valid TPM AK are admitted while the window is open.
+- **Register a device** — WebUI → Devices → open deployment enrollment window; only devices with a valid TPM AK and EK public-key fingerprint are admitted while the window is open, and the first valid report pins the TPM fingerprint.
 - **Bind** — Devices / Workers page; one-to-one; an already-bound device needs an explicit rebind.
 - **Rebind (cold migration)** — power off the original device cleanly, then rebind with `force` on the Devices page; the new binding is written before the old one is cleared, and the old Worker is fenced (credential revoked, established connections dropped); system disks stay on the original Worker.
 - **Unbind** — Devices page; the device returns to the pool; the Worker keeps its system disks.

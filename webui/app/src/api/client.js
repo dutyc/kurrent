@@ -132,37 +132,25 @@ export function getBootAssets() {
 }
 
 // ===== Settings =====
-export function getRegistrationWindow() {
-  // 注册窗口状态: { open, opened_at, ttl_minutes, closes_at, remaining_seconds,
-  //                max_devices, admitted, remaining_devices, quota_exhausted }
+export function getEnrollmentWindow() {
+  // 部署注册窗口状态: { open, opened_at, ttl_minutes, closes_at, remaining_seconds,
+  //                    max_devices, admitted, remaining_devices, quota_exhausted,
+  //                    platform_enrolled: [{mac, at}] }
   // （TTL 到期自动关闭，懒计算；额度用尽后不再放行新设备）
-  return request('/settings/registration-window');
+  return request('/settings/enrollment-window');
 }
 
-export function openRegistrationWindow(ttlMinutes, maxDevices = null) {
-  // TTL 1-60 分钟硬上限（代码层不可配永久）；max_devices 1-1000，null = 不限
+export function openEnrollmentWindow(ttlMinutes, maxDevices = null) {
+  // TTL 上限来自 spec.registration；max_devices 同上限，null = 不限
   // 已开启返回 409（先关闭再开）
-  return request('/settings/registration-window', {
+  return request('/settings/enrollment-window', {
     method: 'POST',
     body: { ttl_minutes: ttlMinutes, max_devices: maxDevices },
   });
 }
 
-export function closeRegistrationWindow() {
-  return request('/settings/registration-window', { method: 'DELETE' });
-}
-
-export function getPlatformEnrollment() {
-  // 平台注册窗口: { open, opened_at, enrolled: [{mac, at}] }（enrolled 由设备注册时自报）
-  return request('/settings/platform-enrollment');
-}
-
-export function openPlatformEnrollment() {
-  return request('/settings/platform-enrollment', { method: 'POST' });
-}
-
-export function closePlatformEnrollment() {
-  return request('/settings/platform-enrollment', { method: 'DELETE' });
+export function closeEnrollmentWindow() {
+  return request('/settings/enrollment-window', { method: 'DELETE' });
 }
 
 export function getEnforcement() {

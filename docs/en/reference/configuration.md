@@ -88,7 +88,7 @@ SAN or lifetime changes are reported as drift only; re-signing requires `rotateO
 
 | Field | Default | Range | Meaning |
 | --- | --- | --- | --- |
-| `windowMaxTtlMinutes` | `60` | 1–1440 | Maximum duration of one registration window |
+| `windowMaxTtlMinutes` | `60` | 1–1440 | Maximum duration of one deployment enrollment window |
 | `windowMaxDevices` | `1000` | 1–100000 | Maximum devices admitted in one window |
 
 The window itself is runtime state, opened only briefly during deployment; the declaration only bounds it.
@@ -249,7 +249,7 @@ Derived objects and drift:
 | Server certificate | `spec.serverCert` | Report-only by default; re-signed when `rotateOnChange` is on |
 | Component PKI | `spec.pki` | Checked at startup; missing or damaged material fails health |
 
-Runtime settings such as the registration window and TPM attestation enforcement live in the `kv_settings` table in `state/kurrent.db`; they are not part of the declaration or `configHash`.
+Runtime settings such as the deployment enrollment window and TPM attestation enforcement live in the `kv_settings` table in `state/kurrent.db`; they are not part of the declaration or `configHash`.
 
 ## Environment variables
 

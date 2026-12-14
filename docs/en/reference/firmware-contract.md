@@ -111,7 +111,7 @@ The nonce is single-use, short-lived, and bound to the MAC. The challenge endpoi
 ## Device reporting
 
 ```text
-GET /devices/report?mac=<MAC>&ak_public=<hex>&ak_name=<hex>&ak_type=ecc_p256&sb=1&uuid=...&manufacturer=...
+GET /devices/report?mac=<MAC>&ak_public=<hex>&ak_name=<hex>&ak_type=ecc_p256&ek_public_fingerprint=<64-hex>&ek_cert_fingerprint=<64-hex>&sb=1&uuid=...&manufacturer=...
 ```
 
 | Field | Meaning |
@@ -120,6 +120,8 @@ GET /devices/report?mac=<MAC>&ak_public=<hex>&ak_name=<hex>&ak_type=ecc_p256&sb=
 | `ak_public` | AK public key SPKI DER hex; paired with `ak_name` and required for registration and AK claiming |
 | `ak_name` | TPM2B_NAME hex (68 hex: algorithm prefix + public-key digest) |
 | `ak_type` | `ecc_p256` or `rsa2048`; required alongside `ak_public` and must match the actual key algorithm — missing or mismatched means no identity |
+| `ek_public_fingerprint` | SHA-256 of EK public key SPKI DER (64 hex); required for registration and AK claiming |
+| `ek_cert_fingerprint` | Optional: SHA-256 of EK certificate DER (64 hex); omit when no certificate exists |
 | `sb` | Secure Boot state, `1` = enabled; must be `1` during registration |
 | `uuid` | SMBIOS UUID; an existing value is never overwritten by a self-reported one |
 | `manufacturer` / `product` / `serial` | Vendor, model, serial number |
@@ -129,10 +131,12 @@ GET /devices/report?mac=<MAC>&ak_public=<hex>&ak_name=<hex>&ak_type=ecc_p256&sb=
 
 Behavior:
 
-- Existing device: merge the fingerprint and update `last_seen`; within the registration window a valid AK completes the claim, and a mismatching AK is rejected and audited.
-- Unknown MAC: admitted only when the registration window is open, admission quota remains, a valid AK is present, and `sb=1`; otherwise ignored.
+- Existing device: merge the fingerprint and update `last_seen`; within the deployment enrollment window a valid AK and matching fingerprints complete the claim; the first valid report pins `tpm_fingerprint`, and any later change to the AK, EK public-key fingerprint or optional EK certificate fingerprint is rejected and audited without overwriting.
+- Unknown MAC: admitted only when the deployment enrollment window is open, admission quota remains, a valid AK and EK public-key fingerprint are present, and `sb=1`; otherwise ignored.
 - Revoked device: reports are ignored; the device is neither updated nor revived.
 - The response is an empty `#!ipxe` script with no script side effects.
+
+Fingerprints are firmware-reported data, not a TPM proof; without a vendor EK certificate chain, the first-use race inside the window still exists.
 
 Reporting is unauthenticated and rate-limited by source IP.
 

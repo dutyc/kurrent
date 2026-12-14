@@ -113,7 +113,7 @@ nonce 一次性使用、短 TTL、绑定 MAC。设备不存在、未认领或已
 ## 设备上报
 
 ```text
-GET /devices/report?mac=<MAC>&ak_public=<hex>&ak_name=<hex>&ak_type=ecc_p256&sb=1&uuid=...&manufacturer=...
+GET /devices/report?mac=<MAC>&ak_public=<hex>&ak_name=<hex>&ak_type=ecc_p256&ek_public_fingerprint=<64-hex>&ek_cert_fingerprint=<64-hex>&sb=1&uuid=...&manufacturer=...
 ```
 
 | 字段 | 说明 |
@@ -122,6 +122,8 @@ GET /devices/report?mac=<MAC>&ak_public=<hex>&ak_name=<hex>&ak_type=ecc_p256&sb=
 | `ak_public` | AK 公钥 SPKI DER hex；与 `ak_name` 配对，注册与 AK 认领的必要条件 |
 | `ak_name` | TPM2B_NAME hex（68 hex：算法前缀 + 公钥摘要） |
 | `ak_type` | `ecc_p256` 或 `rsa2048`；携带 `ak_public` 时必须同时提供且与实际算法一致，缺失或不符则视为无身份 |
+| `ek_public_fingerprint` | EK 公钥 SPKI DER 的 SHA-256（64 位 hex）；注册与 AK 认领必填 |
+| `ek_cert_fingerprint` | 可选：EK 证书 DER 的 SHA-256（64 位 hex）；证书不存在时省略 |
 | `sb` | Secure Boot 状态，`1` = 已开启；注册期必须为 `1` |
 | `uuid` | SMBIOS UUID，已有值不会被自报值覆盖 |
 | `manufacturer` / `product` / `serial` | 厂商、型号、序列号 |
@@ -131,10 +133,12 @@ GET /devices/report?mac=<MAC>&ak_public=<hex>&ak_name=<hex>&ak_type=ecc_p256&sb=
 
 行为：
 
-- 已在册设备：合并指纹、更新 `last_seen`；注册窗口内带有效 AK 可完成认领，AK 不一致时拒绝覆盖并记录审计。
-- 未知 MAC：只在注册窗口开启、放行额度未用尽、携带有效 AK 且 `sb=1` 时入池；否则忽略。
+- 已在册设备：合并指纹、更新 `last_seen`；部署注册窗口内带有效 AK 与一致指纹可完成认领；首次有效上报固定 `tpm_fingerprint`，后续 AK、EK 公钥指纹或可选 EK 证书指纹变化随时拒绝覆盖并记录审计。
+- 未知 MAC：只在部署注册窗口开启、放行额度未用尽、携带有效 AK 与 EK 公钥指纹且 `sb=1` 时入池；否则忽略。
 - 已吊销设备：忽略上报，不更新、不复活。
 - 响应为空 `#!ipxe` 脚本，不产生脚本副作用。
+
+指纹是固件自报数据，不是 TPM 证明；没有厂商 EK 证书链时，窗口内首次抢注风险仍然存在。
 
 上报不鉴权，控制面按来源 IP 限速。
 

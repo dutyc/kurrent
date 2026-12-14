@@ -7,12 +7,9 @@ import {
   unbindDevice,
   batchBindPreview,
   batchBind,
-  getRegistrationWindow,
-  openRegistrationWindow,
-  closeRegistrationWindow,
-  getPlatformEnrollment,
-  openPlatformEnrollment,
-  closePlatformEnrollment,
+  getEnrollmentWindow,
+  openEnrollmentWindow,
+  closeEnrollmentWindow,
   getEnforcement,
   setEnforcement,
   approveDeviceBaseline,
@@ -104,15 +101,10 @@ export default function Devices() {
   const [bindings, setBindings] = useState(null) // null = 未加载/加载中
   const [bindingsError, setBindingsError] = useState(null)
 
-  // ===== 注册窗口（部署期：仅窗口开启期间新设备上报可携 TPM AK 注册入池） + TPM 证明强制开关 =====
-  const [regWindow, setRegWindow] = useState(null) // null = 未加载；{ open, opened_at, ttl_minutes, closes_at, remaining_seconds, max_devices, admitted, remaining_devices, quota_exhausted }
+  // ===== 部署注册窗口（平台密钥写入 + TPM AK/指纹认领） + TPM 证明强制开关 =====
+  const [regWindow, setRegWindow] = useState(null) // null = 未加载；{ open, opened_at, ttl_minutes, closes_at, remaining_seconds, max_devices, admitted, remaining_devices, quota_exhausted, platform_enrolled }
   const [windowBusy, setWindowBusy] = useState(false)
   const [windowError, setWindowError] = useState(null)
-
-  // ===== 平台注册（Secure Boot 密钥网络注册）：窗口开关 + 已注册设备清单 =====
-  const [enrollWindow, setEnrollWindow] = useState(null) // null = 未加载；{ open, opened_at, enrolled: [{ mac, at }] }
-  const [enrollBusy, setEnrollBusy] = useState(false)
-  const [enrollError, setEnrollError] = useState(null)
   const [ttlChoice, setTtlChoice] = useState('30')
   const [maxChoice, setMaxChoice] = useState('') // 放行额度（台），'' = 不限
   const [countdown, setCountdown] = useState(0) // 本地逐秒递减的剩余秒数（以服务端 remaining_seconds 为基准）
@@ -183,7 +175,7 @@ export default function Devices() {
 
   const fetchRegistrationWindow = useCallback(async () => {
     try {
-      const res = await getRegistrationWindow()
+      const res = await getEnrollmentWindow()
       setRegWindow(res)
       setCountdown(res.open ? res.remaining_seconds : 0)
     } catch (e) {
@@ -197,15 +189,6 @@ export default function Devices() {
       setEnforcementState(res.enabled)
     } catch (e) {
       setWindowError(e.message)
-    }
-  }, [])
-
-  const fetchPlatformEnrollment = useCallback(async () => {
-    try {
-      const res = await getPlatformEnrollment()
-      setEnrollWindow(res)
-    } catch (e) {
-      setEnrollError(e.message)
     }
   }, [])
 
@@ -239,8 +222,7 @@ export default function Devices() {
   useEffect(() => {
     fetchRegistrationWindow()
     fetchEnforcement()
-    fetchPlatformEnrollment()
-  }, [fetchRegistrationWindow, fetchEnforcement, fetchPlatformEnrollment])
+  }, [fetchRegistrationWindow, fetchEnforcement])
 
   // 窗口开启期间每秒递减倒计时；归零后重新拉取（后端 TTL 到期懒计算关闭）
   useEffect(() => {
@@ -253,8 +235,7 @@ export default function Devices() {
     if (regWindow?.open && countdown <= 0) fetchRegistrationWindow()
   }, [countdown, regWindow?.open, fetchRegistrationWindow])
 
-  // 窗口开启期间每 10s 重拉窗口状态：已放行数派生自设备台账，不轮询就看不到额度被消耗。
-  // 同时刷新设备列表（多选 / 绑定向导进行中除外，避免打断选择），否则计数在涨、表格却还是旧行。
+  // 统一窗口开启期间每 10s 重拉：已放行数与平台注册清单都会随设备上报增长
   useEffect(() => {
     if (!regWindow?.open) return undefined
     const iv = setInterval(() => {
@@ -264,14 +245,7 @@ export default function Devices() {
     return () => clearInterval(iv)
   }, [regWindow?.open, fetchRegistrationWindow, fetchDevices, unbindMode, wizardOpen])
 
-  // 平台注册窗口开启期间每 10s 重拉：设备完成注册后自行上报，清单随之增长
-  useEffect(() => {
-    if (!enrollWindow?.open) return undefined
-    const iv = setInterval(fetchPlatformEnrollment, 10000)
-    return () => clearInterval(iv)
-  }, [enrollWindow?.open, fetchPlatformEnrollment])
-
-  // 开启注册窗口：窗口开启期间新设备上报可携 TPM AK 自动注册入池（TTL 到期自动关闭；额度用尽即停）
+  // 开启部署注册窗口：一次授权覆盖平台密钥写入与设备认领（TTL 到期自动关闭；额度用尽即停）
   const handleOpenWindow = async () => {
     setWindowBusy(true)
     setWindowError(null)
@@ -282,7 +256,7 @@ export default function Devices() {
       return
     }
     try {
-      const res = await openRegistrationWindow(Number(ttlChoice), maxDevices)
+      const res = await openEnrollmentWindow(Number(ttlChoice), maxDevices)
       setRegWindow(res)
       setCountdown(res.remaining_seconds || 0)
     } catch (e) {
@@ -292,44 +266,18 @@ export default function Devices() {
     }
   }
 
-  // 提前关闭注册窗口：窗口期外上报只记指纹不入池（已入池/已绑定设备不受影响）
+  // 提前关闭部署注册窗口：窗口期外不再注册、认领或写入平台密钥
   const handleCloseWindow = async () => {
     setWindowBusy(true)
     setWindowError(null)
     try {
-      await closeRegistrationWindow()
+      await closeEnrollmentWindow()
       await fetchRegistrationWindow()  // 保留 limits（关闭后的表单按声明上限收敛）
       setCountdown(0)
     } catch (e) {
       setWindowError(e.message)
     } finally {
       setWindowBusy(false)
-    }
-  }
-
-  // 开启平台注册窗口：未注册机器下次引导写入 Secure Boot 密钥并重启
-  const handleOpenEnroll = async () => {
-    setEnrollBusy(true)
-    setEnrollError(null)
-    try {
-      setEnrollWindow(await openPlatformEnrollment())
-    } catch (e) {
-      setEnrollError(e.message)
-    } finally {
-      setEnrollBusy(false)
-    }
-  }
-
-  // 关闭平台注册窗口：引导脚本不再下发注册流程，已注册设备与清单保留
-  const handleCloseEnroll = async () => {
-    setEnrollBusy(true)
-    setEnrollError(null)
-    try {
-      setEnrollWindow(await closePlatformEnrollment())
-    } catch (e) {
-      setEnrollError(e.message)
-    } finally {
-      setEnrollBusy(false)
     }
   }
 
@@ -1144,7 +1092,7 @@ export default function Devices() {
         </div>
       )}
 
-      {/* 注册窗口面板：部署期开启窗口供新设备携 TPM AK 注册入池；窗口关闭/额度用尽后上报只记指纹不入池 */}
+      {/* 部署注册窗口面板：一次授权覆盖平台密钥写入与设备认领；窗口关闭/额度用尽后不再放行 */}
       <div className="reg-window-panel">
         <div className="reg-window-head">
           <span className="reg-window-title">{t('devices.regWindow.title')}</span>
@@ -1155,6 +1103,9 @@ export default function Devices() {
                 ? t('devices.regWindow.open')
                 : t('devices.regWindow.closed')}
           </Badge>
+          <span className="enroll-count" title={t('devices.regWindow.platformCountHint')}>
+            {t('devices.regWindow.platformCount', { n: regWindow?.platform_enrolled?.length ?? 0 })}
+          </span>
         </div>
         <div className="reg-window-body">
           {regWindow?.open ? (
@@ -1199,6 +1150,21 @@ export default function Devices() {
             </>
           )}
         </div>
+        <p className="reg-window-hint">
+          {regWindow?.open
+            ? t('devices.regWindow.openHint')
+            : t('devices.regWindow.hint')}
+        </p>
+        {regWindow?.platform_enrolled?.length > 0 && (
+          <div className="enroll-list">
+            {regWindow.platform_enrolled.map((item) => (
+              <div className="enroll-row" key={item.mac}>
+                <code>{item.mac}</code>
+                <span>{fmtTime(item.at)}</span>
+              </div>
+            ))}
+          </div>
+        )}
         <div className="enforce-control" title={t('devices.regWindow.enforceHint')}>
           <span className="enforce-label">{t('devices.regWindow.enforce')}</span>
           <Badge variant={enforcement === null ? 'default' : enforcement ? 'ok' : 'partial'}>
@@ -1253,48 +1219,6 @@ export default function Devices() {
           />
         </div>
         {windowError && <span className="workers-toolbar-error">{windowError}</span>}
-      </div>
-
-      {/* 平台注册面板：窗口开启期间未注册机器经网络写入 Secure Boot 密钥；清单由设备自行上报 */}
-      <div className="enroll-panel">
-        <div className="enroll-head">
-          <span className="reg-window-title">{t('devices.platformEnroll.title')}</span>
-          <Badge variant={enrollWindow?.open ? 'ok' : 'default'}>
-            {enrollWindow?.open
-              ? t('devices.platformEnroll.open')
-              : t('devices.platformEnroll.closed')}
-          </Badge>
-          <span className="enroll-count" title={t('devices.platformEnroll.countHint')}>
-            {t('devices.platformEnroll.count', { n: enrollWindow?.enrolled?.length ?? 0 })}
-          </span>
-          <div className="enroll-actions">
-            {enrollWindow?.open ? (
-              <Button variant="danger" onClick={handleCloseEnroll} disabled={enrollBusy}>
-                {t('devices.platformEnroll.closeBtn')}
-              </Button>
-            ) : (
-              <Button variant="primary" onClick={handleOpenEnroll} disabled={enrollBusy}>
-                {t('devices.platformEnroll.openBtn')}
-              </Button>
-            )}
-          </div>
-        </div>
-        <p className="enroll-hint">
-          {enrollWindow?.open
-            ? t('devices.platformEnroll.openHint')
-            : t('devices.platformEnroll.hint')}
-        </p>
-        {enrollError && <span className="workers-toolbar-error">{enrollError}</span>}
-        {enrollWindow?.enrolled?.length > 0 && (
-          <div className="enroll-list">
-            {enrollWindow.enrolled.map((item) => (
-              <div className="enroll-row" key={item.mac}>
-                <code>{item.mac}</code>
-                <span>{fmtTime(item.at)}</span>
-              </div>
-            ))}
-          </div>
-        )}
       </div>
 
       <div className="workers-toolbar">
@@ -1497,6 +1421,12 @@ export default function Devices() {
                         <span className="dd-label">{t('devices.attest.akFingerprint')}</span>
                         <span className="td-mono" title={d.identity.ak_name}>
                           {shortHex(d.identity.ak_name, 14, 8)}
+                        </span>
+                      </div>
+                      <div className="devices-detail-item">
+                        <span className="dd-label">{t('devices.attest.tpmFingerprint')}</span>
+                        <span className="td-mono" title={d.identity.tpm_fingerprint || ''}>
+                          {shortHex(d.identity.tpm_fingerprint, 14, 8)}
                         </span>
                       </div>
                       {d.attestation?.version ? (

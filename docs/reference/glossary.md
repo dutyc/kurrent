@@ -13,8 +13,8 @@
 - **Readiness**：Worker 是否具备可引导条件：已绑定设备且有系统盘。
 - **Cold migration（冷迁移）**：关闭设备 A，把设备绑定切换到 B，由 B 启动同一 Worker 的系统盘。
 - **Drain（排空）**：将节点 `enabled` 置为否：不再接受新建盘，已有盘继续服务。
-- **Registration window（注册窗口）**：允许未知设备登记入池的时间窗口，受 TTL 与设备额度约束。
-- **Platform enrollment（平台注册）**：首次网络启动时把平台密钥（PK / KEK / db）写入固件的过程；只在平台注册窗口开启时执行，写入后自动重启进入验签引导。
+- **deployment enrollment window（部署注册窗口）**：允许未知设备登记入池的时间窗口，受 TTL 与设备额度约束。
+- **Platform enrollment（平台注册）**：首次网络启动时把平台密钥（PK / KEK / db）写入固件的过程；只在部署注册窗口开启时执行，写入后自动重启进入验签引导。
 - **Enrollment（注册/加入）**：组件使用 bootstrap token 换取客户端证书并登记到控制面的过程。
 - **Bootstrap token**：绑定节点身份的一次性引导凭据，用于节点 enroll。
 - **Management token**：供脚本与 WebUI 登录的管理面 Bearer token，只存摘要。
@@ -43,7 +43,7 @@
 - **Reflink**：写时复制克隆；母盘到系统盘的快速复制依赖文件系统支持。
 - **`configHash`**：生效声明的规范化 SHA-256，用于确认运行态加载了哪份配置。
 - **Drift（漂移）**：声明与实际派生文件或证书不一致；`config status` 报告。
-- **Registration quota**：单个注册窗口允许放行的设备数上限。
+- **Registration quota**：单个部署注册窗口允许放行的设备数上限。
 
 ## 接下来
 

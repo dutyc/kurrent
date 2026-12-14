@@ -13,8 +13,8 @@
 - **Readiness** — Whether a Worker can boot: a bound device and a system disk.
 - **Cold migration** — Power off device A, switch the binding to B, and boot the same Worker's system disk on B.
 - **Drain** — Setting a node's `enabled` to false: no new disks, existing disks keep serving.
-- **Registration window** — A time window in which unknown devices may register into the pool, bounded by TTL and device quota.
-- **Platform enrollment** — Writing the platform keys (PK / KEK / db) into firmware on the first network boot; runs only while the platform enrollment window is open, then reboots into verified boot.
+- **deployment enrollment window** — A time window in which unknown devices may register into the pool, bounded by TTL and device quota.
+- **Platform enrollment** — Writing the platform keys (PK / KEK / db) into firmware on the first network boot; runs only while the deployment enrollment window is open, then reboots into verified boot.
 - **Enrollment** — A component exchanging a bootstrap token for a client certificate and registering with the control plane.
 - **Bootstrap token** — A single-use bootstrap credential bound to a node identity, used for node enrollment.
 - **Management token** — A management-plane Bearer token for scripts and WebUI sign-in; only a digest is stored.
@@ -43,7 +43,7 @@
 - **Reflink** — Copy-on-write cloning; fast master-to-system-disk copies depend on filesystem support.
 - **`configHash`** — The canonical SHA-256 of the effective declaration, confirming which configuration is loaded at runtime.
 - **Drift** — A mismatch between the declaration and derived files or certificates; reported by `config status`.
-- **Registration quota** — The maximum number of devices admitted in one registration window.
+- **Registration quota** — The maximum number of devices admitted in one deployment enrollment window.
 
 ## What's next
 

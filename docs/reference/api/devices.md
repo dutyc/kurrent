@@ -27,7 +27,7 @@ title: "设备池"
 |---|---|
 | `pooled` | 在设备池中，未绑定（自动入池 / 手动注册 / 批量导入） |
 | `bound` | 已绑定到 Worker（一对一），绑定关系见 `bound_worker_id` |
-| `revoked` | 已注销（吊销），不再接受上报，不可重新注册 |
+| `revoked` | 已注销（吊销），不再接受上报；清除条目后可重新注册 |
 
 ### 记录结构（示例）
 
@@ -38,11 +38,15 @@ devices:
     uuid: "4c4c4544-..."          # SMBIOS UUID（双因子，可选）
     state: pooled                 # pooled | bound | revoked
     bound_worker_id: null         # 绑定关系权威在此，worker 侧只投影
-    identity:                     # TPM 身份（窗口期带 AK 上报或认领后填充；证明强制依赖）
+    identity:                     # TPM 身份（首次窗口期带 AK 与 EK 指纹上报后填充；证明强制依赖）
       kind: tpm_ak
       ak_public: 3059301306072a8648ce3d0201...   # AK 公钥 SPKI DER hex
       ak_name: 000b6f2a...                        # TPM2B_NAME hex（alg + 公钥摘要）
       ak_type: ecc_p256                           # ecc_p256 | rsa2048
+      ek_public_fingerprint: 9f2c...7b1d          # EK 公钥 SPKI DER 的 SHA-256（64 hex）
+      ek_cert_fingerprint: 4a1e...c3d0            # 可选：EK 证书 DER 的 SHA-256（64 hex）
+      tpm_fingerprint: 7d31...e9a2                # 控制面规范设备指纹（首次上报固定）
+      fingerprint_pinned_at: 2026-08-15T10:00:00+08:00
     pcr_baseline:                 # 首次证明通过时记录
       selection: [0, 2, 4, 7]
       digest_sha256: 9f2c...7b1d
@@ -103,7 +107,7 @@ curl "$BASE_URL/devices?state=pooled" \
 
 **成功返回（201）**：设备记录（`state=pooled`，`source=manual`）。
 
-**409**：设备已存在（含已吊销——吊销设备不可重新注册）。
+**409**：设备已存在（含已吊销——须先经 `DELETE /devices/revoked` 清除条目）。
 
 ### POST /devices/import
 
@@ -133,6 +137,8 @@ curl "$BASE_URL/devices?state=pooled" \
 
 **409**：设备已绑定 Worker（须先解绑）或已吊销。
 
+恢复路径（设备层，不改 Worker、系统盘或凭据）：已绑定先解绑 → 吊销 → `DELETE /devices/revoked` 清除已吊销条目 → 在部署注册窗口内重新注册。
+
 ### DELETE /devices/revoked
 
 清除已吊销设备（`revoked` → 删除条目）；`dry_run=true` 只返回将被清除的 MAC，不改台账。
@@ -153,7 +159,7 @@ curl -s -X DELETE "$BASE_URL/devices/revoked?mac=02:00:00:00:00:01&mac=02:00:00:
 
 ### GET /devices/report
 
-iPXE 设备信息上报入口（**不鉴权**，由 `boot.ipxe.cfg` 在请求 `/boot-vars` 之前先 `chain`）：更新指纹 + `last_seen`；未知 MAC 仅在注册窗口开启、放行额度未用尽、带有效 TPM AK 且 Secure Boot 开启时入池。
+iPXE 设备信息上报入口（**不鉴权**，由 `boot.ipxe.cfg` 在请求 `/boot-vars` 之前先 `chain`）：更新指纹 + `last_seen`；未知 MAC 仅在部署注册窗口开启、放行额度未用尽、带有效 TPM AK、EK 公钥指纹且 Secure Boot 开启时入池。首次有效上报固定 `tpm_fingerprint`，之后 AK、EK 公钥指纹或可选 EK 证书指纹变化一律拒绝且不覆盖台账。
 
 已有设备的 `uuid` 只允许补空，不能被上报值覆盖（绑定比对依据不由无鉴权端点改写）。
 
@@ -167,21 +173,23 @@ iPXE 设备信息上报入口（**不鉴权**，由 `boot.ipxe.cfg` 在请求 `/
 | `ak_public` | 否 | AK 公钥 SPKI DER hex（`ecc_p256` 或 `rsa2048`），注册/认领用；缺失或非法 → 无身份 |
 | `ak_name` | 否 | TPM2B_NAME hex（68 hex：算法前缀 + 公钥摘要），与 `ak_public` 配对；缺失或非法 → 无身份 |
 | `ak_type` | 否 | `ecc_p256` / `rsa2048`；携带 `ak_public` 时必须同时提供且与实际算法一致，缺失或不符 → 无身份 |
+| `ek_public_fingerprint` | 条件 | EK 公钥 SPKI DER 的 SHA-256（64 位 hex）；注册新设备与 AK 认领必填，缺失 → `missing_tpm_fingerprint`，格式非法 → `invalid_tpm_fingerprint` |
+| `ek_cert_fingerprint` | 否 | EK 证书 DER 的 SHA-256（64 位 hex）；证书不存在时省略，固定后变化按 `tpm_fingerprint_mismatch` 拒绝 |
 | `sb` | 否 | Secure Boot 状态自报，`1` = 开启；未知 MAC 入池要求 `sb=1`（启动期不信任自报值，证明才是判据） |
 
 行为：
 
-- 已注册设备：更新指纹（非空字段覆盖）+ `last_seen`，`state` 不变；窗口开启、有效 AK 且 `sb=1` 时，仅 `pooled` 设备写入 `identity`（AK 认领，不受放行额度约束）；AK 不一致 → 拒绝覆盖（审计 `device.claim rejected`，reason=`ak_mismatch`）；已绑定 / 已吊销设备 → 拒绝认领（reason=`not_pooled`）；`sb!=1` → 拒绝认领（reason=`sb_disabled`）。绑定即授权，身份必须在绑定前建立，设备回池后才能重新认领
-- 吊销设备：忽略（不更新、不复活）
-- 未知 MAC + 注册窗口开启 + 额度未用尽 + 有效 AK + `sb=1`：入池（`state=pooled`，`identity` 写入，`source=ipxe`，审计 `device.ak.register`）
-- 未知 MAC + 窗口关闭 / 额度用尽 / 无有效 AK / `sb!=1`：不入池、不写台账（审计 `device.register rejected`，reason=`window_closed` / `no_tpm` / `sb_disabled`；注册只在窗口期且受放行额度约束，见[引导链](./boot.md)）
+- 已注册设备：更新指纹（非空字段覆盖）+ `last_seen`，`state` 不变；窗口开启、有效 AK、完整指纹且 `sb=1` 时，仅 `pooled` 设备写入 `identity`（AK 认领并固定指纹，不受放行额度约束）；AK 不一致 → `ak_mismatch`；缺少已固定指纹的旧记录 → `fingerprint_unpinned`；缺少或非法指纹 → `missing_tpm_fingerprint` / `invalid_tpm_fingerprint`；指纹/证书指纹不一致 → `tpm_fingerprint_mismatch`；已绑定设备 → 拒绝认领（reason=`not_pooled`）；`sb!=1` → 拒绝认领（reason=`sb_disabled`）。以上均只审计 `device.claim rejected`，不覆盖身份、状态或基线。绑定即授权，身份必须在绑定前建立，设备回池后才能重新认领
+- 吊销设备：忽略（不更新、不复活，也不记认领拒绝）
+- 未知 MAC + 部署注册窗口开启 + 额度未用尽 + 有效 AK + 完整指纹 + `sb=1`：入池（`state=pooled`，`identity` 写入并固定 `tpm_fingerprint`，`source=ipxe`，审计 `device.ak.register`）
+- 未知 MAC + 窗口关闭 / 额度用尽 / 无有效 AK / 缺少或非法指纹 / `sb!=1`：不入池、不写台账（审计 `device.register rejected`，reason=`window_closed` / `no_tpm` / `missing_tpm_fingerprint` / `invalid_tpm_fingerprint` / `sb_disabled`；注册只在窗口期且受放行额度约束，见[引导链](./boot.md)）
 
 **限速**：按来源 IP（nginx 覆盖写入 `X-Real-IP`）滑动窗口限速，默认 120 次/分钟。超限返回 `429`（带 `Retry-After`）并写 `boot_rate_limited` 告警。阈值可用 `KURRENT_CP_RATE_LIMIT_REPORT` 覆盖，`<=0` 关闭。限速只是扫描抑制，不是身份边界。
 
 **curl**（模拟 iPXE 上报；引导链走**裸路径**，不经 `/api/cp` 前缀，且无鉴权）：
 
 ```bash
-curl "https://<host>/devices/report?mac=000c29b98b2d&uuid=4c4c4544-...&manufacturer=ASUSTeK%20COMPUTER%20INC.&product=ROG%20Zephyrus%20G15&cpumodel=Intel(R)%20Core(TM)%20Ultra%207%20155H&mem-total=0x8000&mem-type=DDR5&mem-speed=5600&chip=RTL8125&busid=0110ec8125&ak_public=<SPKI-DER-hex>&ak_name=<TPM2B-NAME-hex>&ak_type=ecc_p256&sb=1"
+curl "https://<host>/devices/report?mac=000c29b98b2d&uuid=4c4c4544-...&manufacturer=ASUSTeK%20COMPUTER%20INC.&product=ROG%20Zephyrus%20G15&cpumodel=Intel(R)%20Core(TM)%20Ultra%207%20155H&mem-total=0x8000&mem-type=DDR5&mem-speed=5600&chip=RTL8125&busid=0110ec8125&ak_public=<SPKI-DER-hex>&ak_name=<TPM2B-NAME-hex>&ak_type=ecc_p256&ek_public_fingerprint=<64-hex>&ek_cert_fingerprint=<64-hex>&sb=1"
 ```
 
 ### PUT /devices/{mac}/mac
@@ -212,7 +220,7 @@ curl -X PUT "$BASE_URL/devices/00:0c:29:b9:8b:2d/mac" \
 
 绑定设备到 Worker（一对一授权）。设备或 Worker 已绑定时默认 **409**。
 
-**身份前置**：设备必须已有 TPM 身份（`identity.ak_public` 非空），否则 **409**——先让设备启动一次完成窗口期 AK 认领，再绑定。
+**身份前置**：设备必须已有 TPM 身份（`identity.ak_public` 与固定的 `identity.tpm_fingerprint` 均非空），否则 **409**——先让设备启动一次完成部署注册窗口内的 AK 与指纹认领，再绑定。
 
 `force=true` 执行**原子换绑**：预校验 → 新绑定落盘 → 旧绑定清除（旧设备回池）→ 失败时恢复台账快照并尽力恢复 dnsmasq。
 
@@ -340,6 +348,6 @@ curl -s -X POST "$BASE_URL/devices/00:0c:29:b9:8b:2d/approve-baseline" \
 
 **成功返回（200）**：更新后的设备记录（`pcr_baseline` 为新摘要，`attestation.state=unproven`、`last_reason=baseline_approved`、`pending_digest` 已清除）。写入操作日志 `device.pcr_baseline.approve`（含摘要与来源地址）。
 
-AK 本身不可在线更换（AK 私钥不可导出）：设备恢复或更换主板走删除登记 + 注册窗口重新入池的管理员流程。
+AK 本身不可在线更换（AK 私钥不可导出）：设备恢复或更换主板走设备层解绑（如需）、吊销、清除已吊销条目，再在部署注册窗口内重新入池；不改动 Worker、系统盘与 Worker 凭据。
 
 ---

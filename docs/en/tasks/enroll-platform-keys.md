@@ -1,6 +1,6 @@
 # Provision Target Trust Stores
 
-**Platform key enrollment** writes the Secure Boot platform keys (PK / KEK / db) into the machine firmware on the first network boot. The signed first hop only executes after UEFI verification, so the site signing certificate must enter the machine's `db` first; the platform enrollment window gives the fleet a network write channel, without per-machine import.
+**Platform key enrollment** writes the Secure Boot platform keys (PK / KEK / db) into the machine firmware on the first network boot. The signed first hop only executes after UEFI verification, so the site signing certificate must enter the machine's `db` first; the deployment enrollment window gives the fleet a network write channel, without per-machine import.
 
 ## Before you begin
 
@@ -17,12 +17,12 @@
 
 ## Steps
 
-1. Open the platform enrollment window in the WebUI devices page (or `POST /api/cp/settings/platform-enrollment`). The window closes automatically 60 minutes after it is opened and can be closed manually at any time.
+1. Open the deployment enrollment window in the WebUI devices page (or `POST /api/cp/settings/enrollment-window`). The window closes automatically on expiry and can be closed manually at any time; the same window covers platform key writes and device claiming.
 2. Network-boot the machine from the signed image: `sbenroll` writes the keys, reports the result to `/devices/enroll-report`, and reboots automatically on the first `ok`.
-3. After the reboot the firmware verifies and executes the same image; the MAC appears in the WebUI devices page platform enrollment list, which means enrollment is complete.
+3. After the reboot the firmware verifies and executes the same image; the MAC appears in the WebUI deployment enrollment window's enrolled platform-key list, which means enrollment is complete. The device then reports its TPM AK and EK fingerprint, and joins the pool after the first `tpm_fingerprint` pin.
 4. Close the window once all machines are enrolled: new machines no longer run enrollment, and enrolled devices and the list are kept. The window also closes automatically when it expires.
 
-> **Note:** Writing PK / KEK / db only makes the firmware accept the signed first hop. Joining the pool still requires a TPM AK, `sb=1` and the registration window; enrollment does not grant access.
+> **Note:** Writing PK / KEK / db only makes the firmware accept the signed first hop. Joining the pool still requires a TPM AK, an EK public-key fingerprint, `sb=1` and the same deployment enrollment window; enrollment does not grant access.
 
 ## Result semantics
 
@@ -36,7 +36,7 @@
 ## Acceptance
 
 - The machine reboots into the signed boot and reports `sb=1`.
-- The MAC appears in the WebUI devices page platform enrollment list.
+- The MAC appears in the WebUI deployment enrollment window's enrolled platform-key list.
 - Exporting the machine variables confirms the PK / KEK / db contents and write order.
 - An already-enrolled machine re-runs without touching the variables; a machine with a foreign PK reports `foreign` and keeps its variables.
 

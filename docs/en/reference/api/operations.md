@@ -123,7 +123,7 @@ curl -s "$BASE_URL/agents?live=true" \
 
 ### Prepare the Device and Register the Worker
 
-The device must enter the device pool first (automatic enrollment via the registration window is described in [Boot and Device Admission](./boot.md); manual registration below):
+The device must enter the device pool first (automatic enrollment via the deployment enrollment window is described in [Boot and Device Admission](./boot.md); manual registration below):
 
 ```bash
 curl -s -X POST "$BASE_URL/devices" \

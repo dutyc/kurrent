@@ -39,7 +39,7 @@ title: "基础与状态"
 | `state/kurrent.db` → `credentials` | NVMe-oF 认证密钥库（DHHC-1，按 Worker 跟盘） |
 | `state/kurrent.db` → `credential_pushes` | 凭据推送状态台账（逐 Agent 送达结果，对账与投影用，见[系统盘](./disks.md)） |
 | `state/kurrent.db` → `masters` | 母盘标签登记台账（os / os_version 备注，见[Agent 与存储](./agents.md)） |
-| `state/kurrent.db` → `kv_settings` | 运行时设置（注册窗口 / 证明强制开关） |
+| `state/kurrent.db` → `kv_settings` | 运行时设置（部署注册窗口 / 证明强制开关） |
 | `state/kurrent.db` → `users` | 管理面用户组映射（CN → groups；首次启动自举 admin 条目，之后随证书 CN 查组） |
 | `state/kurrent.db` → `sessions` | 服务端会话登记（key = `sha256(jti)`；删条目即失效，`epoch` 用于全部下线） |
 | `state/kurrent.db` → `auth_audit` | 认证/授权/凭据审计与告警（见[认证与授权](./auth.md)；与 `operations` 表分离） |

@@ -4,7 +4,7 @@ title: "引导与设备准入"
 
 # 引导与设备准入
 
-设备启动时用到以下端点：引导链状态、启动变量投影、注册窗口与挑战-证明。
+设备启动时用到以下端点：引导链状态、启动变量投影、部署注册窗口与挑战-证明。
 
 ## GET /boot-assets
 
@@ -54,7 +54,7 @@ curl --cert client.crt --key client.key https://<host>/api/cp/boot-assets
 
 证明请求有两种编码：v1 用 `quote` 与 `quote_sig` 两个查询参数；v2 用单个 `attestation` 查询参数承载 URL 编码 JSON（`version` / `ak` / `signature.alg` / `quote` / `pcr`）。两者不得同时出现。未知版本或结构错误按 `quote_invalid` 拒绝，算法标识与 AK 类型不符按 `algorithm_unsupported` 拒绝，均不消耗 nonce。字段定义见[固件契约](../firmware-contract.md#挑战-证明)。
 
-> **说明：** 该端点**只读**（启动变量投影，无写副作用）。注册窗口期注册（新 MAC 携 TPM AK 入设备池）已收敛到 `GET /devices/report`（见[设备池](./devices.md)），由 `boot.ipxe.cfg` 在请求 `/boot-vars` 之前先 `chain`。
+> **说明：** 该端点**只读**（启动变量投影，无写副作用）。部署注册窗口期注册（新 MAC 携 TPM AK 入设备池）已收敛到 `GET /devices/report`（见[设备池](./devices.md)），由 `boot.ipxe.cfg` 在请求 `/boot-vars` 之前先 `chain`。
 
 **限速**：按来源 IP 滑窗限速（默认 240 次/分钟，`KURRENT_CP_RATE_LIMIT_BOOT_VARS` 可覆盖，`<=0` 关闭）。超限返回 `429` + `Retry-After` 并写 `boot_rate_limited` 告警。证明校验是这里最贵的操作，限速只抑制扫描，不作身份边界。
 
@@ -97,8 +97,7 @@ mac 未命中且 hostname 也未命中 -> dnsmasq 投影（仅存量/无台账�
 未识别且 mac 已传 ->
   - 设备在池中（pooled）-> reboot 循环（menu-default=reboot + 短超时），等待绑定
   - 设备已吊销（revoked）-> 空脚本（菜单停留）
-  - 未知 MAC + 注册窗口开启 + 额度未用尽 + 携带有效 AK 且 sb=1 -> 入设备池（见下「注册窗口期注册」），返回 reboot 循环
-  - 未知 MAC + 窗口关闭 / 额度用尽 / 无 AK / Secure Boot 未开启 -> 空脚本（菜单停留；不入池、不写台账）
+  - 未知 MAC -> 空脚本（菜单停留；入池经 GET /devices/report 完成，见下「部署注册窗口期注册」）
 ```
 
 ### 默认启动项规则
@@ -120,17 +119,17 @@ disk=<os_tag> -> menu_default=boot-os, os=<该盘 os>, os-version=<该盘 os_ver
 - 也可以直接用 `boot.menu_default` 指定 iPXE 菜单默认项（如配置界面 `config`、退出 `exit`）——它会覆盖 `default_disk`；清除该覆盖（`{"menu_default": null}`）即回到默认盘
 - 两个都未配置时，`menu_default` 返回 `reboot`（短超时循环重启，等待管理员建盘 / 设置默认盘；`exit` 仅出现在显式设置时）
 
-### 注册窗口期注册（Zero-touch Provisioning）
+### 部署注册窗口期注册（Zero-touch Provisioning）
 
-新设备开机时没有身份，iPXE 先 `chain` `/devices/report`（11 字段指纹 + TPM AK 与 Secure Boot 状态，见[设备池](./devices.md)）再请求 `/boot-vars`。
+新设备开机时没有身份，iPXE 先 `chain` `/devices/report`（11 字段指纹 + TPM AK、EK 公钥指纹与 Secure Boot 状态，见[设备池](./devices.md)）再请求 `/boot-vars`。
 
-**注册只在窗口期**：仅当注册窗口开启、放行额度未用尽、上报携带有效 TPM AK（`ak_public` / `ak_name` / `ak_type`）且自报 `sb=1` 时，未知 MAC 才被收进设备池。窗口关闭后未知 MAC 的上报不入池、不写台账，只留拒绝审计（无窗口外注册通道，代码层不可配永久）。无 TPM 或 Secure Boot 未开启的设备不入池。
+**注册只在部署注册窗口期**：仅当部署注册窗口开启、放行额度未用尽、上报携带有效 TPM AK（`ak_public` / `ak_name` / `ak_type`）、`ek_public_fingerprint` 且自报 `sb=1` 时，未知 MAC 才被收进设备池。窗口关闭后未知 MAC 的上报不入池、不写台账，只留拒绝审计（无窗口外注册通道，代码层不可配永久）。无 TPM、缺少指纹或 Secure Boot 未开启的设备不入池。首次有效上报会固定 `tpm_fingerprint`；后续 AK、EK 公钥指纹或可选 EK 证书指纹变化一律拒绝，不覆盖台账。
 
-1. `GET /devices/report`：未知 MAC + 窗口开启 + 额度未用尽 + 有效 AK + `sb=1` → 写入 `state/kurrent.db 的 devices 表`（`state=pooled`，指纹入库，`identity` 记录 AK，`source=ipxe`）；不满足时只记审计 `device.register rejected`（`no_tpm` / `sb_disabled` / `window_closed`）
+1. `GET /devices/report`：未知 MAC + 窗口开启 + 额度未用尽 + 有效 AK + 完整指纹 + `sb=1` → 写入 `state/kurrent.db 的 devices 表`（`state=pooled`，指纹入库，`identity` 记录 AK、EK 指纹与固定 `tpm_fingerprint`，`source=ipxe`）；不满足时只记审计 `device.register rejected`（`no_tpm` / `missing_tpm_fingerprint` / `invalid_tpm_fingerprint` / `sb_disabled` / `window_closed`）
 2. `GET /boot-vars`：MAC 在池中未绑定 → 返回 `menu-default=reboot` + 短超时，循环重启等待管理员绑定
 3. 管理员将设备绑定到 Worker（WebUI / API，单绑与批量绑定（见[设备池](./devices.md)））后，下次启动即按 Worker 配置正常引导
 
-存量设备 AK 认领：已入池设备在窗口期内带 AK 上报即写入 `identity`（认领完成）。AK 不一致拒绝覆盖（仅审计 `device.claim rejected`，恢复走删登记流程）。认领只看窗口期、不受放行额度约束。
+存量设备 AK 认领：已入池设备在窗口期内带 AK 与指纹上报即写入 `identity`（认领完成并固定指纹）。AK 或指纹不一致拒绝覆盖（仅审计 `device.claim rejected`，reason 为 `ak_mismatch` / `tpm_fingerprint_mismatch` / `fingerprint_unpinned`，恢复走设备层删登记流程）。认领只看窗口期、不受放行额度约束。
 
 认领完成后设备须再通过一次 TPM 证明，首次成功即记录 PCR 基线（见本节）。
 
@@ -138,7 +137,7 @@ disk=<os_tag> -> menu_default=boot-os, os=<该盘 os>, os-version=<该盘 os_ver
 
 | 项 | 默认 | 说明 |
 |---|---:|---|
-| 注册窗口 | 关闭 | 部署期用 `POST /settings/registration-window` 开启（TTL 1-60 分钟硬上限，到期自动关闭），见本节|
+| 部署注册窗口 | 关闭 | 部署期用 `POST /settings/enrollment-window` 开启（TTL 与额度上限来自声明 `spec.registration`，到期自动关闭），一次授权覆盖平台密钥写入与设备认领，见本节|
 | 放行额度 | 不限 | 开窗时可选 `max_devices`（1-1000 台），窗口期内自动入池设备数达到上限即停止放行，见本节|
 | 证明强制 | 开启 | `GET/PUT /settings/enforcement`：默认开启，`/boot-vars` 只向 TPM 证明通过的已绑定设备下发；显式关闭仅用于过渡/排障，见本节|
 | `spec.boot.autoBootTimeoutMs` | `1` | reboot 循环的菜单超时（毫秒） |
@@ -305,15 +304,17 @@ agents:
 
 如果没有配置 `storager_ip`，控制面会退回使用 `base_url` 的 host 部分；但当 `base_url` 是 `host.docker.internal` 时，这个值不适合给物理 Worker 使用。
 
-### 注册窗口与证明强制（/settings/registration-window、/settings/enforcement）
+### 部署注册窗口与证明强制（/settings/enrollment-window、/settings/enforcement）
 
 #### 说明
 
-注册窗口是部署期的受控注册通道：仅窗口开启期间，新设备上报（`GET /devices/report`）可携 TPM AK 自动注册入池并完成 AK 认领。窗口关闭后未知设备的上报不入池、不写台账，只留拒绝审计（无窗口外注册通道）。
+部署注册窗口是部署期的受控注册通道：一次开启同时覆盖平台密钥写入（`/boot/phase`、`/devices/enroll-report`）与设备注册认领（`/devices/report`）。仅窗口开启期间，新设备上报可携 TPM AK 与 EK 公钥指纹自动注册入池；首次有效上报固定 `tpm_fingerprint`，后续指纹变化拒绝且不覆盖。窗口关闭后未知设备的上报不入池、不写台账，只留拒绝审计；平台密钥注册同样停止下发。
 
 TTL 与额度上限来自声明 `spec.registration`（`windowMaxTtlMinutes` 默认 60、`windowMaxDevices` 默认 1000；不可配置为永久），到期自动关闭（懒计算，状态以查询结果为准）。
 
-可另设**放行额度**（`max_devices`，台）：窗口期内自动入池的设备数达到上限即停止放行（不主动清窗口记录）。额度只约束未知设备自动入池，AK 认领与管理员手动登记/导入不受其约束；已放行数派生自设备台账，不另存计数器。
+可另设**放行额度**（`max_devices`，台）：窗口期内自动入池的设备数达到上限即停止放行（不主动清窗口记录）。额度只约束未知设备自动入池，AK 认领与管理员手动登记/导入不受其约束；已放行数派生自设备台账，不另存计数器。平台密钥注册清单记在 `platform_enrolled`，不占入池额度。
+
+指纹是固件自报数据，不是 TPM 证明。没有厂商 EK 证书链时，窗口内的首次抢注风险仍然存在；`tpm_fingerprint` 只提供首次固定与后续连续性校验，不替代 AK + PCR quote 证明。
 
 全部端点需 `Authorization: Bearer`。
 
@@ -330,9 +331,9 @@ TTL 与额度上限来自声明 `spec.registration`（`windowMaxTtlMinutes` 默�
 
 显式关闭仅用于过渡/排障：此时无 AK 设备可拿到菜单变量，但**凭据一律不注入**（凭据只认证明）。无效 proof 任何模式下都不放行。
 
-#### GET /settings/registration-window
+#### GET /settings/enrollment-window
 
-查询注册窗口状态（无记录/已过期 → `open=false`）。时间维度与额度维度并列投影：
+查询部署注册窗口状态（无记录/已过期 → `open=false`）。时间维度、额度维度与平台密钥注册清单并列投影：
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
@@ -345,19 +346,20 @@ TTL 与额度上限来自声明 `spec.registration`（`windowMaxTtlMinutes` 默�
 | `admitted` | int | 窗口期内已放行设备数（派生值，见下） |
 | `remaining_devices` | int \| null | 剩余额度；`null` = 不限 |
 | `quota_exhausted` | bool | 额度是否已用尽（用尽后新设备不再入池，窗口记录不主动清除） |
+| `platform_enrolled` | array | 已完成平台密钥注册的设备清单 `[{mac, at}]`（按注册时间新到旧，关闭窗口后保留） |
 | `limits` | object | 当前声明的上限：`ttl_minutes_min` / `ttl_minutes_max` / `max_devices`（WebUI 按它收敛输入） |
 
 `admitted` 为**派生值**，不存计数器：窗口期内设备台账中 `source == "ipxe"` 且 `first_seen >= opened_at` 的条目数。因此管理员手动登记（`POST /devices`，`source=manual`）与清单导入不占额度，窗口开启前的存量设备（含仅认领 AK 者）也不计入。
 
 ```json
-{"open": true, "opened_at": "2026-08-21T10:00:00+08:00", "ttl_minutes": 30, "closes_at": "2026-08-21T10:30:00+08:00", "remaining_seconds": 1799, "max_devices": 20, "admitted": 3, "remaining_devices": 17, "quota_exhausted": false, "limits": {"ttl_minutes_min": 1, "ttl_minutes_max": 60, "max_devices": 1000}}
+{"open": true, "opened_at": "2026-08-21T10:00:00+08:00", "ttl_minutes": 30, "closes_at": "2026-08-21T10:30:00+08:00", "remaining_seconds": 1799, "max_devices": 20, "admitted": 3, "remaining_devices": 17, "quota_exhausted": false, "platform_enrolled": [], "limits": {"ttl_minutes_min": 1, "ttl_minutes_max": 60, "max_devices": 1000}}
 ```
 
-#### POST /settings/registration-window
+#### POST /settings/enrollment-window
 
-开启注册窗口（状态码 201）。已开启 → 409（先关闭再开）；过期残留记录可直接重开（覆盖），重开后额度按新的开启时刻重新派生。
+开启部署注册窗口（状态码 201）。已开启 → 409（先关闭再开）；过期残留记录可直接重开（覆盖），重开后额度按新的开启时刻重新派生。开启后 `/boot/phase`、`/devices/enroll-report`、`/devices/report` 共用同一窗口门禁。
 
-写入操作日志（`settings.registration_window`）。
+写入操作日志（`settings.enrollment_window`）。
 
 **请求体**：
 
@@ -368,24 +370,24 @@ TTL 与额度上限来自声明 `spec.registration`（`windowMaxTtlMinutes` 默�
 
 ```bash
 # 只限时
-curl -X POST "$BASE_URL/settings/registration-window" \
+curl -X POST "$BASE_URL/settings/enrollment-window" \
   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"ttl_minutes": 30}'
 
 # 限时 + 限台数：最多放行 20 台新设备入池
-curl -X POST "$BASE_URL/settings/registration-window" \
+curl -X POST "$BASE_URL/settings/enrollment-window" \
   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"ttl_minutes": 30, "max_devices": 20}'
 ```
 
-**响应**：同 GET（开启后的窗口状态，含 `limits`）。
+**响应**：同 GET（开启后的窗口状态，含 `platform_enrolled` 与 `limits`）。
 
-#### DELETE /settings/registration-window
+#### DELETE /settings/enrollment-window
 
-提前关闭注册窗口（从未开启/无记录 → 409）。写入操作日志（`settings.registration_window`）。
+提前关闭部署注册窗口（从未开启/无记录 → 409）。关闭后平台密钥注册下发、设备注册与认领同时停止。写入操作日志（`settings.enrollment_window`）。
 
 ```bash
-curl -X DELETE "$BASE_URL/settings/registration-window" \
+curl -X DELETE "$BASE_URL/settings/enrollment-window" \
   -H "Authorization: Bearer $TOKEN"
 ```
 
@@ -440,11 +442,11 @@ set nonce 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 
 quote 校验先于 nonce 消费：格式或签名错误不会消耗本次 nonce，设备可修正后重试；nonce 被消费后重放返回 `nonce_invalid`。
 
-### 平台密钥注册（/boot/phase、/devices/enroll-report、/settings/platform-enrollment）
+### 平台密钥注册（/boot/phase、/devices/enroll-report）
 
-签名镜像的内嵌脚本在启动时先请求 `/boot/phase`。平台注册窗口开启期间，控制面返回一段注册脚本：执行固件命令 `sbenroll` 写入 Secure Boot 密钥（PK / KEK / db，镜像构建时内嵌），随后向 `/devices/enroll-report` 上报结果。首次注册成功才重启（重启后固件验签进入生产引导）；已注册设备重复执行不会改动变量，继续引导。窗口自开启起 **60 分钟自动关闭**；窗口关闭后 `/boot/phase` 返回空脚本（`#!ipxe`），引导直接继续。
+签名镜像的内嵌脚本在启动时先请求 `/boot/phase`。部署注册窗口开启期间，控制面返回一段注册脚本：执行固件命令 `sbenroll` 写入 Secure Boot 密钥（PK / KEK / db，镜像构建时内嵌），随后向 `/devices/enroll-report` 上报结果。首次注册成功才重启（重启后固件验签进入生产引导）；已注册设备重复执行不会改动变量，继续引导。窗口 TTL 由 `/settings/enrollment-window` 统一设置（默认上限 60 分钟），到期自动关闭；窗口关闭后 `/boot/phase` 返回空脚本（`#!ipxe`），引导直接继续。
 
-条件：目标机必须处于 Setup Mode 或 Secure Boot 关闭状态。出厂已锁厂商密钥的机型无法写入，须按其厂商管理流程处理。注册窗口期间 Setup Mode 机器可被同网段攻击者抢先写入密钥，注册须在受控网段执行。
+条件：目标机必须处于 Setup Mode 或 Secure Boot 关闭状态。出厂已锁厂商密钥的机型无法写入，须按其厂商管理流程处理。部署注册窗口期间 Setup Mode 机器可被同网段攻击者抢先写入密钥，注册须在受控网段执行。
 
 #### GET /boot/phase
 
@@ -465,21 +467,8 @@ quote 校验先于 nonce 消费：格式或签名错误不会消耗本次 nonce�
 | `result` | 是 | `sbenroll` 的结果：`ok` / `foreign`（已有其他 PK）/ `failed` |
 
 - 每次上报写审计 `platform.enroll`（`ok` 记 `ok`，其余记 `failed`，`result` 字段保留原因）。
-- `ok` 只在平台注册窗口开启时受理：首次上报登记该 MAC 为已完成平台注册（`state/kurrent.db 的 kv_settings 表`），返回 `#!ipxe` + `reboot`；窗口关闭时拒绝（审计 `platform.enroll rejected`，reason=`window_closed`），不写台账、不返回重启。
+- `ok` 只在部署注册窗口开启时受理：首次上报登记该 MAC 为已完成平台注册（`state/kurrent.db 的 kv_settings 表`，并在 `GET /settings/enrollment-window` 的 `platform_enrolled` 中返回），返回 `#!ipxe` + `reboot`；窗口关闭时拒绝（审计 `platform.enroll rejected`，reason=`window_closed`），不写台账、不返回重启。
 - 重复 `ok` 或非 `ok`：返回空脚本，继续引导（已锁厂商密钥的设备不会形成重启循环）。
-- 登记不代表授权：入池仍由 TPM AK、`sb=1` 与注册窗口决定。
+- 登记不代表授权：入池仍由 TPM AK、EK 指纹、`sb=1` 与部署注册窗口决定。
 
-#### GET/POST/DELETE /settings/platform-enrollment
-
-平台注册窗口开关与已注册清单（管理端点，需 `Authorization: Bearer`）。
-
-- `GET`：`{"open": bool, "opened_at": str|null, "closes_at": str|null, "remaining_seconds": int, "enrolled": [{"mac": str, "at": str}]}`；`enrolled` 按注册时间新到旧，关闭窗口后保留。
-- 窗口自开启起 60 分钟硬上限、到期自动关闭（不可配置为永久）；到期后记录仍在，可重新开启。
-- `POST`：开启窗口（201）；已开启 → 409。
-- `DELETE`：关闭窗口（含已到期记录）；无记录 → 409。
-- 开启/关闭写操作日志 `settings.platform_enrollment`。
-
-```bash
-curl -X POST "$BASE_URL/settings/platform-enrollment" \
-  -H "Authorization: Bearer $TOKEN"
-```
+窗口开关与 `platform_enrolled` 清单统一由 `GET/POST/DELETE /settings/enrollment-window` 管理（见本节上方），不再有独立的平台注册窗口端点。

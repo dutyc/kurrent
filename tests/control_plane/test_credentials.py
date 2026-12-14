@@ -535,7 +535,7 @@ def test_push_host_nqn_derives_from_worker_id(client, auth_headers, mock_agent_c
     uuid = "550e8400-e29b-41d4-a716-446655440000"
     res = client.post("/devices", json={"mac": MAC_A, "uuid": uuid}, headers=auth_headers)
     assert res.status_code == 201
-    client.post("/settings/registration-window", json={"ttl_minutes": 30}, headers=auth_headers)
+    client.post("/settings/enrollment-window", json={"ttl_minutes": 30}, headers=auth_headers)
     assert client.get("/devices/report",
                       params={"mac": MAC_A, **tpm_identity["report_params"]}).status_code == 200
     res = client.post(f"/devices/{MAC_A}/bind", params={"worker_id": "worker-01"}, headers=auth_headers)

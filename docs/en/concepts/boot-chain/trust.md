@@ -10,7 +10,7 @@ The boot chain establishes trust in three independent stages: the first-hop bina
 
 ## First-hop verification
 
-UEFI validates the first hop against `db` before executing it. The site signing certificate is provisioned once: on the first network boot the platform enrollment window writes it into `db` (machines locked to vendor keys use the vendor flow), after which it does not participate in each boot and does not depend on the control plane being online. See [Provision Target Trust Stores](../../tasks/enroll-platform-keys.md) for the flow.
+UEFI validates the first hop against `db` before executing it. The site signing certificate is provisioned once: on the first network boot the deployment enrollment window writes it into `db` (machines locked to vendor keys use the vendor flow), after which it does not participate in each boot and does not depend on the control plane being online. See [Provision Target Trust Stores](../../tasks/enroll-platform-keys.md) for the flow.
 
 The first hop signs the static script, the boot CA and the boot HTTPS port into the binary, and the controller address is not embedded by default. The script, the trust anchor and the port therefore cannot be replaced individually; changing any of them requires a rebuild and re-signing.
 
@@ -18,11 +18,11 @@ The first hop signs the static script, the boot CA and the boot HTTPS port into 
 
 The signed image pins the boot CA with `TRUST=` and `CERT=`, so the handshake only accepts certificates issued by that CA. There is no first-contact trust and no switch to disable verification; rotating the boot CA is equivalent to rebuilding the firmware.
 
-The unsigned debug artifact is the only form that uses first-contact trust (TOFU): on the first connection it stores the SHA-256 of the leaf certificate DER in the NVRAM `server-fingerprint` and mirrors it to `trust`; afterwards a fingerprint mismatch refuses the handshake and never overwrites the stored fingerprint. After a control-plane certificate rotation the debug artifact must run `clear nvo/server-fingerprint` to re-pin, or boot fails. Fields and behavior are in the [Firmware Contract](../../reference/firmware-contract.md#tofu-unsigned-debugging-artifacts).
+The unsigned debug artifact does not embed a production boot CA and is the only form that uses first-contact trust (TOFU): on the first connection it stores the SHA-256 of the leaf certificate DER in the NVRAM `server-fingerprint` and mirrors it to `trust`; afterwards a fingerprint mismatch refuses the handshake and never overwrites the stored fingerprint. After a control-plane certificate rotation the debug artifact must run `clear nvo/server-fingerprint` to re-pin, or boot fails. Fields and behavior are in the [Firmware Contract](../../reference/firmware-contract.md#tofu-unsigned-debugging-artifacts).
 
 ## Device identity
 
-Device identity is an attestation key (AK) inside the TPM: the private key is created inside the TPM, is not exportable, and the firmware never reads it in the clear. On every boot the firmware produces a SHA-256 quote over PCR 0/2/4/7 with the nonce written verbatim into `extraData`; the control plane verifies the signature, compares the PCR digest with the platform baseline and confirms the nonce binding before injecting credentials in `/boot-vars`. See [Device Identity](./device-identity.md) for the mechanics.
+Device identity is an attestation key (AK) inside the TPM: the private key is created inside the TPM, is not exportable, and the firmware never reads it in the clear. On every boot the firmware produces a SHA-256 quote over PCR 0/2/4/7 with the nonce written verbatim into `extraData`; the control plane verifies the signature, compares the PCR digest with the platform baseline and confirms the nonce binding before injecting credentials in `/boot-vars`. The first report also pins the firmware-reported TPM fingerprint (EK public-key fingerprint + AK identity) and rejects later mismatches; this fingerprint is a TOFU continuity check, not a vendor EK certificate chain, and the first-use race inside the window still exists. See [Device Identity](./device-identity.md) for the mechanics.
 
 ## Control-plane artifacts
 
@@ -43,12 +43,12 @@ The host port is adjusted with `KURRENT_BOOT_HTTPS_PORT` and must match the firm
 | Replace the boot CA | Rebuild the signed artifacts; the boot CA fingerprint is embedded in the image |
 | Change the boot HTTPS port, the static script or the explicit controller address | Rebuild and re-sign |
 | Update firmware or change the Secure Boot policy | PCRs change, attestation is refused with `pcr_mismatch`, approve the new baseline after review |
-| Clear the TPM or replace the motherboard | The original AK is lost; delete the device record and re-enroll within the registration window |
+| Clear the TPM or replace the motherboard | The original AK/fingerprint is lost; delete the device record and re-enroll within a deployment enrollment window |
 
 ## Boundaries
 
-- Secure Boot covers only the first-hop binary and boot HTTPS; the loader after `sanboot` is decided by the distribution signing chain on the master image's ESP.
-- No rollback protection: an older signed firmware still passes verification, and rollback is controlled by the release process.
+- Secure Boot covers only the first-hop binary and boot HTTPS; the first hop does not embed a kernel or root filesystem, and after `sanboot` the distribution boot chain on the master image's ESP takes over, so the site signature covers only the binary the first hop delivers.
+- No rollback protection: a PCR quote measures the current boot environment and provides no version monotonicity, so older signed firmware still passes verification and rollback control is left to the release process.
 - Some PXE firmwares do not verify the downloaded network boot program; prefer local media or controlled HTTP boot where available.
 
 ## Next steps
