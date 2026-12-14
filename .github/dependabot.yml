@@ -12,42 +12,8 @@ updates:
         patterns: ["*"]
     open-pull-requests-limit: 5
 
-  - package-ecosystem: pip
-    directory: /control_plane
-    schedule:
-      interval: weekly
-      day: monday
-      time: "04:00"
-      timezone: Etc/UTC
-    groups:
-      python-dependencies:
-        patterns: ["*"]
-    open-pull-requests-limit: 5
-
-  - package-ecosystem: pip
-    directory: /storager/agent
-    schedule:
-      interval: weekly
-      day: monday
-      time: "04:00"
-      timezone: Etc/UTC
-    groups:
-      python-dependencies:
-        patterns: ["*"]
-    open-pull-requests-limit: 5
-
-  - package-ecosystem: pip
-    directory: /storager/nvmeof/nvmet-host
-    schedule:
-      interval: weekly
-      day: monday
-      time: "04:00"
-      timezone: Etc/UTC
-    groups:
-      python-dependencies:
-        patterns: ["*"]
-    open-pull-requests-limit: 5
-
+  # /tests/requirements.txt 通过 -r 引用控制面、Agent 与 nvmet-host 的 requirements；
+  # Python 依赖只在此处统一跟踪，保证四份文件锁步升级，避免组件目录各自提 PR 造成版本冲突。
   - package-ecosystem: pip
     directory: /tests
     schedule:
@@ -56,7 +22,7 @@ updates:
       time: "04:00"
       timezone: Etc/UTC
     groups:
-      python-test-dependencies:
+      python-dependencies:
         patterns: ["*"]
     open-pull-requests-limit: 5
 
