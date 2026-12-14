@@ -221,7 +221,7 @@ sudo ufw allow 4840,4421/tcp && sudo ufw reload
 
 ## 第 3 步：固件与设备入池
 
-这一步之前先完成 Secure Boot 准备：boot CA 由 `kurrent init` 生成（`<状态根>/control-plane/state/pki/ca/boot/ca.crt`）；签名镜像在构建时内嵌平台密钥（PK / KEK）与产物签名证书，目标机 `db` 在首次网络启动时由平台注册窗口写入，不需要逐机导入。
+这一步之前先完成 Secure Boot 准备：boot CA 由 `kurrent init` 生成（`<状态根>/control-plane/state/pki/ca/boot/ca.crt`）；签名镜像在构建时内嵌平台密钥（PK / KEK）与产物签名证书，目标机 `db` 在首次网络启动时由部署注册窗口写入，不需要逐机导入。
 
 ### 3.1 固件
 
@@ -233,22 +233,20 @@ api /boot-assets | jq '{firmware, secureboot}'   # secureboot.status=ok
 
 ### 3.2 入池
 
-先在 WebUI 的 **Devices** 页开启平台注册窗口，让目标机网络启动完成平台密钥写入并自动重启（机制见[预置目标机信任库](../tasks/enroll-platform-keys.md)）；随后开启注册窗口入池。也可以用 API：
+在 WebUI 的 **Devices** 页开启一次部署注册窗口，让目标机网络启动完成平台密钥写入、重启、上报 TPM 指纹并入池（机制见[预置目标机信任库](../tasks/enroll-platform-keys.md)）。也可以用 API：
 
 ```bash
-api /settings/platform-enrollment -X POST        # 开启平台注册窗口
-api /settings/registration-window -X POST -H 'Content-Type: application/json' \
+api /settings/enrollment-window -X POST -H 'Content-Type: application/json' \
   -d '{"ttl_minutes": 30, "max_devices": 20}'
 docker logs -f kurrent-dnsmasq 2>&1 | grep -E "DHCPACK|pxe|ipxe"
 ```
 
-设备走过的链路是：DHCP → TFTP 首跳 → 平台注册窗口内 `/boot/phase` 执行 `sbenroll` 写入 PK / KEK / db → 自动重启 → 验签引导 → 4443 上报并取 nonce → TPM 创建 AK → `/devices/report` 入池并认领 AK；此后每次引导都需通过 PCR quote。首次网络启动仅执行平台密钥写入与重启；入池发生在重启之后。
+设备走过的链路是：DHCP → TFTP 首跳 → 部署注册窗口内 `/boot/phase` 执行 `sbenroll` 写入 PK / KEK / db → 自动重启 → 验签引导 → 4443 上报并取 nonce → TPM 创建 AK、上报 EK 指纹 → `/devices/report` 首次固定 `tpm_fingerprint` 并入池；此后每次引导都需通过 PCR quote。首次网络启动仅执行平台密钥写入与重启；入池发生在重启之后。指纹不一致会拒绝覆盖，恢复走设备层解绑（如需）、吊销、清除已吊销条目，再重新开窗注册。
 
-入池完成后关闭注册窗口与平台注册窗口：
+入池完成后关闭部署注册窗口：
 
 ```bash
-api /settings/registration-window -X DELETE
-api /settings/platform-enrollment -X DELETE
+api /settings/enrollment-window -X DELETE
 ```
 
 仅在过渡或排障时临时关闭证明：`api /settings/enforcement -X PUT -H 'Content-Type: application/json' -d '{"enabled": false}'`，完成后恢复。
@@ -319,7 +317,7 @@ DHCP → iPXE → /boot-vars → NVMe/TCP TLS 1.3 → GRUB → 内核 → initra
 | 网络与交换 | PXE 网段独立，控制面是唯一 DHCP/TFTP 提供者；TFTP 根只挂首跳固件（`snponly.efi` / `ipxe.efi`）与 `boot.ipxe`；交换机启用 DHCP snooping、DAI、RA guard 与端口安全 |
 | 对外端口 | 控制面 22、53/67/69、80/443/4443（4443 仅引导网段）；存储节点 4840/4421 |
 | 宿主基线 | `sudo kurrent host check --strict` 无 FAIL、无 SKIP；CA 私钥、`admin.conf`、凭据与审计文件为 600 |
-| 注册与证明 | 注册窗口按需开启并设额度，用后关闭；TPM 证明默认开启；无 TPM 设备不入池 |
+| 注册与证明 | 部署注册窗口按需开启并设额度，用后关闭；TPM 证明默认开启；无 TPM 设备不入池 |
 | Secure Boot 与产物 | 目标机 `db` 预置站点签名证书与 Microsoft UEFI CA；产物来自 `build-sb.sh` 签名构建，`/boot-assets` 的 `secureboot.status` 为 `ok` |
 | 证书与审计 | 人员证书按需签发、离职或泄露立即吊销；定期检查 CRL、凭据推送与审计告警 |
 | 备份与固件 | 备份加密并验证恢复；固件产物校验 `SHA256SUMS` |

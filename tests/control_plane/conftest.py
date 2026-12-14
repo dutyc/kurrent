@@ -81,6 +81,8 @@ def tpm_identity():
     ak_public = priv.public_key().public_bytes(
         Encoding.DER, PublicFormat.SubjectPublicKeyInfo).hex()
     ak_name = (b"\x00\x0b" + hashlib.sha256(bytes.fromhex(ak_public)).digest()).hex()
+    ek_public_fingerprint = hashlib.sha256(b"test-ek-public").hexdigest()
+    ek_cert_fingerprint = hashlib.sha256(b"test-ek-cert").hexdigest()
     default_digest = "ab" * 32
 
     def quote(nonce: str, digest: str = default_digest) -> dict:
@@ -92,12 +94,16 @@ def tpm_identity():
         "ak_public": ak_public,
         "ak_name": ak_name,
         "ak_type": "ecc_p256",
+        "ek_public_fingerprint": ek_public_fingerprint,
+        "ek_cert_fingerprint": ek_cert_fingerprint,
         "digest": default_digest,
         "quote": quote,
         "report_params": {
             "ak_public": ak_public,
             "ak_name": ak_name,
             "ak_type": "ecc_p256",
+            "ek_public_fingerprint": ek_public_fingerprint,
+            "ek_cert_fingerprint": ek_cert_fingerprint,
             "sb": "1",
         },
     }
@@ -125,7 +131,7 @@ def signed_boot_vars(client, tpm_identity):
 def register_claimed_device(client, auth_headers, tpm_identity):
     """高层场景：开注册窗口 → report 上报（带 TPM AK）→ 设备认领入池。"""
     def _register(mac: str) -> dict:
-        res = client.post("/settings/registration-window", json={"ttl_minutes": 30}, headers=auth_headers)
+        res = client.post("/settings/enrollment-window", json={"ttl_minutes": 30}, headers=auth_headers)
         assert res.status_code == 201
         res = client.get("/devices/report",
                          params={"mac": mac, **tpm_identity["report_params"]})
@@ -144,7 +150,7 @@ def claimed_manual_device(client, auth_headers, tpm_identity):
     def _make(mac: str, **fields) -> dict:
         res = client.post("/devices", json={"mac": mac, **fields}, headers=auth_headers)
         assert res.status_code == 201, res.text
-        res = client.post("/settings/registration-window",
+        res = client.post("/settings/enrollment-window",
                           json={"ttl_minutes": 30}, headers=auth_headers)
         assert res.status_code in (201, 409), res.text  # 已开则复用
         res = client.get("/devices/report",

@@ -7,14 +7,14 @@ class TestRegistrationWindowSmoke:
     """注册窗口：开启 / 查询 / 关闭 / TTL 约束 / 鉴权（t3 端点）。"""
 
     def test_get_window_closed_by_default(self, client, auth_headers):
-        res = client.get("/settings/registration-window", headers=auth_headers)
+        res = client.get("/settings/enrollment-window", headers=auth_headers)
         assert res.status_code == 200
         body = res.json()
         assert body["open"] is False
         assert "opened_at" in body and "ttl_minutes" in body and "closes_at" in body and "remaining_seconds" in body
 
     def test_open_window(self, client, auth_headers):
-        res = client.post("/settings/registration-window", json={"ttl_minutes": 30}, headers=auth_headers)
+        res = client.post("/settings/enrollment-window", json={"ttl_minutes": 30}, headers=auth_headers)
         assert res.status_code == 201
         body = res.json()
         assert body["open"] is True
@@ -23,30 +23,30 @@ class TestRegistrationWindowSmoke:
 
     def test_open_window_ttl_bounds(self, client, auth_headers):
         for bad in (0, 61):
-            res = client.post("/settings/registration-window", json={"ttl_minutes": bad}, headers=auth_headers)
+            res = client.post("/settings/enrollment-window", json={"ttl_minutes": bad}, headers=auth_headers)
             assert res.status_code == 400
 
     def test_reopen_conflict(self, client, auth_headers):
-        client.post("/settings/registration-window", json={"ttl_minutes": 30}, headers=auth_headers)
-        res = client.post("/settings/registration-window", json={"ttl_minutes": 30}, headers=auth_headers)
+        client.post("/settings/enrollment-window", json={"ttl_minutes": 30}, headers=auth_headers)
+        res = client.post("/settings/enrollment-window", json={"ttl_minutes": 30}, headers=auth_headers)
         assert res.status_code == 409
 
     def test_close_window(self, client, auth_headers):
-        client.post("/settings/registration-window", json={"ttl_minutes": 30}, headers=auth_headers)
-        res = client.delete("/settings/registration-window", headers=auth_headers)
+        client.post("/settings/enrollment-window", json={"ttl_minutes": 30}, headers=auth_headers)
+        res = client.delete("/settings/enrollment-window", headers=auth_headers)
         assert res.status_code == 200
         assert res.json()["open"] is False
 
     def test_close_without_window_conflict(self, client, auth_headers):
-        res = client.delete("/settings/registration-window", headers=auth_headers)
+        res = client.delete("/settings/enrollment-window", headers=auth_headers)
         assert res.status_code == 409
 
     def test_requires_token(self, client, monkeypatch):
         """无凭据 401（关闭开发模式；认证器链行为见 test_auth.py）。"""
         monkeypatch.setenv("KURRENT_CP_INSECURE", "")
-        assert client.get("/settings/registration-window").status_code == 401
-        assert client.post("/settings/registration-window", json={"ttl_minutes": 30}).status_code == 401
-        assert client.delete("/settings/registration-window").status_code == 401
+        assert client.get("/settings/enrollment-window").status_code == 401
+        assert client.post("/settings/enrollment-window", json={"ttl_minutes": 30}).status_code == 401
+        assert client.delete("/settings/enrollment-window").status_code == 401
 
 
 class TestEnforcementSmoke:

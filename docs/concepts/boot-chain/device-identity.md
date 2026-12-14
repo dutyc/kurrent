@@ -6,17 +6,19 @@
 
 首次启动时，固件在本机 TPM 内创建证明密钥（AK，一种受限签名密钥，ECC P-256 或 RSA-2048），私钥不可导出。「受限」意味着这把密钥只能对 TPM 内部产生的数据签名，不能被当作普通签名密钥滥用；「不可导出」意味着它只能代表这台物理机器。后续启动复用同一 AK，已存在的 AK 不会被重建。控制面只记录 AK 公钥（SPKI DER 编码）、AK name 与密钥类型，不持有私钥。
 
-AK 不可在线轮换：设备恢复或更换主板时，走删除登记、在注册窗口内重新入池的管理员流程。
+AK 不可在线轮换：设备恢复或更换主板时，走设备层流程——已绑定先解绑，吊销设备，清除已吊销条目，再在部署注册窗口内重新入池——不改动 Worker、系统盘或 Worker 凭据。
+
+设备首次上报时固件还会采集 TPM EK 公钥的 SPKI DER 指纹（`ek_public_fingerprint`），证书可读时附带 EK 证书指纹（`ek_cert_fingerprint`）；控制面把 EK 公钥指纹与 AK 身份合并为 `tpm_fingerprint` 并在首次有效上报时 TOFU 固定。指纹是固件自报数据，不是 TPM 证明；没有厂商 EK 证书链时，窗口内首次抢注风险仍然存在。采用 TOFU 的原因在于，通用硬件不保证携带厂商 EK 证书，证书链来源与信任根也不统一，无法作为所有设备的入池前提；当前用固件采集的 EK 公钥指纹建立首次绑定并校验后续连续性，残留的首次抢注风险由受控装机环境与短时部署注册窗口约束。
 
 ## 登记与入池
 
-固件向 `/devices/report` 上报 MAC、UUID、SMBIOS、CPU、内存、网卡等 11 项指纹，以及 AK 公钥、AK name、类型与 Secure Boot 状态。
+固件向 `/devices/report` 上报 MAC、UUID、SMBIOS、CPU、内存、网卡等 11 项指纹，以及 AK 公钥、AK name、类型、EK 公钥指纹、可选 EK 证书指纹与 Secure Boot 状态。
 
 控制面按 MAC 登记，但**登记不产生权限**：发现一台机器不等于授权它启动：
 
-- 未知设备只有在注册窗口开启、放行额度未用尽、携带有效 AK 且 `sb=1`（Secure Boot 已开启）时才入池；
+- 未知设备只有在部署注册窗口开启、放行额度未用尽、携带有效 AK 与 EK 公钥指纹且 `sb=1`（Secure Boot 已开启）时才入池；首次有效上报固定 `tpm_fingerprint`，后续指纹不一致拒绝且不覆盖；
 - 窗口关闭后，已有设备的上报仍更新指纹；未知设备不入池、不写台账；
-- 无 TPM 或 Secure Boot 未开启的设备不入池；
+- 无 TPM、缺少 EK 公钥指纹或 Secure Boot 未开启的设备不入池；
 - 已入池但未绑定的设备不会获得任何启动凭据。
 
 ## 挑战-证明
@@ -42,8 +44,12 @@ nonce 的作用是防重放：它只用一次，旧的 quote 无法拿来冒充�
 | 原因码 | 含义 | 出现位置 |
 | --- | --- | --- |
 | `no_tpm` | 上报没有有效 AK | 登记 |
+| `missing_tpm_fingerprint` | 有 AK 但缺少 EK 公钥指纹 | 登记 / 认领 |
+| `invalid_tpm_fingerprint` | 指纹格式非法 | 登记 / 认领 |
+| `fingerprint_unpinned` | 已有 AK 的旧记录未固定指纹，需删除后重新注册 | 认领 |
+| `tpm_fingerprint_mismatch` | 已知设备指纹或证书指纹变化 | 认领 |
 | `sb_disabled` | Secure Boot 未开启 | 登记 |
-| `window_closed` | 窗口关闭或额度用尽 | 登记 |
+| `window_closed` | 部署注册窗口关闭或额度用尽 | 登记 |
 | `ak_mismatch` | 已知设备换了一把 AK | 认领 |
 | `ak_unregistered` | 台账无 AK，无从验签 | `/boot-vars` |
 | `quote_invalid` | quote 缺失、格式或签名错误；v2 信封版本未知或与 v1 字段混用 | `/boot-vars` |

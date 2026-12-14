@@ -456,7 +456,7 @@
   cursor: help;
 }
 
-/* ===== 注册窗口面板 ===== */
+/* ===== 部署注册窗口面板 ===== */
 .reg-window-panel {
   display: flex;
   flex-wrap: wrap;
@@ -504,6 +504,13 @@
 .reg-window-unit {
   font-size: 12px;
   color: var(--gray-600);
+}
+
+.reg-window-hint {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 12px;
+  color: var(--gray-500);
 }
 
 .enforce-control {
@@ -703,34 +710,11 @@
   font-weight: 600;
 }
 
-/* ===== 平台注册（Secure Boot 密钥网络注册） ===== */
-.enroll-panel {
-  margin-bottom: 12px;
-  padding: 10px 14px;
-  border: 1px solid var(--border);
-  background: var(--white);
-}
-
-.enroll-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
+/* ===== 平台密钥注册清单（部署注册窗口内） ===== */
 .enroll-count {
   font-size: 12px;
   color: var(--gray-600);
   cursor: help;
-}
-
-.enroll-actions {
-  margin-left: auto;
-}
-
-.enroll-hint {
-  margin-top: 6px;
-  font-size: 12px;
-  color: var(--gray-500);
 }
 
 .enroll-list {

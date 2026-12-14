@@ -39,7 +39,7 @@ spec:
 | 声明 | 业务策略、网络、路径、命名域等人能选择的参数 | `kurrent.yaml` |
 | 节点状态 | 机器身份（agent_id） | `<state>/storager/state/agent.id` |
 | 编排 | 容器名、镜像、挂载目标、端口映射、内部地址 | `docker-compose.yml` |
-| 运行时状态 | 注册窗口、会话、设备、Worker、盘、凭据、审计 | `<state>/control-plane/state/` |
+| 运行时状态 | 部署注册窗口、会话、设备、Worker、盘、凭据、审计 | `<state>/control-plane/state/` |
 | 一次性凭据 | bootstrap token、派生 token | `<state>/storager/bootstrap/` |
 | 首次部署交接 | 管理凭据交换（`request` → `ready` → `consumed`） | `<state>/control-plane/bootstrap/` |
 
@@ -47,7 +47,7 @@ spec:
 
 ## 控制面声明
 
-控制面声明定义网络、PKI、服务器证书、引导策略、认证策略、注册窗口与凭据轮换。各块的含义见[控制面声明](./configuration/control-plane.md)，完整键表见[配置参考](../reference/configuration.md)。
+控制面声明定义网络、PKI、服务器证书、引导策略、认证策略、部署注册窗口与凭据轮换。各块的含义见[控制面声明](./configuration/control-plane.md)，完整键表见[配置参考](../reference/configuration.md)。
 
 ## 节点声明
 

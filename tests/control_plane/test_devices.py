@@ -216,13 +216,37 @@ class TestDeviceBinding:
                           headers=auth_headers)
         assert res.status_code == 409
         assert "TPM identity" in res.json()["detail"]
-        client.post("/settings/registration-window", json={"ttl_minutes": 30}, headers=auth_headers)
+        client.post("/settings/enrollment-window", json={"ttl_minutes": 30}, headers=auth_headers)
         assert client.get("/devices/report",
                           params={"mac": MAC_A, **tpm_identity["report_params"]}).status_code == 200
         res = client.post(f"/devices/{MAC_A}/bind", params={"worker_id": "worker-01"},
                           headers=auth_headers)
         assert res.status_code == 200
         assert res.json()["bound_worker_id"] == "worker-01"
+
+    def test_bind_requires_pinned_tpm_fingerprint(self, client, auth_headers, worker, tpm_identity):
+        from control_plane.app.storage import devices as device_rows
+
+        client.post("/devices", json={"mac": MAC_A}, headers=auth_headers)
+        dev = device_rows.get(MAC_A)
+        dev["identity"] = {
+            "kind": "tpm_ak",
+            "ak_public": tpm_identity["ak_public"],
+            "ak_name": tpm_identity["ak_name"],
+            "ak_type": "ecc_p256",
+        }
+        device_rows.upsert(dev)
+        worker("worker-01")
+        res = client.post(f"/devices/{MAC_A}/bind", params={"worker_id": "worker-01"},
+                          headers=auth_headers)
+        assert res.status_code == 409
+        assert "pinned TPM fingerprint" in res.json()["detail"]
+        preview = client.post("/devices/bind/batch/preview", json={
+            "mode": "manifest",
+            "pairs": [{"mac": MAC_A, "worker_id": "worker-01"}],
+        }, headers=auth_headers).json()
+        assert preview["matched"] == []
+        assert any("pinned TPM fingerprint" in item["reason"] for item in preview["conflicts"])
 
     def test_unbind_not_bound_409(self, client, auth_headers):
         client.post("/devices", json={"mac": MAC_A}, headers=auth_headers)

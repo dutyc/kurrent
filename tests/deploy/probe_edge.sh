@@ -65,7 +65,7 @@ else
     fail "GET /config did not return configHash"
 fi
 WINDOW_JSON=$(curl -sk --max-time 5 --cert "$CERT" --key "$KEY" \
-    "$BASE/api/cp/settings/registration-window")
+    "$BASE/api/cp/settings/enrollment-window")
 if printf '%s' "$WINDOW_JSON" | grep -q '"limits"'; then
     pass "registration window returns limit declarations"
 else

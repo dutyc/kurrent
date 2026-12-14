@@ -59,7 +59,7 @@ Any credential step that fails refuses the boot instead of falling back to plain
 
 ## Capability map
 
-- **Enrollment (device)** — within the registration window, a device with a valid TPM AK and Secure Boot enabled registers automatically; a missing TPM, disabled Secure Boot or a closed window refuses enrollment.
+- **Enrollment (device)** — within the deployment enrollment window, a device with a valid TPM AK and Secure Boot enabled registers automatically; a missing TPM, disabled Secure Boot or a closed window refuses enrollment.
 - **Binding (device, Worker)** — one-to-one between device and Worker; unbinding returns the device to the pool, and a bound device is not admitted twice.
 - **System disks (Worker, system disk)** — master cloning, placement policy, default disk and multiple systems; no default disk falls back to `reboot`, and a non-4K GPT disk fails with `0x7f22208e`.
 - **Boot (device, system disk)** — variable projection, menu and NBFT/NBCT handover; failed attestation releases no credentials.
@@ -74,7 +74,7 @@ Entry points are the WebUI, the CLI and the REST API; commands and endpoints are
 - The control plane is single-node with file state; high availability is not provided, and its failure affects new provisioning and boots.
 - Post-boot application orchestration is out of scope and can be provided by an upper layer.
 - Cold migration requires a manual fence; live migration is not supported.
-- Platform keys for the Secure Boot first hop (PK / KEK / db) are written on the first network boot through the platform enrollment window; machines locked to vendor keys need the vendor flow; per-model validation on real hardware is not complete.
+- Platform keys for the Secure Boot first hop (PK / KEK / db) are written on the first network boot through the deployment enrollment window; machines locked to vendor keys need the vendor flow; per-model validation on real hardware is not complete.
 - The PXE segment must be an independent trust boundary, with the control plane as its only DHCP, TFTP and boot HTTPS provider.
 
 See the [Roadmap](../about/roadmap.md) for complete boundaries and the [Security Model](../concepts/architecture/security.md) for trust assumptions.

@@ -4,7 +4,7 @@ title: "Boot and Device Admission"
 
 # Boot and Device Admission
 
-Device boot uses the following endpoints: boot-chain status, boot variable projection, the registration window, and challenge-attestation.
+Device boot uses the following endpoints: boot-chain status, boot variable projection, the deployment enrollment window, and challenge-attestation.
 
 ## GET /boot-assets
 
@@ -82,8 +82,7 @@ mac not found and hostname not found -> dnsmasq projection (legacy / no-inventor
 not identified and mac provided ->
   - device in pool (pooled) -> reboot loop (menu-default=reboot + short timeout), waiting for binding
   - device revoked -> empty script (menu stays)
-  - unknown MAC + registration window open + quota left + a valid AK + sb=1 -> enter the device pool (see “Registration-Window Enrollment” below), return reboot loop
-  - unknown MAC + window closed / quota used up / no AK / Secure Boot off -> empty script (menu stays; no pool entry, no ledger write)
+  - unknown MAC -> empty script (menu stays; admission happens through GET /devices/report, see “Deployment Enrollment” below)
 ```
 
 ### Default Boot Item Rules
@@ -102,21 +101,21 @@ boot.menu_default (explicit override, highest priority) -> default_disk (the fir
 - Alternatively, use `boot.menu_default` to specify a default item on the iPXE menu (e.g., the configuration screen `config`, or `exit`) — it overrides `default_disk`; clearing that override (`{"menu_default": null}`) returns to the default disk.
 - When neither is configured, `menu_default` returns `reboot` (a short-timeout reboot loop waiting for the admin to create a disk / set a default disk; `exit` is only used when explicitly configured).
 
-### Registration-Window Enrollment (Zero-touch Provisioning)
+### Deployment Enrollment (Zero-touch Provisioning)
 
-When a new device boots without an identity, iPXE first `chain`s `/devices/report` (11 fingerprint fields + TPM AK and Secure Boot state, see [Devices](./devices.md)) and then requests `/boot-vars`. **Enrollment only happens during the registration window**: only when the window is open, the admission quota is not used up, the report carries a valid TPM AK (`ak_public` / `ak_name` / `ak_type`), and it self-reports `sb=1` does an unknown MAC enter the device pool; after the window closes, reports from unknown MACs are neither pooled nor written to the ledger, leaving only a rejection audit record (there is no enrollment channel outside the window, and a permanent window cannot be configured at the code level). Devices without a TPM, or with Secure Boot off, are not admitted.
+When a new device boots without an identity, iPXE first `chain`s `/devices/report` (11 fingerprint fields + TPM AK, EK public-key fingerprint and Secure Boot state, see [Devices](./devices.md)) and then requests `/boot-vars`. **Enrollment only happens during the deployment enrollment window**: only when the window is open, the admission quota is not used up, the report carries a valid TPM AK (`ak_public` / `ak_name` / `ak_type`), `ek_public_fingerprint`, and it self-reports `sb=1` does an unknown MAC enter the device pool; after the window closes, reports from unknown MACs are neither pooled nor written to the ledger, leaving only a rejection audit record (there is no enrollment channel outside the window, and a permanent window cannot be configured at the code level). Devices without a TPM, without a fingerprint, or with Secure Boot off are not admitted. The first valid report pins `tpm_fingerprint`; later changes to the AK, EK public-key fingerprint or optional EK certificate fingerprint are rejected without overwriting the ledger.
 
-1. `GET /devices/report`: unknown MAC + window open + quota left + valid AK + `sb=1` → written to the `devices` table in `state/kurrent.db` (`state=pooled`, fingerprint stored, `identity` records the AK, `source=ipxe`); otherwise audited as `device.register rejected` (`no_tpm` / `sb_disabled` / `window_closed`)
+1. `GET /devices/report`: unknown MAC + window open + quota left + valid AK + complete fingerprint + `sb=1` → written to the `devices` table in `state/kurrent.db` (`state=pooled`, fingerprint stored, `identity` records the AK, EK fingerprints and pinned `tpm_fingerprint`, `source=ipxe`); otherwise audited as `device.register rejected` (`no_tpm` / `missing_tpm_fingerprint` / `invalid_tpm_fingerprint` / `sb_disabled` / `window_closed`)
 2. `GET /boot-vars`: MAC in the pool and unbound → returns `menu-default=reboot` + short timeout, rebooting in a loop until the admin binds it
 3. After the admin binds the device to a Worker (WebUI / API; single or batch binding (see [Device Pool](./devices.md))), the next boot follows the Worker configuration normally
 
-AK claim for existing devices: an already-pooled device reporting with an AK during the window gets its `identity` written (claim complete); an AK mismatch is rejected (only audited as `device.claim rejected`; recovery is the delete-and-re-register flow). A claim depends only on the window being open and is not constrained by the admission quota. Once claimed, the device must pass TPM attestation once; the first success records the PCR baseline (see this section).
+AK claim for existing devices: an already-pooled device reporting with an AK and fingerprint during the window gets its `identity` written (claim complete and fingerprint pinned). An AK or fingerprint mismatch is rejected (only audited as `device.claim rejected`; reasons `ak_mismatch` / `tpm_fingerprint_mismatch` / `fingerprint_unpinned`; recovery uses the device-layer delete-and-re-register flow). A claim depends only on the window being open and is not constrained by the admission quota. Once claimed, the device must pass TPM attestation once; the first success records the PCR baseline (see this section).
 
 Controls:
 
 | Item | Default | Description |
 |---|---:|---|
-| Registration window | Closed | Open it with `POST /settings/registration-window` during deployment (TTL hard cap 1-60 min, auto-closes on expiry), see this section |
+| Deployment enrollment window | Closed | Open it with `POST /settings/enrollment-window` during deployment (TTL and quota capped by `spec.registration`, auto-closes on expiry); one authorization covers platform key writes and device claiming, see this section |
 | Admission quota | Unlimited | Optional `max_devices` when opening (1-1000 devices); once that many devices have auto-joined within the window, admission stops, see this section |
 | Attestation enforcement | On | `GET/PUT /settings/enforcement`: on by default, so `/boot-vars` is only served to bound devices that pass TPM attestation; turning it off is for transition/troubleshooting only, see this section |
 | `spec.boot.autoBootTimeoutMs` | `1` | Menu timeout in milliseconds during the reboot loop. |
@@ -280,17 +279,25 @@ agents:
 
 If `storager_ip` is not configured, the Control Plane falls back to the host portion of `base_url`. However, when `base_url` is `host.docker.internal`, this value is not suitable for physical Workers.
 
-### Registration Window & Attestation Enforcement (/settings/registration-window, /settings/enforcement)
+### Deployment Enrollment Window & Attestation Enforcement (/settings/enrollment-window, /settings/enforcement)
 
 #### Description
 
-The registration window is the controlled enrollment channel for the deployment phase: only while the window is open can new devices report with their TPM AK (`GET /devices/report`) to auto-join the pool and complete AK claim; once it closes, reports from unknown devices are neither pooled nor written to the ledger, leaving only a rejection audit record (no enrollment channel outside the window). The TTL and quota caps come from the `spec.registration` declaration (`windowMaxTtlMinutes` defaults to 60, `windowMaxDevices` to 1000; a permanent window cannot be configured), and the window auto-closes on expiry (lazy computation; query for the actual state). An **admission quota** (`max_devices`, in devices) may be set as well: once that many devices have auto-joined within the window, admission stops (the window record is not cleared). The quota constrains only the automatic admission of unknown devices — AK claims and manual registration/import by the admin are unaffected; the admitted count is derived from the device ledger, with no stored counter. All endpoints require `Authorization: Bearer`.
+The deployment enrollment window is the controlled enrollment channel for the deployment phase: one opening covers both platform key enrollment (`/boot/phase`, `/devices/enroll-report`) and device registration/claiming (`/devices/report`). Only while the window is open can a new device report with its TPM AK and EK public-key fingerprint to auto-join the pool; the first valid report pins `tpm_fingerprint`, and later mismatches are rejected without overwriting the ledger. Once it closes, reports from unknown devices are neither pooled nor written, leaving only a rejection audit record; platform key enrollment also stops being served.
+
+The TTL and quota caps come from the `spec.registration` declaration (`windowMaxTtlMinutes` defaults to 60, `windowMaxDevices` to 1000; a permanent window cannot be configured), and the window auto-closes on expiry (lazy computation; query for the actual state).
+
+An **admission quota** (`max_devices`, in devices) may be set as well: once that many devices have auto-joined within the window, admission stops (the window record is not cleared). The quota constrains only the automatic admission of unknown devices — AK claims and manual registration/import by the admin are unaffected; the admitted count is derived from the device ledger, with no stored counter. Platform key enrollment entries are tracked in `platform_enrolled` and do not consume admission quota.
+
+Fingerprints are firmware-reported data, not a TPM proof. Without a vendor EK certificate chain, the first-use race inside the window still exists; `tpm_fingerprint` provides first-use pinning and continuity checks only and does not replace AK + PCR quote attestation.
+
+All endpoints require `Authorization: Bearer`.
 
 The attestation enforcement switch is on by default: `/boot-vars` applies the 4th injection condition to bound devices — missing `mac` → rejected as `missing_mac`; no AK in the ledger → rejected as `ak_unregistered`; missing `nonce`/proof fields, mixed v1 and v2 fields, an unknown envelope version, a malformed quote or an invalid signature → rejected as `quote_invalid`; a v2 `signature.alg` that does not match the AK type → rejected as `algorithm_unsupported`; nonce replay or extraData mismatch → rejected as `nonce_invalid`; PCR digest differing from the baseline → rejected as `pcr_mismatch`. Turning it off is for transition/troubleshooting only: devices without an AK may then receive menu variables, but **credentials are never injected** (credentials require attestation), and invalid proofs are never served in either mode.
 
-#### GET /settings/registration-window
+#### GET /settings/enrollment-window
 
-Queries the registration window status (no record / already expired → `open=false`). The time dimension and the quota dimension are projected side by side:
+Queries the deployment enrollment window status (no record / already expired → `open=false`). The time dimension, quota dimension and platform-enrolled list are projected side by side:
 
 | Field | Type | Description |
 |---|---|---|
@@ -303,17 +310,18 @@ Queries the registration window status (no record / already expired → `open=fa
 | `admitted` | int | Devices admitted within this window (derived, see below) |
 | `remaining_devices` | int \| null | Quota left; `null` = unlimited |
 | `quota_exhausted` | bool | Whether the quota is used up (no further devices join the pool; the window record is not cleared) |
+| `platform_enrolled` | array | Devices that completed platform key enrollment `[{mac, at}]` (newest first, survives window closure) |
 | `limits` | object | Declared caps: `ttl_minutes_min` / `ttl_minutes_max` / `max_devices` (the WebUI constrains inputs by it) |
 
 `admitted` is a **derived** value with no stored counter: it counts device-ledger entries with `source == "ipxe"` and `first_seen >= opened_at`. Manual registration (`POST /devices`, `source=manual`) and manifest import therefore do not consume quota, and devices that existed before the window opened (including AK-only claims) are not counted.
 
 ```json
-{"open": true, "opened_at": "2026-08-21T10:00:00+08:00", "ttl_minutes": 30, "closes_at": "2026-08-21T10:30:00+08:00", "remaining_seconds": 1799, "max_devices": 20, "admitted": 3, "remaining_devices": 17, "quota_exhausted": false, "limits": {"ttl_minutes_min": 1, "ttl_minutes_max": 60, "max_devices": 1000}}
+{"open": true, "opened_at": "2026-08-21T10:00:00+08:00", "ttl_minutes": 30, "closes_at": "2026-08-21T10:30:00+08:00", "remaining_seconds": 1799, "max_devices": 20, "admitted": 3, "remaining_devices": 17, "quota_exhausted": false, "platform_enrolled": [], "limits": {"ttl_minutes_min": 1, "ttl_minutes_max": 60, "max_devices": 1000}}
 ```
 
-#### POST /settings/registration-window
+#### POST /settings/enrollment-window
 
-Opens the registration window (status 201). If already open → 409 (close it first); an expired leftover record can be re-opened directly (overwrite), and a reopened window derives its quota from the new opening time. Recorded as an operation (`settings.registration_window`).
+Opens the deployment enrollment window (status 201). If already open → 409 (close it first); an expired leftover record can be re-opened directly (overwrite), and a reopened window derives its quota from the new opening time. Once open, `/boot/phase`, `/devices/enroll-report` and `/devices/report` share the same window gate. Recorded as an operation (`settings.enrollment_window`).
 
 **Request body**:
 
@@ -324,24 +332,24 @@ Opens the registration window (status 201). If already open → 409 (close it fi
 
 ```bash
 # Time-boxed only
-curl -X POST "$BASE_URL/settings/registration-window" \
+curl -X POST "$BASE_URL/settings/enrollment-window" \
   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"ttl_minutes": 30}'
 
 # Time-boxed + count-boxed: admit at most 20 new devices into the pool
-curl -X POST "$BASE_URL/settings/registration-window" \
+curl -X POST "$BASE_URL/settings/enrollment-window" \
   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"ttl_minutes": 30, "max_devices": 20}'
 ```
 
-**Response**: same as GET (window status after opening, including `limits`).
+**Response**: same as GET (window status after opening, including `platform_enrolled` and `limits`).
 
-#### DELETE /settings/registration-window
+#### DELETE /settings/enrollment-window
 
-Closes the registration window early (409 when never opened / no record). Recorded as an operation (`settings.registration_window`).
+Closes the deployment enrollment window early (409 when never opened / no record). Closing stops platform key enrollment, device registration and claiming. Recorded as an operation (`settings.enrollment_window`).
 
 ```bash
-curl -X DELETE "$BASE_URL/settings/registration-window" \
+curl -X DELETE "$BASE_URL/settings/enrollment-window" \
   -H "Authorization: Bearer $TOKEN"
 ```
 
@@ -394,9 +402,9 @@ set nonce 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 
 Quote validation runs before the nonce is consumed: a malformed quote or bad signature does not burn the nonce, so the device can correct and retry; replaying a consumed nonce returns `nonce_invalid`.
 
-### Platform key enrollment (/boot/phase, /devices/enroll-report, /settings/platform-enrollment)
+### Platform key enrollment (/boot/phase, /devices/enroll-report)
 
-The signed image's embedded script requests `/boot/phase` early in boot. While the platform enrollment window is open, the control plane returns an enrollment script: the firmware runs `sbenroll` to write the Secure Boot keys (PK / KEK / db, embedded at build time) and then reports the result to `/devices/enroll-report`. Only the first successful enrollment reboots (the machine then boots the same image with signature verification); running it again on an enrolled machine changes nothing and boot continues. The window closes automatically **60 minutes** after it is opened; once closed, `/boot/phase` returns an empty script (`#!ipxe`) and boot continues.
+The signed image's embedded script requests `/boot/phase` early in boot. While the deployment enrollment window is open, the control plane returns an enrollment script: the firmware runs `sbenroll` to write the Secure Boot keys (PK / KEK / db, embedded at build time) and then reports the result to `/devices/enroll-report`. Only the first successful enrollment reboots (the machine then boots the same image with signature verification); running it again on an enrolled machine changes nothing and boot continues. The window TTL is set through `/settings/enrollment-window` (default cap 60 minutes) and closes automatically on expiry; once closed, `/boot/phase` returns an empty script (`#!ipxe`) and boot continues.
 
 Precondition: the target must be in Setup Mode or have Secure Boot disabled. Machines locked to vendor keys cannot be enrolled this way and must use the vendor's own management flow. During the window, any host on the same segment could enroll its own keys on a Setup Mode machine, so enrollment must run on a controlled network segment.
 
@@ -419,21 +427,8 @@ Precondition: the target must be in Setup Mode or have Secure Boot disabled. Mac
 | `result` | Yes | `sbenroll` result: `ok` / `foreign` (another PK installed) / `failed` |
 
 - Every report writes an audit entry `platform.enroll` (`ok` → `ok`, otherwise `failed`, with the cause kept in `result`).
-- An `ok` is accepted only while the platform enrollment window is open: the first report records the MAC as platform-enrolled (the `kv_settings` table in `state/kurrent.db`) and responds with `#!ipxe` + `reboot`; with the window closed it is rejected (audited as `platform.enroll rejected`, reason `window_closed`) with no ledger write and no reboot.
+- An `ok` is accepted only while the deployment enrollment window is open: the first report records the MAC as platform-enrolled (the `kv_settings` table in `state/kurrent.db`, returned in `platform_enrolled` by `GET /settings/enrollment-window`) and responds with `#!ipxe` + `reboot`; with the window closed it is rejected (audited as `platform.enroll rejected`, reason `window_closed`) with no ledger write and no reboot.
 - Repeated `ok` or non-`ok`: empty script; boot continues (no reboot loop on machines locked to vendor keys).
-- Being recorded grants nothing: admission still depends on the TPM AK, `sb=1`, and the registration window.
+- Being recorded grants nothing: admission still depends on the TPM AK, EK fingerprint, `sb=1`, and the deployment enrollment window.
 
-#### GET/POST/DELETE /settings/platform-enrollment
-
-Platform enrollment window switch and enrolled list (management endpoints, `Authorization: Bearer` required).
-
-- `GET`: `{"open": bool, "opened_at": str|null, "closes_at": str|null, "remaining_seconds": int, "enrolled": [{"mac": str, "at": str}]}`; `enrolled` is newest first and survives window closure.
-- The window has a hard 60-minute limit and closes automatically (it cannot be made permanent); the record remains after expiry and can be reopened.
-- `POST`: open the window (201); already open → 409.
-- `DELETE`: close the window (including an expired record); no record → 409.
-- Open/close is audited as `settings.platform_enrollment`.
-
-```bash
-curl -X POST "$BASE_URL/settings/platform-enrollment" \
-  -H "Authorization: Bearer $TOKEN"
-```
+Window control and the `platform_enrolled` list are managed by `GET/POST/DELETE /settings/enrollment-window` (see above); there is no separate platform enrollment window endpoint.

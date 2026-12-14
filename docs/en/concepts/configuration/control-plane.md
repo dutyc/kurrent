@@ -1,6 +1,6 @@
 # Control-Plane Declaration
 
-The control-plane declaration (`ControlPlaneConfiguration`) defines the control plane's networking, PKI, server certificate, boot policy, authentication policy, registration window and credential rotation. It is the only input for these parameters; dnsmasq configuration and PKI are derived from it at startup.
+The control-plane declaration (`ControlPlaneConfiguration`) defines the control plane's networking, PKI, server certificate, boot policy, authentication policy, deployment enrollment window and credential rotation. It is the only input for these parameters; dnsmasq configuration and PKI are derived from it at startup.
 
 ```yaml
 apiVersion: kurrent.io/v1
@@ -18,7 +18,7 @@ spec:
   serverCert: {}     # Server certificate SAN/days, whether to rotate with the declaration
   boot: {}           # Architecture, menu timeout, auto-boot timeout
   auth: {}           # Session/certificate/token policy
-  registration: {}   # Registration window TTL and admission quota
+  registration: {}   # deployment enrollment window TTL and admission quota
   credentials: {}    # DHHC-1 rotation and push reconciliation period
   agentTimeoutSec: 10
 ```
@@ -44,7 +44,7 @@ At startup the control plane generates `<state>/control-plane/dnsmasq/dnsmasq.co
 | `serverCert` | Management server certificate SAN and days; drift is reported only by default |
 | `boot` | Boot architecture, menu timeout and auto-boot timeout |
 | `auth` | Upper bounds for session, user certificate and management token lifetimes |
-| `registration` | Registration window TTL and admission quota; the window is never opened automatically |
+| `registration` | deployment enrollment window TTL and admission quota; the window is never opened automatically |
 | `credentials` | DHHC-1 periodic rotation and push reconciliation period |
 
 ## What's next

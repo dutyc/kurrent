@@ -23,7 +23,7 @@ The device inventory (the `devices` table in `state/kurrent.db`) is the bottom-l
 |---|---|
 | `pooled` | In the device pool, unbound (window-enrolled / manually registered / bulk imported) |
 | `bound` | Bound to a Worker (one-to-one); see `bound_worker_id` |
-| `revoked` | Revoked; no longer accepts reports and cannot be re-registered |
+| `revoked` | Revoked; no longer accepts reports; can be re-registered after the entry is purged |
 
 ### Record Structure (Example)
 
@@ -34,11 +34,15 @@ devices:
     uuid: "4c4c4544-..."          # SMBIOS UUID (dual factor, optional)
     state: pooled                 # pooled | bound | revoked
     bound_worker_id: null         # authoritative here; worker side only projects
-    identity:                     # TPM identity (filled by an AK report/claim; required by attestation enforcement)
+    identity:                     # TPM identity (filled by the first AK + EK fingerprint report in the window; required by attestation enforcement)
       kind: tpm_ak
       ak_public: 3059301306072a8648ce3d0201...   # AK public key, SPKI DER hex
       ak_name: 000b6f2a...                        # TPM2B_NAME hex (alg + public-key digest)
       ak_type: ecc_p256                           # ecc_p256 | rsa2048
+      ek_public_fingerprint: 9f2c...7b1d          # SHA-256 of EK public key SPKI DER (64 hex)
+      ek_cert_fingerprint: 4a1e...c3d0            # Optional: SHA-256 of EK certificate DER (64 hex)
+      tpm_fingerprint: 7d31...e9a2                # Control-plane canonical device fingerprint (pinned on first report)
+      fingerprint_pinned_at: 2026-08-15T10:00:00+08:00
     pcr_baseline:                 # recorded on the first successful attestation
       selection: [0, 2, 4, 7]
       digest_sha256: 9f2c...7b1d
@@ -99,7 +103,7 @@ Manually register a device: MAC (+ optional UUID / manufacturer / product / seri
 
 **Successful response (201)**: device record (`state=pooled`, `source=manual`).
 
-**409**: device already exists (including revoked — revoked devices cannot be re-registered).
+**409**: device already exists (including revoked — purge the entry with `DELETE /devices/revoked` first).
 
 ### POST /devices/import
 
@@ -127,6 +131,8 @@ Revocation also writes `MAC,ignore` into that device's dnsmasq binding file and 
 
 **409**: device is bound to a Worker (must unbind first) or already revoked.
 
+Recovery path (device layer only; Worker, system disks and credentials are untouched): unbind if bound → revoke → purge the revoked entry with `DELETE /devices/revoked` → re-register during the deployment enrollment window.
+
 ### DELETE /devices/revoked
 
 Purges revoked devices (`revoked` → entry deleted); `dry_run=true` only returns the MACs that
@@ -149,7 +155,7 @@ curl -s -X DELETE "$BASE_URL/devices/revoked?mac=02:00:00:00:00:01&mac=02:00:00:
 
 ### GET /devices/report
 
-iPXE device info reporting endpoint (**no auth**; `boot.ipxe.cfg` chains it before `/boot-vars`): updates the fingerprint + `last_seen`; an unknown MAC enters the pool only while the registration window is open, the admission quota is not used up, a valid TPM AK is carried, and Secure Boot is on. For an existing device, `uuid` can only fill an empty value and is never overwritten by a reported value (the binding comparison basis is not writable through an unauthenticated endpoint). **Returns an empty script body** (`#!ipxe\n`; consumable directly by `chain`, no script side effects; an empty body is reported as EOF by some iPXE builds, so a legal empty script is returned uniformly).
+iPXE device info reporting endpoint (**no auth**; `boot.ipxe.cfg` chains it before `/boot-vars`): updates the fingerprint + `last_seen`; an unknown MAC enters the pool only while the deployment enrollment window is open, the admission quota is not used up, a valid TPM AK, an EK public-key fingerprint, and Secure Boot are present. The first valid report pins `tpm_fingerprint`; later changes to the AK, EK public-key fingerprint or optional EK certificate fingerprint are rejected without overwriting the ledger. For an existing device, `uuid` can only fill an empty value and is never overwritten by a reported value (the binding comparison basis is not writable through an unauthenticated endpoint). **Returns an empty script body** (`#!ipxe\n`; consumable directly by `chain`, no script side effects; an empty body is reported as EOF by some iPXE builds, so a legal empty script is returned uniformly).
 
 | Parameter | Required | Description |
 |---|---|---|
@@ -159,21 +165,23 @@ iPXE device info reporting endpoint (**no auth**; `boot.ipxe.cfg` chains it befo
 | `ak_public` | No | AK public key, SPKI DER hex (`ecc_p256` or `rsa2048`), used for enrollment/claim; absent or invalid → no identity |
 | `ak_name` | No | TPM2B_NAME hex (68 hex: algorithm prefix + public-key digest), paired with `ak_public`; absent or invalid → no identity |
 | `ak_type` | No | `ecc_p256` / `rsa2048`; required alongside `ak_public` and must match the actual key algorithm — missing or mismatched means no identity |
+| `ek_public_fingerprint` | Conditional | SHA-256 of EK public key SPKI DER (64 hex); required for new device admission and AK claim; missing → `missing_tpm_fingerprint`, invalid → `invalid_tpm_fingerprint` |
+| `ek_cert_fingerprint` | No | SHA-256 of EK certificate DER (64 hex); omit when no certificate exists; once pinned, a change is rejected as `tpm_fingerprint_mismatch` |
 | `sb` | No | Self-reported Secure Boot state, `1` = on; an unknown MAC is admitted only with `sb=1` (the boot-time decision relies on attestation, never on this self-report) |
 
 Behavior:
 
-- Registered device: updates the fingerprint (non-empty fields overwrite) + `last_seen`; `state` unchanged. With the window open, a valid AK and `sb=1`, only a `pooled` device has `identity` filled in (AK claim, not constrained by the admission quota). An AK mismatch is rejected (`device.claim rejected`, reason `ak_mismatch`); a bound / revoked device is refused (reason `not_pooled`); `sb!=1` is refused (reason `sb_disabled`). Binding is authorization, so the identity must exist before binding; the device can only be claimed again after it returns to the pool
-- Revoked device: ignored (not updated, not resurrected)
-- Unknown MAC + window open + quota left + valid AK + `sb=1`: enters the pool (`state=pooled`, `identity` written, `source=ipxe`, audited as `device.ak.register`)
-- Unknown MAC + window closed / quota used up / no valid AK / `sb!=1`: no pool entry and no ledger write (audited as `device.register rejected` with reason `window_closed` / `no_tpm` / `sb_disabled`; enrollment only during the window and bounded by the admission quota, see [Boot chain](./boot.md))
+- Registered device: updates the fingerprint (non-empty fields overwrite) + `last_seen`; `state` unchanged. With the window open, a valid AK, complete fingerprints and `sb=1`, only a `pooled` device has `identity` filled in (AK claim and fingerprint pinning, not constrained by the admission quota). An AK mismatch → `ak_mismatch`; an old record without a pinned fingerprint → `fingerprint_unpinned`; a missing or malformed fingerprint → `missing_tpm_fingerprint` / `invalid_tpm_fingerprint`; a fingerprint or certificate-fingerprint mismatch → `tpm_fingerprint_mismatch`; a bound device is refused (reason `not_pooled`); `sb!=1` is refused (reason `sb_disabled`). All of these only audit `device.claim rejected` without overwriting identity, state, or baseline. Binding is authorization, so the identity must exist before binding; the device can only be claimed again after it returns to the pool
+- Revoked device: ignored (not updated, not resurrected, and no claim rejection recorded)
+- Unknown MAC + deployment enrollment window open + quota left + valid AK + complete fingerprints + `sb=1`: enters the pool (`state=pooled`, `identity` written and `tpm_fingerprint` pinned, `source=ipxe`, audited as `device.ak.register`)
+- Unknown MAC + window closed / quota used up / no valid AK / missing or invalid fingerprint / `sb!=1`: no pool entry and no ledger write (audited as `device.register rejected` with reason `window_closed` / `no_tpm` / `missing_tpm_fingerprint` / `invalid_tpm_fingerprint` / `sb_disabled`; enrollment only during the window and bounded by the admission quota, see [Boot chain](./boot.md))
 
 **Rate limit**: sliding window per source IP (`X-Real-IP`, overwritten by nginx), 120 requests/minute by default; over the limit returns `429` (with `Retry-After`) and emits a `boot_rate_limited` alarm. Override with `KURRENT_CP_RATE_LIMIT_REPORT`, `<=0` disables. This is scan suppression, not an identity boundary.
 
 **curl** (simulating an iPXE report; the boot chain uses the **bare path** — no `/api/cp` prefix — and requires no authentication):
 
 ```bash
-curl "https://<host>/devices/report?mac=000c29b98b2d&uuid=4c4c4544-...&manufacturer=ASUSTeK%20COMPUTER%20INC.&product=ROG%20Zephyrus%20G15&cpumodel=Intel(R)%20Core(TM)%20Ultra%207%20155H&mem-total=0x8000&mem-type=DDR5&mem-speed=5600&chip=RTL8125&busid=0110ec8125&ak_public=<SPKI-DER-hex>&ak_name=<TPM2B-NAME-hex>&ak_type=ecc_p256&sb=1"
+curl "https://<host>/devices/report?mac=000c29b98b2d&uuid=4c4c4544-...&manufacturer=ASUSTeK%20COMPUTER%20INC.&product=ROG%20Zephyrus%20G15&cpumodel=Intel(R)%20Core(TM)%20Ultra%207%20155H&mem-total=0x8000&mem-type=DDR5&mem-speed=5600&chip=RTL8125&busid=0110ec8125&ak_public=<SPKI-DER-hex>&ak_name=<TPM2B-NAME-hex>&ak_type=ecc_p256&ek_public_fingerprint=<64-hex>&ek_cert_fingerprint=<64-hex>&sb=1"
 ```
 
 ### PUT /devices/{mac}/mac
@@ -202,7 +210,7 @@ Audited as `device.mac` (`old_mac` / `mac`).
 
 ### POST /devices/{mac}/bind
 
-Binds a device to a Worker (one-to-one authorization). The device must already have a TPM identity (`identity.ak_public`), otherwise **409** — boot the device once to claim its AK during the window, then bind. **409** by default when the device or the Worker is already bound; `force=true` performs an **atomic rebind**: pre-check → new binding persisted → old binding cleared (old device back to the pool) → on failure the ledger snapshot is restored and dnsmasq is best-effort restored (see “Implementation Boundaries”, §17). Idempotent: re-binding the same device to the same Worker returns `200` without changes.
+Binds a device to a Worker (one-to-one authorization). The device must already have a TPM identity (`identity.ak_public` and a pinned `identity.tpm_fingerprint`), otherwise **409** — boot the device once during the deployment enrollment window to claim its AK and fingerprint, then bind. **409** by default when the device or the Worker is already bound; `force=true` performs an **atomic rebind**: pre-check → new binding persisted → old binding cleared (old device back to the pool) → on failure the ledger snapshot is restored and dnsmasq is best-effort restored (see “Implementation Boundaries”, §17). Idempotent: re-binding the same device to the same Worker returns `200` without changes.
 
 A successful rebind fences the old Worker: its credential entry is deleted and the revocation is pushed, so the Agent removes the host ACL and target-side PSK and drops the established data-plane connections of that Worker's subsystems; this is audited as `device.fence`. If the original device is still running, its connections are dropped immediately and unwritten data may be lost, so power it off cleanly before rebinding. The old Worker's system disks cannot boot until a credential is issued again with `PUT /workers/{worker_id}/credential`.
 
@@ -324,6 +332,6 @@ curl -s -X POST "$BASE_URL/devices/00:0c:29:b9:8b:2d/approve-baseline" \
 
 **Success (200)**: the updated device record (`pcr_baseline` holds the new digest; `attestation.state=unproven`, `last_reason=baseline_approved`, `pending_digest` cleared). Recorded as operation `device.pcr_baseline.approve` (with digest and source address).
 
-The AK itself cannot be rotated online (its private key is non-exportable): recovery or a mainboard swap goes through the admin flow of deleting the inventory entry and re-enrolling during a registration window.
+The AK itself cannot be rotated online (its private key is non-exportable): recovery or a mainboard swap goes through the admin flow of deleting the inventory entry and re-enrolling during a deployment enrollment window.
 
 ---

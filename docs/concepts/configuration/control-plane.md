@@ -1,6 +1,6 @@
 # 控制面声明
 
-**控制面声明**（`ControlPlaneConfiguration`）定义控制面的网络、PKI、服务器证书、引导策略、认证策略、注册窗口与凭据轮换。它是这些参数的唯一输入：dnsmasq 配置与 PKI 都在启动时按它派生，不另行维护配置。
+**控制面声明**（`ControlPlaneConfiguration`）定义控制面的网络、PKI、服务器证书、引导策略、认证策略、部署注册窗口与凭据轮换。它是这些参数的唯一输入：dnsmasq 配置与 PKI 都在启动时按它派生，不另行维护配置。
 
 ```yaml
 apiVersion: kurrent.io/v1
@@ -18,7 +18,7 @@ spec:
   serverCert: {}     # 服务器证书 SAN/天数/是否随声明轮换
   boot: {}           # 架构、菜单超时、自动启动超时
   auth: {}           # 会话/证书/token 策略
-  registration: {}   # 注册窗口 TTL 与放行额度上限
+  registration: {}   # 部署注册窗口 TTL 与放行额度上限
   credentials: {}    # DHHC-1 轮换与推送对账周期
   agentTimeoutSec: 10
 ```
@@ -44,7 +44,7 @@ spec:
 | `serverCert` | 管理面服务器证书的 SAN 与天数；默认只在变更时报告漂移 |
 | `boot` | 引导架构、菜单超时与自动启动超时 |
 | `auth` | 会话、人员证书与管理 token 的有效期上限 |
-| `registration` | 注册窗口 TTL 与放行额度上限；不自动开窗 |
+| `registration` | 部署注册窗口 TTL 与放行额度上限；不自动开窗 |
 | `credentials` | DHHC-1 定期轮换与推送对账周期 |
 
 ## 接下来

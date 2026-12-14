@@ -9,7 +9,7 @@ Failures are located by symptom: first identify the boundary where the failure o
 - **Device gets no DHCP response** — dnsmasq / PXE segment; device segment, `interface=`, firewall 67/69.
 - **DHCP works but TFTP download fails** — TFTP root / 69; TFTP root files and permissions.
 - **iPXE stalls at 4443 HTTPS** — boot CA / 4443 certificate / port; boot CA used at firmware build time, leaf SAN and port.
-- **Device not pooled** — registration window / TPM AK / revocation; window state on Devices; device report.
+- **Device not pooled** — deployment enrollment window / TPM AK / revocation; window state on Devices; device report.
 - **Empty menu or boot loop** — binding / system disk / default disk; Worker details; `/boot-vars` projection.
 - **Data plane fails after the menu** — 4421 / tlshd / credentials; `kurrent host check --role storage`; credential push state.
 - **Authentication fails after the system boots** — credential rotation / reconciliation; `kurrent workers credential show`.
@@ -55,7 +55,7 @@ Old certificates do not need manual deletion; the Agent startup self-check re-en
 
 ## Device not pooled
 
-1. Confirm the registration window is open on the Devices page and has not exceeded its TTL or device allowance.
+1. Confirm the deployment enrollment window is open on the Devices page and has not exceeded its TTL or device allowance.
 2. Confirm the report carries a valid TPM AK: first boot must run `akgen` and `akpub`, with Secure Boot enabled.
 3. Confirm the device is not revoked; a `revoked` entry does not recover through a new report.
 4. Check control plane logs and audit for `/devices/report`.
@@ -111,9 +111,13 @@ Device identity is a TPM 2.0 AK, and attestation is submitted with `/boot-vars`.
 | Reason code | Meaning | Action |
 | --- | --- | --- |
 | `no_tpm` | The report carried no valid AK (no TPM, or firmware lacks TCG2) | Confirm the target has TPM 2.0 and it is enabled; see the next row for Secure Boot |
+| `missing_tpm_fingerprint` | An AK is present but the EK public-key fingerprint is missing | Update the firmware and report with the new image |
+| `invalid_tpm_fingerprint` | A fingerprint is malformed | Check that the firmware reports 64-hex values |
+| `fingerprint_unpinned` | A legacy record with an AK has no pinned fingerprint | Delete the device record and re-register within the deployment enrollment window |
+| `tpm_fingerprint_mismatch` | The pinned TPM fingerprint differs from this report | Check for a mainboard swap or TPM clear; unbind, revoke and purge at the device layer, then re-register |
 | `sb_disabled` | The registration-time report says `sb=0` (Secure Boot off) | Enable Secure Boot, enroll the site trust store, and admit the device again |
-| `window_closed` | An unknown MAC reported while the window was closed or the quota was exhausted | Open the registration window and report again |
-| `ak_unregistered` | The device has no AK identity yet | Report with an AK while the registration window is open |
+| `window_closed` | An unknown MAC reported while the window was closed or the quota was exhausted | Open the deployment enrollment window and report again |
+| `ak_unregistered` | The device has no AK identity yet | Report with an AK while the deployment enrollment window is open |
 | `missing_mac` | `/boot-vars` carried no MAC and the hostname could not locate a device | Pass `mac=${net0/mac}` from the boot script |
 | `nonce_invalid` | The nonce is missing, used, expired or bound to another MAC | Request `/devices/challenge` again; do not reuse an old nonce |
 | `quote_invalid` | Quote structure, extraData or signature does not verify; a v2 envelope has an unknown version or is mixed with v1 fields | Confirm firmware quotes PCR 0/2/4/7 with SHA-256 and copies the nonce verbatim into extraData |
@@ -125,8 +129,8 @@ Device identity is a TPM 2.0 AK, and attestation is submitted with `/boot-vars`.
 - **A second HTTPS host is rejected** — the boot CA is a global single anchor; consolidate boot HTTPS endpoints and certificates; use TFTP/HTTP for other traffic.
 - **TLS handshake fails** — server TLS is above 1.2 or uses incompatible suites; limit the server to TLS 1.2.
 - **`${quote}` / `${quote-sig}` is empty** — the TPM command failed or the device has no TPM; check firmware logs; devices without a TPM are not admitted.
-- **`device.claim rejected reason=ak_mismatch`** — the registered AK differs from this report; the AK cannot be replaced online, so delete the ledger entry and admit the device again during the registration window.
-- **`device.claim rejected reason=not_pooled`** — the device is bound or revoked; anonymous claims are open to pooled devices only. Unbind it back to the pool, then boot it to claim. Reason `sb_disabled` means Secure Boot was off at report time; binding a device without a TPM identity returns 409, so boot it to claim first.
+- **`device.claim rejected reason=ak_mismatch`** — the registered AK differs from this report; the AK cannot be replaced online, so delete the ledger entry and admit the device again during the deployment enrollment window.
+- **`device.claim rejected reason=not_pooled`** — the device is bound; anonymous claims are open to pooled devices only. Unbind it back to the pool, then boot it to claim. A revoked device is ignored (not updated, not resurrected). Reason `sb_disabled` means Secure Boot was off at report time; binding a device without a TPM identity returns 409, so boot it to claim first.
 
 ## Collect evidence
 

@@ -1,6 +1,6 @@
 # Deliver Signed Firmware
 
-Signed artifacts are delivered to devices over the TFTP first hop (the default path) or via local media. After delivery, the device completes its first boot and joins the pool within the platform enrollment and registration windows.
+Signed artifacts are delivered to devices over the TFTP first hop (the default path) or via local media. After delivery, the device completes its first boot and joins the pool within the platform enrollment and deployment enrollment windows.
 
 ## Before you begin
 
@@ -36,7 +36,7 @@ The control plane selects the first hop per device's `boot_firmware`: default de
 
 ### Local media
 
-The `direct-uefi` artifacts embed the same static script as PXE, so they perform key enrollment the same way while the platform enrollment window is open.
+The `direct-uefi` artifacts embed the same static script as PXE, so they perform key enrollment the same way while the deployment enrollment window is open.
 
 1. Prepare a FAT32 partition (USB stick or local ESP).
 2. Create the `EFI/BOOT/` directory.
@@ -55,7 +55,7 @@ menuentry "Kurrent firmware" {
 
 After delivery, the device's first network boot completes these steps in order:
 
-1. Platform key enrollment: while the platform enrollment window is open, `sbenroll` writes PK / KEK / db and reboots on the first success (see [Provision Target Trust Stores](./enroll-platform-keys.md)).
+1. Platform key enrollment: while the deployment enrollment window is open, `sbenroll` writes PK / KEK / db and reboots on the first success (see [Provision Target Trust Stores](./enroll-platform-keys.md)).
 2. Device identity: `akgen` creates the AK inside the TPM and `akpub` exports the public key.
 3. Report and attest: the device reports its fingerprints, AK and Secure Boot state to `/devices/report`; on every later boot it fetches a nonce from `/devices/challenge` and produces a `quote` over PCR 0/2/4/7.
 4. Projection: the device fetches boot variables over 4443, trusting only the embedded boot CA.
@@ -68,7 +68,7 @@ The device must report `sb=1` to join the pool; with Secure Boot off, a registra
 | --- | --- |
 | Device boot | Reaches the iPXE menu and can see that Worker's system disk |
 | WebUI → Devices platform enrollment | Lists the MACs that completed key enrollment |
-| WebUI → Devices | The device joins the pool within the registration window |
+| WebUI → Devices | The device joins the pool within the deployment enrollment window |
 | WebUI → boot chain / `/boot-assets` | Firmware `status=ok` with all capabilities; `secureboot.status=ok` |
 | Control-plane logs / audit | Records exist for `/devices/report`, `/devices/challenge` and `/boot-vars` |
 | Data plane | After selecting a default disk, the NVMe/TCP connection completes and the system starts |

@@ -67,7 +67,7 @@ control plane
 
 ## Boot Chain
 
-Boot starts with the DHCP and TFTP first hop: the device fetches iPXE and its pointer, then retrieves the configuration over HTTPS. Device identity is a non-exportable AK inside the TPM, which quotes PCR 0/2/4/7 on every boot; an unknown MAC enters the pool only while the registration window is open with a valid AK and Secure Boot enabled. `/boot-vars` checks the binding, quote signature, nonce and platform baseline in order, and only then projects root-path, NQN and credentials; the device connects with DH-HMAC-CHAP and encrypts with TLS 1.3. During sanboot the firmware installs the NBCT credential table, and initramfs consumes NBFT and NBCT to reconnect and mount the root filesystem — no machine identity is written into the disk.
+Boot starts with the DHCP and TFTP first hop: the device fetches iPXE and its pointer, then retrieves the configuration over HTTPS. Device identity is a non-exportable AK inside the TPM, which quotes PCR 0/2/4/7 on every boot; an unknown MAC enters the pool only while the deployment enrollment window is open with a valid AK and Secure Boot enabled. `/boot-vars` checks the binding, quote signature, nonce and platform baseline in order, and only then projects root-path, NQN and credentials; the device connects with DH-HMAC-CHAP and encrypts with TLS 1.3. During sanboot the firmware installs the NBCT credential table, and initramfs consumes NBFT and NBCT to reconnect and mount the root filesystem — no machine identity is written into the disk.
 
 ```text
 device
@@ -87,7 +87,7 @@ Device identity rests on the TPM AK, single-use nonce PCR quotes, the platform b
 
 ## State and Derived Artifacts
 
-The control-plane declaration and the node declaration are the only inputs; the former defines networking, PKI, the registration window and boot policy, while the latter defines the data directory, backend and NQN namespace. Runtime state lives under `<state>` (`/var/lib/kurrent` for system deployments) and is pinned by `<state>/deployment.yaml`; ledgers, sessions, tokens, audit and PKI all live there, decoupled from the repository.
+The control-plane declaration and the node declaration are the only inputs; the former defines networking, PKI, the deployment enrollment window and boot policy, while the latter defines the data directory, backend and NQN namespace. Runtime state lives under `<state>` (`/var/lib/kurrent` for system deployments) and is pinned by `<state>/deployment.yaml`; ledgers, sessions, tokens, audit and PKI all live there, decoupled from the repository.
 
 Trust material also lives under the state root: three root CAs (users, nodes, control) issue human, component and control-plane certificates; server certificates and CRLs serve nginx, while the boot chain is anchored by the boot CA embedded in the signed firmware; node identity, bootstrap credentials, component PKI and logs live under `<state>/storager`. On first deployment the management credential is handed to the deploying user through the one-shot exchange at `<state>/control-plane/bootstrap`; the bundle is deleted once consumed, while the authoritative `admin.conf` stays in the control-plane state directory.
 

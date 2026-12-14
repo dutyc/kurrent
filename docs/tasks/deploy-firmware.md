@@ -1,6 +1,6 @@
 # 交付签名固件
 
-签名产物经 TFTP 首跳（默认路径）或本地介质交付给设备。交付完成后，目标机在平台注册窗口内完成首次启动与入池。
+签名产物经 TFTP 首跳（默认路径）或本地介质交付给设备。交付完成后，目标机在部署注册窗口内完成首次启动与入池。
 
 ## 开始之前
 
@@ -36,7 +36,7 @@
 
 ### 本地介质
 
-`direct-uefi` 产物内嵌与 PXE 相同的静态脚本，平台注册窗口开启时同样执行密钥写入。
+`direct-uefi` 产物内嵌与 PXE 相同的静态脚本，部署注册窗口开启时同样执行密钥写入。
 
 1. 准备 FAT32 分区（U 盘或本地 ESP）。
 2. 创建 `EFI/BOOT/` 目录。
@@ -55,7 +55,7 @@ menuentry "Kurrent firmware" {
 
 交付完成后，目标机首次网络启动依次完成：
 
-1. 平台密钥写入：平台注册窗口开启时执行 `sbenroll` 写入 PK / KEK / db，首次成功自动重启（见[预置目标机信任库](./enroll-platform-keys.md)）。
+1. 平台密钥写入：部署注册窗口开启时执行 `sbenroll` 写入 PK / KEK / db，首次成功自动重启（见[预置目标机信任库](./enroll-platform-keys.md)）。
 2. 设备身份：执行 `akgen` 在 TPM 内创建 AK，`akpub` 导出公钥。
 3. 上报与证明：向 `/devices/report` 上报指纹、AK 与 Secure Boot 状态；此后每次引导经 `/devices/challenge` 取 nonce，用 `quote` 对 PCR 0/2/4/7 生成证明。
 4. 投影：经 4443 取回引导变量，只信任内嵌的 boot CA。
@@ -68,7 +68,7 @@ menuentry "Kurrent firmware" {
 | --- | --- |
 | 设备启动 | 进入 iPXE 菜单，能看到该 Worker 的系统盘 |
 | WebUI → Devices 平台注册 | 列出已完成密钥写入的 MAC |
-| WebUI → Devices | 设备在注册窗口内入池 |
+| WebUI → Devices | 设备在部署注册窗口内入池 |
 | WebUI → 引导链 / `/boot-assets` | 固件 `status=ok`，能力齐全；`secureboot.status=ok` |
 | 控制面日志 / 审计 | `/devices/report`、`/devices/challenge`、`/boot-vars` 有对应记录 |
 | 数据面 | 选择默认盘后可完成 NVMe/TCP 连接并进入系统 |

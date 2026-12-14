@@ -10,7 +10,7 @@ title: "API 参考"
 
 控制面是运行在控制面宿主上的常驻 HTTP 服务，负责：
 
-- 设备台账与注册窗口：设备上报、挑战-应答、TPM 证明与绑定
+- 设备台账与部署注册窗口：设备上报、挑战-应答、TPM 证明与绑定
 - Worker 身份、系统盘与默认启动盘台账
 - Agent 登记、探测、排空与存储编排调度
 - 引导链投影（`/boot-vars`、`/boot-assets`）
@@ -39,7 +39,7 @@ title: "API 参考"
 | --- | --- |
 | [认证与授权](./auth.md) | 凭据链、主体类、授权与审计 |
 | [基础与状态](./foundation.md) | 入口、环境变量、状态文件与健康检查 |
-| [引导与设备准入](./boot.md) | 引导链状态、启动变量、注册窗口与挑战-证明 |
+| [引导与设备准入](./boot.md) | 引导链状态、启动变量、部署注册窗口与挑战-证明 |
 | [设备池](./devices.md) | 设备台账、绑定、注销与证明基线 |
 | [Worker](./workers.md) | Worker 身份、查询、换绑与批量操作 |
 | [系统盘与凭据](./disks.md) | 建盘、默认盘、删盘与 NVMe-oF 凭据 |
@@ -75,14 +75,11 @@ title: "API 参考"
 | `POST` | `/devices/bind/batch` | 批量绑定执行（逐项独立，见[设备池](./devices.md)） |
 | `DELETE` | `/devices/{mac}` | 注销设备（吊销，见[设备池](./devices.md)） |
 | `DELETE` | `/devices/revoked` | 清除全部已吊销设备（可选 `dry_run` 预览，见[设备池](./devices.md)） |
-| `GET` | `/settings/registration-window` | 查询注册窗口状态（见[引导链](./boot.md)） |
-| `POST` | `/settings/registration-window` | 开启注册窗口（TTL/额度上限来自声明 `spec.registration`，见[引导链](./boot.md)） |
-| `DELETE` | `/settings/registration-window` | 提前关闭注册窗口（见[引导链](./boot.md)） |
+| `GET` | `/settings/enrollment-window` | 查询部署注册窗口状态与平台密钥注册清单（见[引导链](./boot.md)） |
+| `POST` | `/settings/enrollment-window` | 开启部署注册窗口（TTL/额度上限来自声明 `spec.registration`，见[引导链](./boot.md)） |
+| `DELETE` | `/settings/enrollment-window` | 提前关闭部署注册窗口（见[引导链](./boot.md)） |
 | `GET` | `/settings/enforcement` | 查询 TPM 证明强制开关（见[引导链](./boot.md)） |
 | `PUT` | `/settings/enforcement` | 切换 TPM 证明强制开关（见[引导链](./boot.md)） |
-| `GET` | `/settings/platform-enrollment` | 查询平台注册窗口与已注册设备清单（见[引导链](./boot.md)） |
-| `POST` | `/settings/platform-enrollment` | 开启平台注册窗口（见[引导链](./boot.md)） |
-| `DELETE` | `/settings/platform-enrollment` | 关闭平台注册窗口（见[引导链](./boot.md)） |
 | `GET` | `/config` | 运行态声明配置与派生件一致性（见[基础与状态](./foundation.md)） |
 | `GET` | `/agents` | 查询 Agent 列表与能力（见[Agent 与存储](./agents.md)） |
 | `POST` | `/agents` | 注册新 Agent（写入 kurrent.db 的 agents 表，重复 id 返回 409，见[Agent 与存储](./agents.md)） |

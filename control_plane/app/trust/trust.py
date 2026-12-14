@@ -42,9 +42,13 @@ def device_for_boot(mac: str | None) -> dict[str, Any] | None:
     return devices_repo.load().get(normalized)
 
 
+ENROLLMENT_WINDOW_KEY = "enrollment_window"
+PLATFORM_ENROLLED_KEY = "platform_enrolled"
+
+
 def window_record() -> dict[str, Any] | None:
-    """注册窗口记录（kv_settings 表 registration_window）：无/非法 → None。"""
-    rec = settings_repo.get("registration_window")
+    """部署注册窗口记录（kv_settings 表 enrollment_window）：无/非法 → None。"""
+    rec = settings_repo.get(ENROLLMENT_WINDOW_KEY)
     if not isinstance(rec, dict) or not rec.get("opened_at") or not rec.get("ttl_minutes"):
         return None
     return rec
@@ -156,34 +160,6 @@ def window_status() -> dict[str, Any]:
     }
 
 
-PLATFORM_ENROLLMENT_KEY = "platform_enrollment"
-PLATFORM_ENROLLED_KEY = "platform_enrolled"
-# 平台注册窗口硬上限：与设备注册窗口同量级，到期自动关闭（不可配置为永久），
-# 避免忘了关导致零接触注册面无限期敞开
-PLATFORM_WINDOW_TTL_MINUTES = 60
-
-
-def platform_window() -> dict[str, Any] | None:
-    """平台注册窗口记录（kv_settings 表 platform_enrollment）：无/非法 → None。"""
-    rec = settings_repo.get(PLATFORM_ENROLLMENT_KEY)
-    if not isinstance(rec, dict) or not rec.get("opened_at"):
-        return None
-    return rec
-
-
-def platform_window_open() -> bool:
-    """窗口开启判定：部署期显式开关，自开启起 60 分钟硬上限，到期自动关闭。"""
-    rec = platform_window()
-    if rec is None:
-        return False
-    try:
-        opened = _dt.datetime.fromisoformat(rec["opened_at"])
-    except (ValueError, TypeError):
-        return False
-    return (_dt.datetime.now().astimezone() - opened
-            < _dt.timedelta(minutes=PLATFORM_WINDOW_TTL_MINUTES))
-
-
 def platform_enrolled() -> dict[str, Any]:
     """已完成平台密钥注册的设备（mac → {at}）：由注册上报端点写入，关闭窗口后保留。"""
     data = settings_repo.get(PLATFORM_ENROLLED_KEY)
@@ -254,6 +230,29 @@ def parse_ak_public(value: str | None, ak_type: str | None) -> str | None:
     if ak_type == AK_TYPE_RSA2048:
         return compact if isinstance(key, rsa.RSAPublicKey) else None
     return None
+
+
+def parse_fingerprint(value: str | None) -> tuple[str | None, bool]:
+    """解析 SHA-256 指纹：空值 → (None, True)；64 位 hex → (规范化小写, True)；非法 → (None, False)。"""
+    if not value:
+        return None, True
+    compact = value.strip().lower()
+    if re.fullmatch(r"[0-9a-f]{64}", compact):
+        return compact, True
+    return None, False
+
+
+def compute_tpm_fingerprint(ek_public_fingerprint: str, ak_public: str, ak_name: str) -> str:
+    """控制面规范设备指纹：把 EK 公钥指纹与已登记的 AK 身份绑定为一个稳定摘要。"""
+    material = (
+        b"kurrent-tpm-v1\x00"
+        + ek_public_fingerprint.encode("ascii")
+        + b"\x00"
+        + ak_public.encode("ascii")
+        + b"\x00"
+        + ak_name.encode("ascii")
+    )
+    return hashlib.sha256(material).hexdigest()
 
 
 def parse_ak_name(value: str | None) -> str | None:

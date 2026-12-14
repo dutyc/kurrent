@@ -211,7 +211,7 @@ sudo ufw allow 4840,4421/tcp && sudo ufw reload
 
 ## Step 3: Firmware and Device Admission
 
-Before starting, prepare Secure Boot: the boot CA is created by `kurrent init` (`<state-root>/control-plane/state/pki/ca/boot/ca.crt`); the signed image embeds the platform keys (PK / KEK) and the artifact signing certificate, and the target's `db` is written by the platform enrollment window on the first network boot, with no per-machine import.
+Before starting, prepare Secure Boot: the boot CA is created by `kurrent init` (`<state-root>/control-plane/state/pki/ca/boot/ca.crt`); the signed image embeds the platform keys (PK / KEK) and the artifact signing certificate, and the target's `db` is written by the deployment enrollment window on the first network boot, with no per-machine import.
 
 ### 3.1 Firmware
 
@@ -223,20 +223,18 @@ api /boot-assets | jq '{firmware, secureboot}'   # secureboot.status=ok
 
 ### 3.2 Admit
 
-First open the platform enrollment window in WebUI → **Devices**, let the target network-boot so the platform keys are written and it reboots (see [Provision Target Trust Stores](../tasks/enroll-platform-keys.md)), then open the registration window for admission. Or:
+Open one deployment enrollment window in WebUI → **Devices**, let the target network-boot to write the platform keys, reboot, report its TPM fingerprint and join the pool (see [Provision Target Trust Stores](../tasks/enroll-platform-keys.md)). Or:
 
 ```bash
-api /settings/platform-enrollment -X POST        # open the platform enrollment window
-api /settings/registration-window -X POST -H 'Content-Type: application/json' \
+api /settings/enrollment-window -X POST -H 'Content-Type: application/json' \
   -d '{"ttl_minutes": 30, "max_devices": 20}'
 docker logs -f kurrent-dnsmasq 2>&1 | grep -E "DHCPACK|pxe|ipxe"
 ```
 
-Chain: DHCP → TFTP first hop → `/boot/phase` runs `sbenroll` while the platform enrollment window is open and writes PK / KEK / db → automatic reboot → verified boot → report and nonce over 4443 → TPM creates the AK → `/devices/report` admits the device and claims the AK; later boots require a PCR quote. The first network boot only writes keys and reboots; admission happens after the reboot.
+Chain: DHCP → TFTP first hop → `/boot/phase` runs `sbenroll` in the deployment enrollment window and writes PK / KEK / db → automatic reboot → verified boot → report and nonce over 4443 → TPM creates the AK and reports the EK fingerprint → `/devices/report` pins `tpm_fingerprint` and admits the device; later boots require a PCR quote. The first network boot only writes keys and reboots; admission happens after the reboot. A fingerprint mismatch is rejected without overwriting; recovery uses the device layer — unbind if bound, revoke, purge the revoked entry, then re-register in a new window.
 
 ```bash
-api /settings/registration-window -X DELETE
-api /settings/platform-enrollment -X DELETE
+api /settings/enrollment-window -X DELETE
 ```
 
 Disable enforcement only for migration or troubleshooting: `api /settings/enforcement -X PUT -H 'Content-Type: application/json' -d '{"enabled": false}'`, then restore it.
@@ -305,7 +303,7 @@ For an empty menu, a data-plane connection failure, an authentication failure or
 | Network and switching | Dedicated PXE segment with the control plane as the only DHCP/TFTP provider; TFTP root mounts only the first-stage images (`snponly.efi` / `ipxe.efi`) and `boot.ipxe`; switches enable DHCP snooping, DAI, RA guard and port security |
 | Exposed ports | Control plane 22, 53/67/69, 80/443/4443 (4443 boot segment only); storage nodes 4840/4421 |
 | Host baseline | `sudo kurrent host check --strict` with no FAIL or SKIP; CA keys, `admin.conf`, credentials and audit files at 600 |
-| Registration and attestation | Registration window opened on demand with a quota and closed afterwards; TPM attestation on by default; devices without a TPM are not admitted |
+| Registration and attestation | deployment enrollment window opened on demand with a quota and closed afterwards; TPM attestation on by default; devices without a TPM are not admitted |
 | Secure Boot and artifacts | Site signing certificate and the Microsoft UEFI CA in `db`; artifacts from a `build-sb.sh` signed build, with `secureboot.status=ok` in `/boot-assets` |
 | Certificates and audit | User certificates issued on demand and revoked on departure or compromise; CRL refresh, credential pushes and audit alarms reviewed regularly |
 | Backup and firmware | Encrypted backups with tested recovery; firmware artifacts verified with `SHA256SUMS` |

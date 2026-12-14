@@ -55,7 +55,7 @@
 ## 引导链路
 
 1. 设备通电 → DHCP（dnsmasq）→ TFTP 下载 iPXE 与 `boot.ipxe` 指针 → iPXE 启动，经 HTTPS 取回 `boot.ipxe.cfg`
-2. **设备身份**：`akgen` 在 TPM 内创建 AK（私钥不可导出）→ `akpub` 导出公钥与名称 → `/devices/report` 上报指纹、AK 与 Secure Boot 状态；未知 MAC **仅在注册窗口开启、携带有效 AK 且 Secure Boot 开启时**入池
+2. **设备身份**：`akgen` 在 TPM 内创建 AK（私钥不可导出）→ `akpub` 导出公钥与名称、`ekpub` 采集 EK 指纹 → `/devices/report` 上报指纹、AK、EK 公钥指纹与 Secure Boot 状态；未知 MAC **仅在部署注册窗口开启、携带有效 AK 与 EK 公钥指纹且 Secure Boot 开启时**入池，首次有效上报固定 TPM 指纹
 3. **挑战-证明**：`/devices/challenge` 取一次性 nonce → `quote ${nonce}` 对 PCR 0/2/4/7 生成 SHA-256 quote → `/boot-vars?…&quote=&quote_sig=`
 4. **`/boot-vars` 准入**：识别命中（MAC 经设备台账反查；未传 MAC 或台账未命中时用 hostname 回退）→ **绑定即认证**（请求 MAC 必须属于命中 Worker 的绑定设备）→ TPM 证明（强制默认开启，无 AK / quote 无效 / nonce 重放 / PCR 与基线不符一律拒绝）→ 密钥库有条目才注入凭据（**nvmet 节点上，建系统盘时即自动签发**）；全部通过才投影 root-path、NQN 与密钥
 5. 池中未绑定设备：reboot 循环等待绑定

@@ -21,7 +21,7 @@ from ..storage.tx import tx
 from ..storage import devices as devices_repo
 from ..storage import settings as settings_repo
 from ..storage import workers as workers_repo
-from ..trust.trust import PLATFORM_ENROLLED_KEY, admission_allowed, device_for_boot, issue_nonce, parse_ak_name, parse_ak_public, platform_window_open, verify_attestation, window_open
+from ..trust.trust import PLATFORM_ENROLLED_KEY, admission_allowed, compute_tpm_fingerprint, device_for_boot, issue_nonce, parse_ak_name, parse_ak_public, parse_fingerprint, verify_attestation, window_open
 from ..core.utils import canonical_hostname, clean_str, client_host, client_source, default_disk_for, normalize_boot_mac, now_iso, parse_uint
 from ..fleet.credentials import _base_nqn_from_target, _host_nqn_for
 
@@ -55,14 +55,14 @@ def _enforce_rate(scope: str, request: Request, route: str = "") -> None:
 @router.get("/boot/phase")
 @principal("anonymous")
 def boot_phase(request: Request):
-    """平台密钥注册阶段脚本（不鉴权、限速）：平台注册窗口开启时下发 sbenroll，
+    """平台密钥注册阶段脚本（不鉴权、限速）：部署注册窗口开启时下发 sbenroll，
     关闭时返回空脚本（#!ipxe 空体）继续引导。
 
     脚本不含重启：是否重启由 /devices/enroll-report 的返回决定，只有首次注册成功
     才重启（重启后固件验签进入生产），已注册设备继续引导，避免窗口期重复重启。
     """
     _enforce_rate("boot_phase", request, route="/boot/phase")
-    if not platform_window_open():
+    if not window_open():
         return Response("#!ipxe\n", media_type="text/plain")
     script = (
         "#!ipxe\n"
@@ -114,12 +114,16 @@ def device_report(
     ak_public: str | None = Query(None),
     ak_name: str | None = Query(None),
     ak_type: str | None = Query(None),
+    ek_public_fingerprint: str | None = Query(None),
+    ek_cert_fingerprint: str | None = Query(None),
     sb: str | None = Query(None),
 ):
-    """iPXE 设备信息上报（不鉴权）：11 字段指纹 + TPM AK 身份（ak_public/ak_name/ak_type）
-    与 Secure Boot 状态（sb=1/0），宽松解析，更新指纹 + last_seen。
-    注册只在窗口期：未知 MAC 仅在窗口开启、额度未用尽、AK 有效且 sb=1 时入池；
-    存量设备窗口期内带 AK 上报 = 身份认领（不占放行额度）。
+    """iPXE 设备信息上报（不鉴权）：11 字段指纹 + TPM AK 身份（ak_public/ak_name/ak_type）、
+    EK 公钥指纹（ek_public_fingerprint）与可选 EK 证书指纹（ek_cert_fingerprint）、
+    Secure Boot 状态（sb=1/0），宽松解析，更新指纹 + last_seen。
+    注册只在部署注册窗口期：未知 MAC 仅在窗口开启、额度未用尽、AK 有效、指纹完整且
+    sb=1 时入池；存量设备窗口期内带 AK 与指纹上报 = 身份认领（不占放行额度）；
+    首次认领时固定 tpm_fingerprint，之后指纹/证书指纹变化拒绝且不覆盖。
     返回空响应（chain 无脚本副作用）。"""
     _enforce_rate("report", request)
     normalized = normalize_boot_mac(mac)
@@ -140,6 +144,11 @@ def device_report(
     ak_type_norm = clean_str(ak_type)
     ak_hex = parse_ak_public(ak_public, ak_type_norm)
     ak_name_hex = parse_ak_name(ak_name)
+    ek_pub_fp, ek_pub_ok = parse_fingerprint(ek_public_fingerprint)
+    ek_cert_fp, ek_cert_ok = parse_fingerprint(ek_cert_fingerprint)
+    fingerprint_error = None
+    if not ek_pub_ok or not ek_cert_ok:
+        fingerprint_error = "invalid_tpm_fingerprint"
     identity = None
     if ak_hex and ak_name_hex:
         identity = {
@@ -148,6 +157,18 @@ def device_report(
             "ak_name": ak_name_hex,
             "ak_type": ak_type_norm,
         }
+    tpm_fingerprint = None
+    identity_full = None
+    if identity and ek_pub_fp:
+        tpm_fingerprint = compute_tpm_fingerprint(ek_pub_fp, ak_hex, ak_name_hex)
+        identity_full = {
+            **identity,
+            "ek_public_fingerprint": ek_pub_fp,
+            "tpm_fingerprint": tpm_fingerprint,
+            "fingerprint_pinned_at": now,
+        }
+        if ek_cert_fp:
+            identity_full["ek_cert_fingerprint"] = ek_cert_fp
     sb_ok = clean_str(sb) == "1"
     window_open_ = window_open()  # AK 认领条件：只看窗口期，不看额度
     updated = False
@@ -164,21 +185,42 @@ def device_report(
             if clean_uuid and not existing.get("uuid"):
                 existing["uuid"] = clean_uuid
             existing["last_seen"] = now
-            if window_open_ and identity:
-                old_ak = (existing.get("identity") or {}).get("ak_public")
-                if old_ak:
-                    if old_ak != ak_hex:
-                        # AK 不一致：拒绝覆盖（恢复走删登记流程），仅审计
-                        record("device.claim", "rejected", mac=normalized, reason="ak_mismatch")
-                elif not sb_ok:
+            existing_identity = existing.get("identity") or {}
+            old_ak = existing_identity.get("ak_public")
+            old_ak_name = existing_identity.get("ak_name")
+            old_fp = existing_identity.get("tpm_fingerprint")
+            old_ek_pub = existing_identity.get("ek_public_fingerprint")
+            old_ek_cert = existing_identity.get("ek_cert_fingerprint")
+            if identity and old_ak:
+                # 已固定身份的再次上报：AK 与所有指纹字段都必须一致，不一致只审计不覆盖
+                if old_ak != ak_hex or (old_ak_name and old_ak_name != ak_name_hex):
+                    record("device.claim", "rejected", mac=normalized, reason="ak_mismatch")
+                elif not old_fp or not old_ek_pub:
+                    record("device.claim", "rejected", mac=normalized, reason="fingerprint_unpinned")
+                elif fingerprint_error:
+                    record("device.claim", "rejected", mac=normalized, reason=fingerprint_error)
+                elif not ek_pub_fp:
+                    record("device.claim", "rejected", mac=normalized,
+                           reason="missing_tpm_fingerprint")
+                elif (old_fp != tpm_fingerprint or old_ek_pub != ek_pub_fp
+                      or old_ek_cert != ek_cert_fp):
+                    record("device.claim", "rejected", mac=normalized,
+                           reason="tpm_fingerprint_mismatch")
+            elif window_open_ and identity:
+                if not sb_ok:
                     # 与入池口径对齐：认领同样要求 sb=1（自报值，仅一致性门禁）
                     record("device.claim", "rejected", mac=normalized, reason="sb_disabled")
                 elif existing.get("state") != "pooled":
                     # 状态门禁：匿名认领只对池中设备开放；已绑定/已吊销设备身份
                     # 不可被网络上报改写（绑定即授权，identity 须在绑定前建立）
                     record("device.claim", "rejected", mac=normalized, reason="not_pooled")
+                elif fingerprint_error:
+                    record("device.claim", "rejected", mac=normalized, reason=fingerprint_error)
+                elif not identity_full:
+                    record("device.claim", "rejected", mac=normalized,
+                           reason="missing_tpm_fingerprint")
                 else:
-                    existing["identity"] = identity
+                    existing["identity"] = identity_full
                     existing["attestation"] = {
                         "state": "unproven", "last_at": None, "last_reason": None,
                     }
@@ -186,11 +228,20 @@ def device_report(
             devices_repo.upsert(existing, conn)
             updated = True
         else:
-            # 入池放行：窗口期 + 额度未用尽 + 有效 AK + Secure Boot 开启。额度在锁内以本次加载的
-            # 台账复核，避免并发上报各自读到余量 1 而超额放行（已放行数派生自台账，不另存计数器）。
-            if not (identity and sb_ok and admission_allowed(devs)):
-                reason = ("no_tpm" if not identity
-                          else "sb_disabled" if not sb_ok else "window_closed")
+            # 入池放行：窗口期 + 额度未用尽 + 有效 AK + 完整指纹 + Secure Boot 开启。
+            # 额度在锁内以本次加载的台账复核，避免并发上报各自读到余量 1 而超额放行。
+            reason = None
+            if not identity:
+                reason = "no_tpm"
+            elif fingerprint_error:
+                reason = fingerprint_error
+            elif not identity_full:
+                reason = "missing_tpm_fingerprint"
+            elif not sb_ok:
+                reason = "sb_disabled"
+            elif not admission_allowed(devs):
+                reason = "window_closed"
+            if reason:
                 record("device.register", "rejected", mac=normalized, reason=reason,
                        client=client_host(request))
                 return Response("#!ipxe\n", media_type="text/plain", status_code=200)
@@ -199,7 +250,7 @@ def device_report(
                 "uuid": clean_str(uuid),
                 "state": "pooled",
                 "bound_worker_id": None,
-                "identity": identity,
+                "identity": identity_full,
                 "attestation": {
                     "state": "unproven", "last_at": None, "last_reason": None,
                 },
@@ -242,10 +293,10 @@ def device_enroll_report(request: Request, mac: str, result: str):
            mac=normalized, result=result, client=client_host(request))
     if result != "ok":
         return Response("#!ipxe\n", media_type="text/plain")
-    # 窗口门禁：只有平台注册窗口开启时才受理「注册成功」并写台账。
+    # 窗口门禁：只有部署注册窗口开启时才受理「注册成功」并写台账。
     # 否则匿名上报可在任意时刻把 MAC 标成已注册，污染清单并抑制真机首次
     # 注册后的重启（该重启是进入 Secure Boot 强制模式的保险）。
-    if not platform_window_open():
+    if not window_open():
         record("platform.enroll", "rejected", mac=normalized, reason="window_closed",
                client=client_host(request))
         return Response("#!ipxe\n", media_type="text/plain")

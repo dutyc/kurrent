@@ -17,7 +17,7 @@ storager/kurrent.yaml        → data directory, backend and NQN namespace
 | Declaration | Business policy, networking, paths and namespaces a human chooses | `kurrent.yaml` |
 | Node state | Machine identity (`agent_id`) | `<state>/storager/state/agent.id` |
 | Orchestration | Container names, images, mount targets, port mappings, internal addresses | `docker-compose.yml` |
-| Runtime state | Registration window, sessions, devices, Workers, disks, credentials, audit | `<state>/control-plane/state/` |
+| Runtime state | deployment enrollment window, sessions, devices, Workers, disks, credentials, audit | `<state>/control-plane/state/` |
 | One-time credentials | Bootstrap tokens, derived tokens | `<state>/storager/bootstrap/` |
 | First-deployment hand-over | Management credential exchange (`request` → `ready` → `consumed`) | `<state>/control-plane/bootstrap/` |
 
@@ -25,7 +25,7 @@ In-container paths, listen addresses and internal communication addresses belong
 
 ## Control-Plane Declaration
 
-The control-plane declaration defines networking, PKI, the server certificate, boot policy, authentication policy, the registration window and credential rotation. Except for `spec.networking` and `metadata.name`, every block has defaults; the full key table is in the [Configuration Reference](../reference/configuration.md).
+The control-plane declaration defines networking, PKI, the server certificate, boot policy, authentication policy, the deployment enrollment window and credential rotation. Except for `spec.networking` and `metadata.name`, every block has defaults; the full key table is in the [Configuration Reference](../reference/configuration.md).
 
 Each block is described under [Control-Plane Declaration](./configuration/control-plane.md).
 

@@ -60,7 +60,7 @@ test('证明异常只计末次失败：PCR 不符或校验出错', () => {
   assert.equal(count, 2)
 })
 
-test('注册窗口模型：开启给剩余分钟，关闭保留上次时长与额度', () => {
+test('部署注册窗口模型：开启给剩余分钟，关闭保留上次时长与额度', () => {
   assert.equal(windowModel(null), null)
 
   const open = windowModel({
