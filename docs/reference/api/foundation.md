@@ -29,7 +29,7 @@ title: "基础与状态"
 
 ## 状态与配置文件
 
-控制面的台账集中在单个 SQLite 库（`state/kurrent.db`，0600）；密钥材料与派生文件仍在磁盘（容器内路径；宿主对应状态根下的 `control-plane/{state,dnsmasq,bootstrap}/`，系统状态根为 `/var/lib/kurrent`，`KURRENT_STATE_DIR` 可覆盖）：
+控制面的业务台账集中在 `state/kurrent.db`（0600），认证审计使用独立库 `state/audit.db`（0600）；密钥材料与派生文件仍在磁盘（容器内路径；宿主对应状态根下的 `control-plane/{state,dnsmasq,bootstrap}/`，系统状态根为 `/var/lib/kurrent`，`KURRENT_STATE_DIR` 可覆盖）：
 
 | 存储 | 含义 |
 |---|---|
@@ -42,7 +42,7 @@ title: "基础与状态"
 | `state/kurrent.db` → `kv_settings` | 运行时设置（部署注册窗口 / 证明强制开关） |
 | `state/kurrent.db` → `users` | 管理面用户组映射（CN → groups；首次启动自举 admin 条目，之后随证书 CN 查组） |
 | `state/kurrent.db` → `sessions` | 服务端会话登记（key = `sha256(jti)`；删条目即失效，`epoch` 用于全部下线） |
-| `state/kurrent.db` → `auth_audit` | 认证/授权/凭据审计与告警（见[认证与授权](./auth.md)；与 `operations` 表分离） |
+| `state/audit.db` → `auth_audit` | 认证/授权/凭据审计与告警（见[认证与授权](./auth.md)；独立 SQLite，专用写线程按批提交） |
 | `state/pki/ca/{users,nodes,control}/` | 三分根 CA（users=人类、nodes=节点组件、control=控制面客户端；活动根与待下线根在 `roots/`） |
 | `state/pki/users/issued.yml` | users 域证书登记（按序列号；含吊销时间与原因） |
 | `state/pki/components/issued.yml` | nodes 域组件证书登记（agent / nvmet-host，签发时写入；含吊销时间与原因） |

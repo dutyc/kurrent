@@ -1,4 +1,4 @@
-"""结构化认证审计与告警（storage.auth_audit）。
+"""结构化认证审计与告警（storage.audit，独立 state/audit.db）。
 
 与 operations 表（业务操作）分离：这里只记认证/授权/凭据生命周期事件，字段固定，
 便于机器检测。审计写入失败时调用方必须拒绝请求（fail-closed）——日志缺失意味着
@@ -24,6 +24,7 @@ import time
 import urllib.request
 from collections import deque
 
+from ..core import ratelimit
 from ..core.config import settings
 
 log = logging.getLogger("control-plane")
@@ -48,6 +49,19 @@ _ALARM_QUEUE: queue.Queue | None = None
 
 def _now() -> _dt.datetime:
     return _dt.datetime.now(_dt.timezone.utc)
+
+
+def annotate_request(request, *, event: str | None = None, reason: str | None = None,
+                     **fields) -> None:
+    """给当前请求挂审计上下文，由认证审计中间件统一写一行。"""
+    if event is not None:
+        request.state.audit_event = event
+    if reason is not None:
+        request.state.audit_reason = reason
+    if fields:
+        current = dict(getattr(request.state, "audit_fields", {}) or {})
+        current.update(fields)
+        request.state.audit_fields = current
 
 
 def emit(event: str, *, principal_class: str = "", principal: str = "",
@@ -135,6 +149,9 @@ def alarm(name: str, *, severity: str = "high", detail: str = "",
     审计失败只记日志，不递归；外投只入队（后台线程重试），永不阻塞请求。
     """
     log.error("security alarm: %s%s", name, f" ({detail})" if detail else "")
+    if ratelimit.check("alarm", name) is not None:
+        log.warning("security alarm %s suppressed by rate limit", name)
+        return
     try:
         doc = emit("alarm", decision="deny", reason=name, alarm=name,
                    severity=severity, detail=detail, route=route, principal=principal, **extra)

@@ -715,6 +715,7 @@ func credentialChecks(env HostEnv, root string) []HostCheck {
 	paths := []string{
 		filepath.Join(stateDir, "pki", "ca"),
 		filepath.Join(stateDir, "kurrent.db"),
+		filepath.Join(stateDir, "audit.db"),
 		filepath.Join(stateDir, "admin.conf"),
 	}
 	for _, path := range paths {

@@ -67,7 +67,7 @@ Reads require authentication; writes require the `admin` group; session-authenti
 
 ### Audit
 
-Every management request writes an audit record; if the write fails the request returns 503 (fail-closed), so no write proceeds without audit. Alarms cover credentials injected without attestation, cross-class access, unknown issuer/CRL hits, authentication-failure bursts, bootstrap identity mismatch, certificate and CRL changes, user-file changes and audit failure.
+Every management request writes an audit record to the separate `state/audit.db` through a dedicated writer thread with batched commits, without contending for the business ledger write lock; if the write fails or the queue is unavailable the request returns 503 (fail-closed). Authenticated principals are rate limited per principal, anonymous failures are sampled per source within a global budget, and over-limit requests return 429 with only throttled alarms. Alarms cover credentials injected without attestation, cross-class access, unknown issuer/CRL hits, authentication-failure bursts, bootstrap identity mismatch, certificate and CRL changes, user-file changes and audit failure.
 
 ## Component Plane
 

@@ -249,7 +249,7 @@ PY
 - **Agent 健康**：`kurrent agents list` / WebUI Agents；控制面到 Agent 的连通性。
 - **引导链状态**：WebUI「引导链」/ `GET /boot-assets`；固件能力、脚本链与菜单完整性。
 - **操作审计**：WebUI Operations / `kurrent ops list`；注册、绑定、建盘、凭据等操作轨迹。
-- **请求审计**：`$STATE/control-plane/state/kurrent.db 的 auth_audit 表`；主体、issuer、serial、路由、决策与告警。
+- **请求审计**：`$STATE/control-plane/state/audit.db 的 auth_audit 表`；主体、issuer、serial、路由、决策与告警。
 - **告警外投**：`KURRENT_CP_ALARM_WEBHOOK`；`event=alarm` 事件 POST 到外部地址。
 
 审计写入失败时请求返回 503（fail-closed）。告警外投走后台队列，不进入请求路径。`auth_audit` 与 `operations` 按 50 万行 / 365 天滚动保留，超出部分按最旧裁剪；告警同时外投，需要长于窗口的取证时使用外投通道。
@@ -264,6 +264,6 @@ sudo kurrent host check --role all    # 同机部署；分机时分别用 contro
 - 输出为 `ok` / `warn` / `fail` / `skip`；exit 0 通过、1 有 FAIL、2 用法错误。非 root 时防火墙类检查为 `skip`，`--strict` 将 `skip` 也计为失败。
 - nvmet-host 管理面走共享卷 UDS，不产生 TCP 监听。
 - 控制面容器不挂载 `docker.sock`。
-- CA 私钥、`kurrent.db 的 users 表`、`kurrent.db 的 sessions 表`、`admin.conf`、`kurrent.db 的 auth_audit 表` 应为 600。
+- CA 私钥、`kurrent.db 的 users 表`、`kurrent.db 的 sessions 表`、`admin.conf`、`audit.db 的 auth_audit 表` 应为 600。
 - Docker 发布端口不受 ufw 过滤；需要入站限制时在 `DOCKER-USER` 链集中配置。
 - PXE 网段按[部署](../setup/deployment.md)页所述的边界隔离，并启用 DHCP snooping、动态 ARP 检测与端口安全。

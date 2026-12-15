@@ -80,14 +80,6 @@ CREATE TABLE IF NOT EXISTS operations (
 CREATE INDEX IF NOT EXISTS idx_operations_mac ON operations(mac, id);
 CREATE INDEX IF NOT EXISTS idx_operations_op ON operations(op, id);
 
-CREATE TABLE IF NOT EXISTS auth_audit (
-  id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, event TEXT NOT NULL,
-  principal_class TEXT NOT NULL DEFAULT '', principal TEXT NOT NULL DEFAULT '',
-  issuer TEXT NOT NULL DEFAULT '', serial TEXT NOT NULL DEFAULT '',
-  fingerprint_sha256 TEXT NOT NULL DEFAULT '', route TEXT NOT NULL DEFAULT '',
-  decision TEXT NOT NULL DEFAULT 'allow', reason TEXT NOT NULL DEFAULT '',
-  request_id TEXT NOT NULL DEFAULT '', client_ip TEXT NOT NULL DEFAULT '',
-  payload TEXT NOT NULL DEFAULT '{}');
 """
 
 _MIGRATIONS: dict[int, str] = {1: _SCHEMA_V1}
@@ -97,7 +89,7 @@ def db_path() -> Path:
     return settings.db_file
 
 
-def _connect(path: Path) -> sqlite3.Connection:
+def connect(path: Path) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path, timeout=5.0, isolation_level=None)
     conn.row_factory = sqlite3.Row
@@ -127,7 +119,7 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:
 def initialize() -> None:
     """建库建表（幂等）；库文件 0600。"""
     path = db_path()
-    conn = _connect(path)
+    conn = connect(path)
     try:
         conn.execute("BEGIN IMMEDIATE")
         try:
@@ -143,9 +135,9 @@ def initialize() -> None:
 
 
 @contextmanager
-def transaction():
+def transaction(path: Path | None = None):
     """短事务：BEGIN IMMEDIATE 串行化写者，退出时 commit/rollback 并关闭连接。"""
-    conn = _connect(db_path())
+    conn = connect(Path(path) if path is not None else db_path())
     try:
         conn.execute("BEGIN IMMEDIATE")
         yield conn

@@ -8,12 +8,12 @@ from control_plane.app.auth import audit
 from control_plane.app import pki
 from control_plane.app.core.config import settings
 from control_plane.app.storage import users as users_store
-from db_helpers import audit_text, query
+from db_helpers import audit_query, audit_text
 
 
 def _events() -> list[dict]:
     events = []
-    for row in query("SELECT * FROM auth_audit ORDER BY id"):
+    for row in audit_query("SELECT * FROM auth_audit ORDER BY id"):
         entry = {
             "ts": row["ts"], "event": row["event"],
             "principal_class": row["principal_class"], "principal": row["principal"],

@@ -137,7 +137,7 @@ kurrent cert list
 | 证据 | 位置 |
 | --- | --- |
 | 控制面启动与派生件 | `docker logs kurrent-control-plane`；`kurrent config status` |
-| 管理面请求决策 | 状态根下 `control-plane/state/kurrent.db 的 auth_audit 表`（`kurrent deployment show` 查看状态根） |
+| 管理面请求决策 | 状态根下 `control-plane/state/audit.db 的 auth_audit 表`（`kurrent deployment show` 查看状态根） |
 | 操作轨迹 | WebUI Operations / `kurrent ops list` |
 | Agent 与数据面 | `docker logs storager-agent`、`docker logs kurrent-nvmet-host` |
 | 引导链状态 | WebUI「引导链」/ `GET /boot-assets` |

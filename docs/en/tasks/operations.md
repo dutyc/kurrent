@@ -233,7 +233,7 @@ The state root contains private keys and credential plaintext; backups must be e
 - **Agent health** — `kurrent agents list` / WebUI Agents; control-plane to Agent connectivity.
 - **Boot-chain status** — WebUI **Boot Chain** / `GET /boot-assets`; firmware capabilities, script chain and menu completeness.
 - **Operation audit** — WebUI Operations / `kurrent ops list`; registration, binding, disk and credential history.
-- **Request audit** — the `auth_audit` table in `$STATE/control-plane/state/kurrent.db`; principal, issuer, serial, route, decision and alarms.
+- **Request audit** — the `auth_audit` table in `$STATE/control-plane/state/audit.db`; principal, issuer, serial, route, decision and alarms.
 - **Alarm delivery** — `KURRENT_CP_ALARM_WEBHOOK`; POSTs `event=alarm` events to an external endpoint.
 
 When the audit write fails the request returns 503 (fail-closed). Alarm delivery uses a background queue and stays outside the request path. `auth_audit` and `operations` roll over at 500,000 rows or 365 days, whichever comes first, dropping the oldest records; alarms are also delivered externally, so use that channel for evidence beyond the window.
@@ -248,6 +248,6 @@ sudo kurrent host check --role all    # co-located hosts; use control / storage 
 - Output is `ok` / `warn` / `fail` / `skip`; exit 0 passes, 1 has a FAIL, 2 is a usage error. Firewall checks report `skip` without root, and `--strict` counts `skip` as failure.
 - The nvmet-host management plane uses a shared-volume UDS with no TCP listener.
 - The control-plane container does not mount `docker.sock`.
-- CA private keys, the `users` table in `state/kurrent.db`, the `sessions` table in `state/kurrent.db`, `admin.conf` and the `auth_audit` table in `state/kurrent.db` should be 600.
+- CA private keys, the `users` table in `state/kurrent.db`, the `sessions` table in `state/kurrent.db`, `admin.conf` and the `auth_audit` table in `state/audit.db` should be 600.
 - Docker-published ports bypass ufw; enforce inbound restrictions in the `DOCKER-USER` chain.
 - Isolate the PXE network as described in [Deployment](../setup/deployment.md), with DHCP snooping, Dynamic ARP Inspection and port security enabled.

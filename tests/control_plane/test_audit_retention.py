@@ -4,11 +4,13 @@ import datetime as dt
 
 import pytest
 
+from control_plane.app.core.config import settings
 from control_plane.app.storage import audit as audit_store
+from control_plane.app.storage import db as state_db
 from control_plane.app.storage import operations as operations_store
 from control_plane.app.storage import retention
 from control_plane.app.storage.tx import tx
-from db_helpers import query
+from db_helpers import audit_query, query
 
 
 @pytest.fixture(autouse=True)
@@ -17,7 +19,8 @@ def reset_retention(monkeypatch):
 
 
 def _count(table: str) -> int:
-    return query(f"SELECT COUNT(*) AS n FROM {table}")[0]["n"]
+    rows = audit_query(f"SELECT COUNT(*) AS n FROM {table}") if table == "auth_audit" else         query(f"SELECT COUNT(*) AS n FROM {table}")
+    return rows[0]["n"]
 
 
 def _emit_events(count: int) -> None:
@@ -38,7 +41,7 @@ def test_row_cap_keeps_newest_and_bounds_both_tables(client, monkeypatch):
     retention.prune_rows()
     assert _count("auth_audit") <= 5
     assert _count("operations") <= 5
-    newest = query("SELECT route FROM auth_audit ORDER BY id DESC LIMIT 1")[0]["route"]
+    newest = audit_query("SELECT route FROM auth_audit ORDER BY id DESC LIMIT 1")[0]["route"]
     assert newest == "GET /probe/11"
     # 管理面在裁剪后仍可用
     assert client.get("/whoami").status_code == 200
@@ -52,12 +55,13 @@ def test_age_window_uses_absolute_time_across_timezones(client, monkeypatch):
     new_utc = "2026-12-01T00:00:00.123456+00:00"
     old_local = "2026-10-01T08:00:00.123456+08:00"
     new_local = "2026-12-01T08:00:00.123456+08:00"
-    with tx() as c:
+    with state_db.transaction(settings.audit_db_file) as c:
         for ts in (old_utc, new_utc):
             c.execute(
                 "INSERT INTO auth_audit(ts, event, decision) VALUES (?, 'authn', 'allow')",
                 (ts,),
             )
+    with tx() as c:
         for ts in (old_local, new_local):
             c.execute(
                 "INSERT INTO operations(ts, op, status, payload) VALUES (?, 'probe', 'ok', '{}')",
@@ -65,8 +69,10 @@ def test_age_window_uses_absolute_time_across_timezones(client, monkeypatch):
             )
     removed = retention.prune_age(now=now)
     assert removed == {"auth_audit": 1, "operations": 1}
-    remaining = query("SELECT ts FROM auth_audit UNION ALL SELECT ts FROM operations ORDER BY ts")
-    assert [row["ts"] for row in remaining] == [new_utc, new_local]
+    audit_ts = [row["ts"] for row in audit_query("SELECT ts FROM auth_audit ORDER BY ts")]
+    op_ts = [row["ts"] for row in query("SELECT ts FROM operations ORDER BY ts")]
+    assert sorted(audit_ts + op_ts) == sorted([new_utc, new_local])
+    assert audit_ts == [new_utc] and op_ts == [new_local]
 
 
 def test_prune_failure_does_not_break_audit_write(client, monkeypatch):

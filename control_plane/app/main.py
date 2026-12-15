@@ -28,6 +28,7 @@ from .boot import routes
 from .boot import routes_assets
 from .boot.dnsmasq import DnsmasqHosts
 from .core import (config, maintenance, runtime_status, utils)
+from .storage import audit as audit_store
 from .storage import db as storage_db
 from .storage import retention
 from .storage import devices as device_rows, workers as worker_rows
@@ -53,6 +54,7 @@ async def lifespan(app: FastAPI):
     yield
     if crl_stop is not None:
         crl_stop.set()
+    audit_store.stop()
 
 
 app = FastAPI(
@@ -91,8 +93,9 @@ for _route in app.routes:
     if isinstance(_route, APIRoute) and not hasattr(_route, "principal"):
         raise RuntimeError(f"route {_route.path} missing principal declaration")
 
-# 状态库初始化：建表（幂等）；此后所有台账/会话/审计都走 SQLite
+# 状态库与独立审计库初始化：建表（幂等）；审计写入由专用线程落盘
 storage_db.initialize()
+audit_store.initialize()
 
 # 审计表滚动窗口：启动时先裁一次（行数 + 时间），重启后磁盘上界立即生效
 try:
@@ -163,6 +166,7 @@ try:
     for root in (state_root, Path(config.DEFAULT_DNSMASQ_CONF).parent, config.settings.bootstrap_dir):
         utils.align_tree(root)
     utils.align_owner(config.settings.db_file, ref=state_root)
+    utils.align_owner(config.settings.audit_db_file, ref=state_root)
 except Exception as exc:
     log.exception("pki: failed to ensure component PKI")
     runtime_status.record_error("failed to initialize the component PKI", exc)

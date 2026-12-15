@@ -202,16 +202,17 @@ def enroll(req: EnrollReq, request: Request, authorization: str = Header("", ali
         if "mismatch" in str(exc):
             audit.alarm("bootstrap_identity_mismatch", detail=str(exc),
                         route="POST /enroll", principal=req.agent_id)
-        audit.emit("credential", principal_class="anonymous", principal=req.agent_id,
-                   issuer="token", route="POST /enroll", decision="deny",
-                   reason=str(exc), request_id=getattr(request.state, "request_id", ""),
-                   client_ip=client_host(request))
+        audit.annotate_request(
+            request, event="credential", reason=str(exc),
+            principal_class="anonymous", principal=req.agent_id, issuer="token",
+            client_ip=client_host(request),
+        )
         raise HTTPException(401, str(exc)) from exc
-    audit.emit("credential", principal_class="anonymous", principal=req.agent_id,
-               issuer="token", route="POST /enroll", decision="allow",
-               reason="bootstrap_token", token_id=token_id,
-               request_id=getattr(request.state, "request_id", ""),
-               client_ip=client_host(request))
+    audit.annotate_request(
+        request, event="credential", reason="bootstrap_token",
+        principal_class="anonymous", principal=req.agent_id, issuer="token",
+        token_id=token_id, client_ip=client_host(request),
+    )
     try:
         return _issue(req.agent_id, req.component, req)
     except Exception:
