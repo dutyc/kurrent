@@ -50,6 +50,8 @@ services:
       - KURRENT_HTTPS_PORT=${KURRENT_HTTPS_PORT:-443}
       # Secure Boot 引导端点端口（与 nginx 的 4443 映射、固件构建端口保持一致）
       - KURRENT_BOOT_HTTPS_PORT=${KURRENT_BOOT_HTTPS_PORT:-4443}
+      # CA 私钥加密主密钥（容器内固定只读路径，源由 KURRENT_CA_MASTER_KEY_FILE 提供）
+      - KURRENT_CP_CA_MASTER_KEY_FILE=/run/secrets/ca-master.key
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
@@ -59,6 +61,8 @@ services:
       # 声明式配置（只读）：spec.networking 是 dnsmasq.conf 的权威来源；
       # KURRENT_CONFIG_FILE 由 kurrent init/deployment show 注入（系统部署为 /etc/kurrent/kurrent.yaml）
       - ${KURRENT_CONFIG_FILE:?run kurrent init to install the control-plane declaration}:/etc/kurrent/kurrent.yaml:ro
+      # CA 私钥加密主密钥（只读）：位于状态根之外，丢失后无法解密 CA 私钥
+      - ${KURRENT_CA_MASTER_KEY_FILE:?run kurrent init to provide the CA master key}:/run/secrets/ca-master.key:ro
       # 运行时状态与派生台账都在仓库之外的状态根（挂载源为绝对路径）
       - ${KURRENT_STATE_DIR:?run kurrent init (or export KURRENT_STATE_DIR) to provide the state root}/control-plane/state:/app/state
       - ${KURRENT_STATE_DIR:?run kurrent init (or export KURRENT_STATE_DIR) to provide the state root}/control-plane/bootstrap:/app/bootstrap

@@ -157,7 +157,7 @@ Before rebinding, confirm that the target Worker's system disks already have usa
 `kurrent reset` removes the local deployment in layers and keeps data by default:
 
 - By default it removes the Worker targets in the control-plane ledger, the Agent registration, and the compose projects (`down -v`); system disks and the state root stay.
-- `--purge` deletes the system disks of the removed Workers (master images are never deleted; if a target node is unreachable, that step fails and is counted in the summary instead of being skipped silently) and removes the state root for the selected role (control: `control-plane/` and `deployment.yaml`; storage: `storager/`) plus the user-level credential snapshot `~/.kurrent`; `--backup PATH` archives the state root first, and a failed backup leaves the state in place.
+- `--purge` deletes the system disks of the removed Workers (master images are never deleted; if a target node is unreachable, that step fails and is counted in the summary instead of being skipped silently) and removes the state root for the selected role (control: `control-plane/` and `deployment.yaml`; storage: `storager/`) plus the user-level credential snapshot `~/.kurrent`; `--backup PATH` archives the state root first, and a failed backup leaves the state in place. The CA master key outside the state root is not deleted; remove it manually once no state backups are needed.
 - `--role control|storage|all` selects the scope (default: all); `storage` handles only Workers whose system disks all live on this node's Agent, and `control` leaves the Worker and Agent entries in place.
 - `--force` is required when the ledger is not empty, or when the control plane is unreachable but local state exists.
 - `--dry-run` prints the plan without control-plane writes or local changes.
@@ -202,6 +202,7 @@ Back up:
 | `$STATE/storager/` | Node identity, bootstrap credentials, component PKI, logs and trust anchor | Directories 700, private keys 600 |
 | `$STATE/deployment.yaml` | Deployment record (repository root, state root, projects) | 600 |
 | `/etc/kurrent/kurrent.yaml` | Effective system declaration (installed by `kurrent init --system`) | 644 |
+| `/etc/kurrent/ca-master.key` | System CA master key (lab: `~/.config/kurrent/ca-master.key`) | 400 (lab 600) |
 | `~/.kurrent/admin.conf` and `pki/` | Management credential snapshot (rebuildable with `kurrent init`) | 600 |
 
 Do not copy a live SQLite file directly; use the online backup API:
@@ -218,13 +219,13 @@ dst.close(); src.close()
 PY
 ```
 
-The state root contains private keys and credential plaintext; backups must be encrypted and access-controlled. `control-plane/dnsmasq/` and the credentials in `~/.kurrent/` are reproducible, so a complete backup centers on `control-plane/state/` and the node state root. Recovery:
+The state root contains leaf private keys, credential plaintext and CA private-key ciphertext; backups must be encrypted and access-controlled, and the CA master key must be backed up separately from the state root. `control-plane/dnsmasq/` and the credentials in `~/.kurrent/` are reproducible, so a complete backup centers on `control-plane/state/`, the node state root and the master key. Losing the master key makes CA private keys in state backups undecryptable; regenerated CAs invalidate existing component and user certificates. Recovery:
 
 1. Stop the control plane and storage-node components.
-2. Restore declarations and the state root to the path in the deployment record, preserving permissions; restore the record as well.
-3. Run `kurrent init`; confirm `configHash` matches the backup.
+2. Restore declarations, the CA master key and the state root to the paths in the deployment record, preserving permissions; restore the record as well.
+3. Run `kurrent init`; confirm `configHash` matches the backup. At startup the control plane validates the master key and decrypts CA private keys.
 4. Rerun `kurrent join` on storage nodes as needed and confirm `agents list`.
-5. If the PKI under `state/` or `certs/` is lost, all components must re-enroll and devices must re-trust the server certificate; this is not a lossless recovery.
+5. If the master key is lost, or the PKI under `state/` or `certs/` is lost, the control plane cannot decrypt the original CA or must regenerate CAs: all components must re-enroll, devices must re-trust the server certificate, and signed firmware embedding the boot CA must be rebuilt and redeployed; this is not a lossless recovery.
 
 ## Observability
 
@@ -248,6 +249,6 @@ sudo kurrent host check --role all    # co-located hosts; use control / storage 
 - Output is `ok` / `warn` / `fail` / `skip`; exit 0 passes, 1 has a FAIL, 2 is a usage error. Firewall checks report `skip` without root, and `--strict` counts `skip` as failure.
 - The nvmet-host management plane uses a shared-volume UDS with no TCP listener.
 - The control-plane container does not mount `docker.sock`.
-- CA private keys, the `users` table in `state/kurrent.db`, the `sessions` table in `state/kurrent.db`, `admin.conf` and the `auth_audit` table in `state/audit.db` should be 600.
+- CA private-key ciphertext, the `users` table in `state/kurrent.db`, the `sessions` table in `state/kurrent.db`, `admin.conf` and the `auth_audit` table in `state/audit.db` should be 600; the CA master key must be 32 bytes, mode 0400/0600, outside the state root. `kurrent host check` verifies the master key's presence, length, mode and placement and rejects plaintext CA private keys.
 - Docker-published ports bypass ufw; enforce inbound restrictions in the `DOCKER-USER` chain.
 - Isolate the PXE network as described in [Deployment](../setup/deployment.md), with DHCP snooping, Dynamic ARP Inspection and port security enabled.

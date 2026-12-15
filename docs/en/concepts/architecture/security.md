@@ -34,7 +34,7 @@ They cannot substitute for each other. A compromised management plane does not l
 - **Platform baseline acceptance**: per-model PCR behavior for discrete TPMs and AMD fTPM, and per-model signed-firmware acceptance, are not complete.
 - **Host root and a single control plane**: control-plane or storage-host root is treated as loss of the corresponding boundary; the control plane is a single node with file state, and host failure requires backup recovery.
 - **Physical access**: clearing the TPM or replacing the mainboard loses the original AK; the device degrades to an unregistered machine that must be deleted from the ledger and re-admitted during the deployment enrollment window. The original identity does not return.
-- **Encryption of keys at rest**: DHHC-1 keys, derived PSKs and CA keys exist in plaintext where the chain requires them (see the data plane); disk and backup encryption belong to the deployment.
+- **Encryption of keys at rest**: users / nodes / control / boot CA private keys are stored inside the state root as AES-256-GCM ciphertext, with the master key outside the state root; DHHC-1 keys, derived PSKs and leaf private keys still exist in plaintext where the chain requires them (see the data plane), and disk/backup encryption belongs to the deployment. The master key and the running control-plane process can decrypt CA private keys, so host root or control-plane process compromise remains loss of the corresponding boundary.
 
 ## Management Plane
 
@@ -62,6 +62,7 @@ Every route declares its accepted classes; a route without a declaration fails a
 | Management token | Only a digest is stored; scopes narrow permissions; TTL and revocation |
 | Session | Cookie carries only jti/exp/epoch; identity comes from the server ledger; per-session and sign-out-all revocation |
 | Management credential handoff | One-shot exchange directory: per-file SHA-256, 0700 directory / 0600 files, owner alignment; the CLI consumes and deletes the copies only after its self-test, while the authoritative file stays in the state root |
+| CA private keys | users / nodes / control / boot CA private keys are stored as AES-256-GCM envelopes under `state/pki/ca` (0600, AAD bound to CA kind and root ID); the 32-byte master key sits outside the state root and is mounted read-only at `/run/secrets/ca-master.key` |
 
 Reads require authentication; writes require the `admin` group; session-authenticated writes additionally require same-origin.
 
@@ -109,15 +110,22 @@ The baseline is recorded when the first attestation succeeds. If that first atte
 - On the storage node the PSK lands in the kernel `.nvme` keyring; `tlshd >= 1.5.0` with process-keyring priority is required so a stale key cannot shadow a new one.
 - On nvmet, a missing key or an unready port withholds the full boot-variable payload; non-nvmet backends project no NVMe-oF credentials. `menu.ipxe` fails when required variables are missing rather than assembling a plaintext URI.
 
-### Plaintext at Rest
+### Keys at Rest
 
-DHHC-1 keys, derived PSKs and CA keys exist in plaintext where the chain requires them:
+CA private keys are stored as ciphertext inside the state root:
+
+- Root private keys for the users, nodes and control CAs and the boot CA key are `KURRENT-CA-KEY-V1` AES-256-GCM envelopes with mode 0600; associated data (AAD) binds `kurrent-ca-key:v1|<kind>|<root_id>` or `kurrent-ca-key:v1|boot`, so moving a ciphertext to another root or kind fails authentication.
+- The master key is 32 random bytes outside the state root: `/etc/kurrent/ca-master.key` (root 0400) for system deployments, `~/.config/kurrent/ca-master.key` (0600) for lab deployments, overridable with `KURRENT_CA_MASTER_KEY_FILE`; compose mounts it read-only into the control plane at `/run/secrets/ca-master.key`, referenced by `KURRENT_CP_CA_MASTER_KEY_FILE`.
+- A missing, wrong-length, over-permissive, tampered or mismatched key makes the control plane fail closed without plaintext fallback: `/healthz` returns 503 and the startup error is recorded. Plaintext CA private keys are rejected and require resetting the state root and re-running `kurrent init`.
+- Back up the master key separately from the state root; losing it makes the CA keys in state backups undecryptable, and regenerating the CAs invalidates existing certificates and signed firmware that embeds the boot CA. Host root or a running control-plane process can still read the master key and decrypt CA keys; that is the boundary of this at-rest encryption.
+
+DHHC-1 keys, derived PSKs and leaf private keys (including the boot-server leaf, management/component/client leaf keys) still exist in plaintext where the chain requires them:
 
 - control-plane state files (0600);
 - Agent cache (0600);
 - storage-node configfs and kernel keyring.
 
-Kurrent does not add another application-layer encryption layer. Deployments own disk/backup encryption, host root boundaries and physical security.
+Deployments own disk/backup encryption, host root boundaries and physical security for these locations.
 
 ## What's next
 

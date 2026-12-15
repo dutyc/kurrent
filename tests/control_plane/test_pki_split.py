@@ -29,21 +29,16 @@ def test_ca_set_has_three_domains(tmp_path):
         assert (tmp_path / "ca" / kind / "ca.key").stat().st_mode & 0o777 == 0o600
 
 
-def test_legacy_ca_promoted_to_nodes(tmp_path):
-    """存量单 CA 原位提升为 nodes：不重新生成，现有组件证书继续有效。"""
+def test_legacy_single_ca_layout_is_rejected(tmp_path):
     pki.ensure_ca_set(tmp_path)
     nodes_crt = (tmp_path / "ca" / "nodes" / "ca.crt").read_bytes()
     nodes_key = (tmp_path / "ca" / "nodes" / "ca.key").read_bytes()
-    # 还原为迁移前布局：state/pki/ca.crt + ca.key
     (tmp_path / "ca.crt").write_bytes(nodes_crt)
     (tmp_path / "ca.key").write_bytes(nodes_key)
     shutil.rmtree(tmp_path / "ca")
 
-    ca_set = pki.ensure_ca_set(tmp_path)
-    assert ca_set["nodes"][0].public_bytes(serialization.Encoding.PEM) == nodes_crt
-    assert not (tmp_path / "ca.crt").exists() and not (tmp_path / "ca.key").exists()
-    assert _cn(ca_set["users"][0].subject) == "kurrent-ca-users"
-    assert _cn(ca_set["control"][0].subject) == "kurrent-ca-control"
+    with pytest.raises(ValueError, match="legacy CA material"):
+        pki.ensure_ca_set(tmp_path)
 
 
 def test_component_csr_with_o_rejected(tmp_path):

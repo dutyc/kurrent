@@ -8,6 +8,7 @@
 package deploy
 
 import (
+	"crypto/rand"
 	"fmt"
 	"io"
 	"io/fs"
@@ -50,6 +51,56 @@ func seedFile(path string, data []byte, perm os.FileMode) error {
 		return fmt.Errorf("seed %s: %w", path, err)
 	}
 	return nil
+}
+
+// MasterKeyBytes 是 CA 主密钥的固定长度（AES-256）。
+const MasterKeyBytes = 32
+
+// EnsureMasterKey 幂等准备 CA 主密钥：已存在时只校验长度与权限，不覆盖；
+// 缺失时生成 32 字节随机密钥（系统部署 0400，其他部署 0600）。
+func EnsureMasterKey(q DeployQuery) (string, error) {
+	path := q.MasterKeyFile()
+	if path == "" {
+		return "", fmt.Errorf("cannot determine the CA master key path (set KURRENT_CA_MASTER_KEY_FILE)")
+	}
+	if pathWithin(path, q.StateDir) {
+		return "", fmt.Errorf("CA master key %s must be outside the state root %s", path, q.StateDir)
+	}
+	perm := os.FileMode(0o600)
+	if filepath.Clean(q.StateDir) == filepath.Clean(DefaultStateRoot) {
+		perm = 0o400
+	}
+	fi, err := statPath(path)
+	if err == nil {
+		if fi.IsDir() {
+			return "", fmt.Errorf("CA master key path is a directory: %s", path)
+		}
+		if mode := fi.Mode().Perm(); mode != 0o400 && mode != 0o600 {
+			return "", fmt.Errorf("CA master key %s has insecure mode %04o; set it to 0400 or 0600", path, mode)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return "", fmt.Errorf("read CA master key %s: %w", path, err)
+		}
+		if len(data) != MasterKeyBytes {
+			return "", fmt.Errorf("CA master key %s must be exactly %d bytes (got %d)", path, MasterKeyBytes, len(data))
+		}
+		return path, nil
+	}
+	if !os.IsNotExist(err) {
+		return "", fmt.Errorf("inspect CA master key %s: %w", path, err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return "", fmt.Errorf("create %s: %w", filepath.Dir(path), err)
+	}
+	key := make([]byte, MasterKeyBytes)
+	if _, err := rand.Read(key); err != nil {
+		return "", fmt.Errorf("generate CA master key: %w", err)
+	}
+	if err := fsx.WriteFileAtomic(path, key, perm); err != nil {
+		return "", fmt.Errorf("write CA master key %s: %w", path, err)
+	}
+	return path, nil
 }
 
 // AssertOwnedAndWritable 校验路径属于当前用户且可写；不存在视为通过（准备阶段会创建）。

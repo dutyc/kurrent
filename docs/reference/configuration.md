@@ -259,6 +259,8 @@ sudo kurrent join https://<control-plane> --token <token> --agent-id <agent_id>
 | 变量 | 作用 | 范围 |
 | --- | --- | --- |
 | `KURRENT_CONFIG_FILE` | 声明文件的宿主路径；CLI 注入 compose，容器内覆盖进程读取路径 | 控制面与节点；测试注入用 |
+| `KURRENT_CA_MASTER_KEY_FILE` | CA 主密钥的宿主路径；CLI 注入 compose 并只读挂载到容器，必须位于状态根之外 | 控制面部署 |
+| `KURRENT_CP_CA_MASTER_KEY_FILE` | 容器内 CA 主密钥路径（默认 `/run/secrets/ca-master.key`） | 控制面进程 |
 | `KURRENT_CP_INSECURE` | 开发模式放行所有请求 | 仅本地开发，生产禁用 |
 | `KURRENT_CP_OPENAPI` | 开启 OpenAPI 文档端点 | 默认关闭 |
 | `KURRENT_CP_ALARM_WEBHOOK` | 告警外投 URL | 可选 |

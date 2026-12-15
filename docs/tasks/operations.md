@@ -173,7 +173,7 @@ nvmet 后端建盘时自动签发，上述命令用于显式轮换与吊销。�
 `kurrent reset` 按层拆除本机部署，默认保留数据：
 
 - 默认移除控制面台账中的 Worker 目标、Agent 登记与 compose 项目（`down -v`）；系统盘与状态根保留。
-- `--purge` 删除被移除 Worker 的系统盘（母盘永不删除；目标节点不可达时该步失败并计入汇总，不静默跳过），并删除本角色对应的状态根（控制面为 `control-plane/` 与 `deployment.yaml`，存储节点为 `storager/`）及用户级凭据快照 `~/.kurrent`；`--backup PATH` 先归档状态根，备份失败则不删除。
+- `--purge` 删除被移除 Worker 的系统盘（母盘永不删除；目标节点不可达时该步失败并计入汇总，不静默跳过），并删除本角色对应的状态根（控制面为 `control-plane/` 与 `deployment.yaml`，存储节点为 `storager/`）及用户级凭据快照 `~/.kurrent`；`--backup PATH` 先归档状态根，备份失败则不删除。状态根之外的 CA 主密钥不在删除范围内，确认不再需要状态备份后手工删除。
 - `--role control|storage|all` 限定范围（默认全部）：`storage` 只处理系统盘全部位于本节点 Agent 上的 Worker，`control` 保留 Worker 与 Agent 台账。
 - 台账非空、或控制面不可达但本地状态仍在时，必须加 `--force`。
 - `--dry-run` 只打印计划，不发控制面写请求、不改本地文件。
@@ -218,6 +218,7 @@ nvmet 后端建盘时自动签发，上述命令用于显式轮换与吊销。�
 | `$STATE/storager/` | 节点身份、引导凭据、组件 PKI、日志与信任锚 | 目录 700，私钥 600 |
 | `$STATE/deployment.yaml` | 部署记录（仓库根、状态根、项目名） | 600 |
 | `/etc/kurrent/kurrent.yaml` | 系统部署生效声明（由 `kurrent init --system` 安装） | 644 |
+| `/etc/kurrent/ca-master.key` | 系统部署 CA 主密钥（实验部署为 `~/.config/kurrent/ca-master.key`） | 400（实验 600） |
 | `~/.kurrent/admin.conf` 与 `pki/` | 管理凭据快照（可由 `kurrent init` 重建） | 600 |
 
 SQLite 库不能直接复制运行中的文件，使用在线备份：
@@ -234,13 +235,13 @@ dst.close(); src.close()
 PY
 ```
 
-状态根含私钥与凭据明文，备份必须加密并限制访问。`control-plane/dnsmasq/` 与 `~/.kurrent/` 中的凭据可以再生产，完整备份以 `control-plane/state/` 与节点状态根为主。恢复流程：
+状态根含叶证书私钥、凭据明文与 CA 私钥密文，备份必须加密并限制访问；CA 主密钥需与状态根分开加密备份。`control-plane/dnsmasq/` 与 `~/.kurrent/` 中的凭据可以再生产，完整备份以 `control-plane/state/`、节点状态根与主密钥为主。丢失主密钥后状态备份中的 CA 私钥无法解密；重新生成的 CA 会使既有组件/人员证书失效。恢复流程：
 
 1. 停止控制面与存储节点组件。
-2. 恢复声明与状态根到部署记录中的原路径，保持原有权限；部署记录一并恢复。
-3. `kurrent init`，确认 `configHash` 与备份时一致。
+2. 恢复声明、CA 主密钥与状态根到部署记录中的原路径，保持原有权限；部署记录一并恢复。
+3. `kurrent init`，确认 `configHash` 与备份时一致；控制面启动时会校验主密钥并解密 CA 私钥。
 4. 存储节点按需重跑 `kurrent join`，确认 `agents list`。
-5. 若丢失 `state/` 下的 PKI 或 `certs/`，所有组件需要重新 enroll，设备需要重新信任服务器证书；这不是无损恢复。
+5. 若丢失主密钥，或丢失 `state/` 下的 PKI 或 `certs/`，控制面无法解密原 CA 或需要重新生成 CA：所有组件需要重新 enroll，设备需要重新信任服务器证书，内嵌 boot CA 的签名固件也需要重建并重刷；这不是无损恢复。
 
 ## 可观测性
 
@@ -264,6 +265,6 @@ sudo kurrent host check --role all    # 同机部署；分机时分别用 contro
 - 输出为 `ok` / `warn` / `fail` / `skip`；exit 0 通过、1 有 FAIL、2 用法错误。非 root 时防火墙类检查为 `skip`，`--strict` 将 `skip` 也计为失败。
 - nvmet-host 管理面走共享卷 UDS，不产生 TCP 监听。
 - 控制面容器不挂载 `docker.sock`。
-- CA 私钥、`kurrent.db 的 users 表`、`kurrent.db 的 sessions 表`、`admin.conf`、`audit.db 的 auth_audit 表` 应为 600。
+- CA 私钥密文、`kurrent.db 的 users 表`、`kurrent.db 的 sessions 表`、`admin.conf`、`audit.db 的 auth_audit 表` 应为 600；CA 主密钥应为 32 字节、权限 0400/0600，位于状态根之外。`kurrent host check` 会校验主密钥存在性、长度、权限与位置，并拒绝明文 CA 私钥。
 - Docker 发布端口不受 ufw 过滤；需要入站限制时在 `DOCKER-USER` 链集中配置。
 - PXE 网段按[部署](../setup/deployment.md)页所述的边界隔离，并启用 DHCP snooping、动态 ARP 检测与端口安全。

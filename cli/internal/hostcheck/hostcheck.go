@@ -67,6 +67,7 @@ type HostEnv struct {
 	SysModuleRoot     string
 	ControlStateDir   string
 	StateRoot         string
+	MasterKeyFile     string
 	Deployment        *deploy.DeploymentRecord
 	DeploymentErr     string
 	DeploymentChecked bool
@@ -209,6 +210,7 @@ func RunHostChecks(env HostEnv, root string, role HostRole) HostReport {
 		report.Checks = append(report.Checks, deploymentChecks(env, root)...)
 		report.Checks = append(report.Checks, tlsSnippetCheck(env))
 		report.Checks = append(report.Checks, credentialChecks(env, root)...)
+		report.Checks = append(report.Checks, masterKeyChecks(env, root)...)
 	}
 	if role == RoleStorage || role == RoleAll {
 		report.Checks = append(report.Checks, StorageHostChecks(env, root)...)
@@ -760,6 +762,70 @@ func credentialChecks(env HostEnv, root string) []HostCheck {
 			Status: checkSkip, Detail: "no credential files found in " + stateDir})
 	}
 	return checks
+}
+
+func masterKeyChecks(env HostEnv, root string) []HostCheck {
+	stateDir := env.stateDir(root)
+	if fi, err := env.stat(stateDir); err != nil || !fi.IsDir() {
+		return nil
+	}
+	keyPath := env.MasterKeyFile
+	stateRoot := env.StateRoot
+	if stateRoot == "" && env.Deployment != nil {
+		stateRoot = env.Deployment.StateDir
+	}
+	if stateRoot == "" {
+		stateRoot = filepath.Dir(filepath.Dir(stateDir))
+	}
+	if keyPath == "" {
+		keyPath = deploy.DeployQuery{StateDir: stateRoot}.MasterKeyFile()
+	}
+	c := HostCheck{ID: "control.ca-master-key", Title: "CA master key"}
+	fi, err := env.stat(keyPath)
+	switch {
+	case keyPath == "":
+		c.Status = checkFail
+		c.Detail = "cannot determine the CA master key path"
+		c.Hint = "set KURRENT_CA_MASTER_KEY_FILE or run kurrent init"
+	case err != nil:
+		c.Status = checkFail
+		c.Detail = "missing or unreadable: " + keyPath
+		c.Hint = "run kurrent init to generate the CA master key (keep an offline backup)"
+	default:
+		mode := fi.Mode().Perm()
+		data, readErr := env.read(keyPath)
+		switch {
+		case mode != 0o400 && mode != 0o600:
+			c.Status = checkFail
+			c.Detail = fmt.Sprintf("mode=%04o (must be 0400 or 0600)", uint32(mode))
+			c.Hint = "chmod 400 " + keyPath
+		case readErr != nil:
+			c.Status = checkFail
+			c.Detail = "unreadable: " + readErr.Error()
+			c.Hint = "ensure the control-plane host user can read " + keyPath
+		case len(data) != deploy.MasterKeyBytes:
+			c.Status = checkFail
+			c.Detail = fmt.Sprintf("length=%d (must be %d bytes)", len(data), deploy.MasterKeyBytes)
+			c.Hint = "restore the backed-up CA master key; do not regenerate it for an existing state root"
+		default:
+			c.Status = checkOK
+			c.Detail = fmt.Sprintf("%s (mode=%04o)", keyPath, uint32(mode))
+		}
+	}
+	placement := HostCheck{ID: "control.ca-master-key-placement", Title: "CA master key outside the state root"}
+	if keyPath == "" {
+		placement.Status = checkFail
+		placement.Detail = "cannot determine the CA master key path"
+	} else if rel, err := filepath.Rel(stateRoot, keyPath); err == nil && rel != ".." &&
+		!strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		placement.Status = checkFail
+		placement.Detail = fmt.Sprintf("%s is inside the state root %s", keyPath, stateRoot)
+		placement.Hint = "move the master key outside the state root and set KURRENT_CA_MASTER_KEY_FILE"
+	} else {
+		placement.Status = checkOK
+		placement.Detail = keyPath + " is outside " + stateRoot
+	}
+	return []HostCheck{c, placement}
 }
 
 func secureMode(mode fs.FileMode) bool {

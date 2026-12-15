@@ -28,7 +28,7 @@ UEFI 在执行首跳之前用 `db` 校验其签名。站点签名证书属于一
 
 控制面启动时幂等生成引导链证书，与组件三分根分离：
 
-- `state/pki/ca/boot/ca.crt|ca.key`：boot CA，10 年，只签引导端点证书。
+- `state/pki/ca/boot/ca.crt|ca.key`：boot CA，10 年，只签引导端点证书；`ca.key` 为 AES-256-GCM 密文（0600），由状态根之外的主密钥解密。
 - `state/certs/boot-server.crt|boot-server.key`：4443 叶证书，1 年，SAN 复用 `spec.serverCert.san`；剩余有效期不足 30 天时自动重签，不换 boot CA。
 
 nginx 的 4443 server 只反代引导端点（`/boot/phase`、`/devices/enroll-report`、`/boot-vars`、`/devices/report`、`/devices/challenge`），不要求客户端证书，未知路径直接 404；管理面、WebUI 与 `/api/cp/` 不在该端口。

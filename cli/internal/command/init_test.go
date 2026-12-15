@@ -5,6 +5,8 @@ package command
 
 import (
 	"io"
+	"kurrent/cli/internal/deploy"
+	"kurrent/cli/internal/fsx"
 	"os"
 	"path/filepath"
 	"strings"
@@ -310,4 +312,31 @@ func readLog(t *testing.T, path string) string {
 		t.Fatal(err)
 	}
 	return string(data)
+}
+
+func TestInitCreatesMasterKeyIdempotently(t *testing.T) {
+	_, cp, _, _ := newFakeRepo(t)
+	writeControlPlaneConfig(t, cp, cpYAML)
+	if err := initRun(initOpts{dir: cp, configFile: filepath.Join(cp, "kurrent.yaml"), healthWait: 500 * time.Millisecond}); err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(fsx.UserHomeDir(), ".config", "kurrent", "ca-master.key")
+	data, err := os.ReadFile(keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) != deploy.MasterKeyBytes {
+		t.Fatalf("master key length = %d, want %d", len(data), deploy.MasterKeyBytes)
+	}
+	fi, err := os.Stat(keyPath)
+	if err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("master key mode = %v, %v; want 0600", fi.Mode().Perm(), err)
+	}
+	if err := initRun(initOpts{dir: cp, configFile: filepath.Join(cp, "kurrent.yaml"), healthWait: 500 * time.Millisecond}); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := os.ReadFile(keyPath)
+	if string(after) != string(data) {
+		t.Fatal("re-running init must not overwrite the CA master key")
+	}
 }

@@ -41,6 +41,9 @@ def test_boot_pki_is_idempotent_and_issues_leaf_from_ca(tmp_path):
     assert leaf.extensions.get_extension_for_class(x509.BasicConstraints).value.ca is False
 
     assert (first["key_path"]).stat().st_mode & 0o777 == 0o600
+    leaf_key_blob = (first["key_path"]).read_bytes()
+    assert b"BEGIN PRIVATE KEY" in leaf_key_blob or b"BEGIN RSA PRIVATE KEY" in leaf_key_blob
+    assert not leaf_key_blob.startswith(b"KURRENT-CA-KEY-")
     assert (boot_pki.boot_ca_dir(pki) / boot_pki.CA_KEY_FILENAME).stat().st_mode & 0o777 == 0o600
 
     second = boot_pki.ensure_boot_pki(pki, certs, "IP:10.0.0.10,DNS:boot.example")
@@ -61,10 +64,15 @@ def _write_expired_leaf(pki: Path, certs: Path) -> None:
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import rsa
 
+    from control_plane.app.pki import keyvault
+
     ca_dir = boot_pki.boot_ca_dir(pki)
     ca = _load(ca_dir / boot_pki.CA_CERT_FILENAME)
+    key_blob = (ca_dir / boot_pki.CA_KEY_FILENAME).read_bytes()
+    assert key_blob.startswith(keyvault.MAGIC)
+    assert b"PRIVATE KEY" not in key_blob
     ca_key = serialization.load_pem_private_key(
-        (ca_dir / boot_pki.CA_KEY_FILENAME).read_bytes(), password=None)
+        keyvault.decrypt_private_key(key_blob, context="boot"), password=None)
     leaf_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     now = _dt.datetime.now(_dt.timezone.utc)
     leaf = (

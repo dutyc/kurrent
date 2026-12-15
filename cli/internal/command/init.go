@@ -169,6 +169,12 @@ func initRun(o initOpts) error {
 		return err
 	}
 
+	masterKey, err := deploy.EnsureMasterKey(q)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("==> kurrent init: CA master key ready at %s\n", masterKey)
+
 	paths := q.ControlPlane()
 	project := q.Project()
 	env := q.ComposeEnv()

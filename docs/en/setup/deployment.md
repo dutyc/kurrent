@@ -99,7 +99,7 @@ sudo kurrent config validate && sudo kurrent config show
 sudo kurrent init --system
 ```
 
-A system deployment also installs the in-repository declaration at `/etc/kurrent/kurrent.yaml`. A failure rolls back to the previous declaration; a failed credential exchange resumes when re-run. The full flow is in the [CLI Reference](../reference/cli.md#control-plane-initialization).
+A system deployment also installs the in-repository declaration at `/etc/kurrent/kurrent.yaml` and idempotently generates the CA master key outside the state root at `/etc/kurrent/ca-master.key` (root 0400, mounted read-only into the control plane at `/run/secrets/ca-master.key`). Lab deployments keep the master key at `~/.config/kurrent/ca-master.key` (0600). Back up the master key separately from the state root: losing it makes CA private keys in the state root undecryptable, and existing CAs plus signed firmware embedding the boot CA must be rebuilt. A failure rolls back to the previous declaration; a failed credential exchange resumes when re-run. The full flow is in the [CLI Reference](../reference/cli.md#control-plane-initialization). If a state-root reset or replacement regenerates the CAs, the boot CA changes and firmware embedding the new boot CA must be rebuilt and redeployed per Step 3.
 
 ### 1.3 Verify
 
@@ -302,8 +302,8 @@ For an empty menu, a data-plane connection failure, an authentication failure or
 | --- | --- |
 | Network and switching | Dedicated PXE segment with the control plane as the only DHCP/TFTP provider; TFTP root mounts only the first-stage images (`snponly.efi` / `ipxe.efi`) and `boot.ipxe`; switches enable DHCP snooping, DAI, RA guard and port security |
 | Exposed ports | Control plane 22, 53/67/69, 80/443/4443 (4443 boot segment only); storage nodes 4840/4421 |
-| Host baseline | `sudo kurrent host check --strict` with no FAIL or SKIP; CA keys, `admin.conf`, credentials and audit files at 600 |
+| Host baseline | `sudo kurrent host check --strict` with no FAIL or SKIP; CA ciphertext, `admin.conf`, credentials and audit files at 600; the CA master key is outside the state root, mode 0400/0600 and 32 bytes long |
 | Registration and attestation | deployment enrollment window opened on demand with a quota and closed afterwards; TPM attestation on by default; devices without a TPM are not admitted |
 | Secure Boot and artifacts | Site signing certificate and the Microsoft UEFI CA in `db`; artifacts from a `build-sb.sh` signed build, with `secureboot.status=ok` in `/boot-assets` |
 | Certificates and audit | User certificates issued on demand and revoked on departure or compromise; CRL refresh, credential pushes and audit alarms reviewed regularly |
-| Backup and firmware | Encrypted backups with tested recovery; firmware artifacts verified with `SHA256SUMS` |
+| Backup and firmware | Back up the state root and CA master key separately, encrypted and with tested recovery; losing the master key makes CA keys undecryptable; firmware artifacts verified with `SHA256SUMS` |

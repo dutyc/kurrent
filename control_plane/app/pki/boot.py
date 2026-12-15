@@ -27,6 +27,7 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from ..auth.cert_bootstrap import parse_san
+from . import keyvault
 from .common import _write_private
 
 log = logging.getLogger("control-plane")
@@ -56,6 +57,15 @@ def _write_key(path: Path, key) -> None:
     ))
 
 
+def _write_ca_key(path: Path, key) -> None:
+    pem = key.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.TraditionalOpenSSL,
+        encryption_algorithm=serialization.NoEncryption(),
+    )
+    keyvault.write_encrypted_key(path, pem, context="boot")
+
+
 def _load_cert(path: Path):
     return x509.load_pem_x509_certificate(path.read_bytes())
 
@@ -66,8 +76,9 @@ def _ensure_ca(pki_dir: Path) -> tuple[x509.Certificate, object, bool]:
     cert_path = directory / CA_CERT_FILENAME
     key_path = directory / CA_KEY_FILENAME
     if cert_path.exists() and key_path.exists():
+        pem = keyvault.decrypt_private_key(key_path.read_bytes(), context="boot")
         return _load_cert(cert_path), serialization.load_pem_private_key(
-            key_path.read_bytes(), password=None
+            pem, password=None
         ), False
 
     key = rsa.generate_private_key(public_exponent=65537, key_size=3072)
@@ -93,7 +104,7 @@ def _ensure_ca(pki_dir: Path) -> tuple[x509.Certificate, object, bool]:
         .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
         .sign(private_key=key, algorithm=hashes.SHA256())
     )
-    _write_key(key_path, key)
+    _write_ca_key(key_path, key)
     cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
     log.warning("boot-pki: generated boot CA (cn=%s, %d days)", BOOT_CA_CN, BOOT_CA_DAYS)
     return cert, key, True

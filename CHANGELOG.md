@@ -19,6 +19,10 @@
 
 - **认证审计独立写入路径（F2）**：`auth_audit` 从 `state/kurrent.db` 拆到独立 `state/audit.db`（0600），由专用单写线程按批事务落盘；请求中间件将审计写入移出事件循环，写失败或队列不可用保持 503 fail-closed。
 - **统一审计出口与准入限制**：`/enroll` 与 `/pki/tokens` 改由认证审计中间件统一写每请求唯一记录，匿名失败采样覆盖全部字段；已认证主体新增按主体管理面请求准入限速（默认 600 次/分钟，`KURRENT_CP_RATE_LIMIT_MANAGEMENT` 可覆盖），超限返回 429 并只保留节流告警；同类告警写入按分钟节流。审计滚动保留适配双库。
+- **CA 私钥静态加密**：users / nodes / control 三类 CA 根私钥与 boot CA 私钥改为 `KURRENT-CA-KEY-V1` AES-256-GCM 信封落盘（0600，AAD 绑定 `kurrent-ca-key:v1|<kind>|<root_id>` 或 `kurrent-ca-key:v1|boot`），签名与 CRL 签发时按需解密。32 字节主密钥位于状态根之外：系统部署 `/etc/kurrent/ca-master.key`（root 0400），实验部署 `~/.config/kurrent/ca-master.key`（0600），可由 `KURRENT_CA_MASTER_KEY_FILE` 覆盖；compose 将主密钥只读挂载到控制面 `/run/secrets/ca-master.key`，容器通过 `KURRENT_CP_CA_MASTER_KEY_FILE` 读取。缺少、错误、篡改的主密钥或明文 CA 私钥不会回退明文，控制面记录启动错误并使 `/healthz` 返回 503；需从备份恢复主密钥，或重置状态根后重新 `kurrent init`。
+- **CLI 部署与检查**：`kurrent init` 幂等生成主密钥（已存在时不覆盖，校验 32 字节与权限，要求位于状态根之外）；`kurrent deployment show --output env` 与 compose 调用注入 `KURRENT_CA_MASTER_KEY_FILE`；`kurrent host check --role control|all` 新增 CA 主密钥存在性、长度、权限与状态根外位置检查。`kurrent reset --purge` 保留状态根之外的主密钥，确认不再需要状态备份后手工删除。
+
+---
 
 ## 2026-12-14
 

@@ -34,6 +34,7 @@ DEFAULT_BOOTSTRAP_DIR = "/app/bootstrap"                    # 一次性管理凭
 DEFAULT_SESSION_KEY_FILE = "/app/state/session.key"        # 会话签名密钥（运行时秘密，0600）
 DEFAULT_DB_FILE = "/app/state/kurrent.db"                  # 控制面状态库（台账/会话；0600）
 DEFAULT_AUDIT_DB_FILE = "/app/state/audit.db"             # 认证审计独立库（0600；不与业务台账争写锁）
+DEFAULT_CA_MASTER_KEY_FILE = "/run/secrets/ca-master.key"  # CA 私钥加密主密钥（状态根之外，只读挂载）
 
 # ── 协议契约/安全边界（代码层常量，不收敛 yml）──
 # 注册窗口 TTL 下限（分钟）：窗口只在部署期短开，不可配置为永久
@@ -111,6 +112,9 @@ class Settings:
     """
 
     def __getattr__(self, name: str):
+        if name == "ca_master_key_file":
+            raw = os.getenv("KURRENT_CP_CA_MASTER_KEY_FILE", "").strip()
+            return Path(raw) if raw else Path(globals()["DEFAULT_CA_MASTER_KEY_FILE"])
         if name in _PATH_FIELDS:
             return Path(globals()[_PATH_FIELDS[name]])
         if name in _STR_FIELDS:

@@ -21,7 +21,8 @@ import datetime as _dt
 
 from .common import CA_CN_PREFIX, CA_DAYS, CA_FILENAME, CA_KEY_FILENAME, CA_KINDS, _CRL_LOCK
 from . import profile as crypto_profile
-from .common import _align_owner, _load_cert, _load_key, _write_private, ca_dir
+from . import keyvault
+from .common import _align_owner, _load_cert, _write_private, ca_dir
 
 log = logging.getLogger("control-plane")
 
@@ -108,6 +109,24 @@ def active_root_id(pki_dir: Path, kind: str) -> str:
     return _load_state(pki_dir, kind)["active"]
 
 
+def load_ca_root_key(pki_dir: Path, kind: str, root_id: str):
+    """按 kind/root_id 解密并加载 CA 私钥；明文文件被拒绝。"""
+    if kind not in CA_KINDS:
+        raise ValueError(f"unknown CA kind: {kind}")
+    _, key_path = root_files(pki_dir, kind, root_id)
+    pem = keyvault.decrypt_private_key(
+        key_path.read_bytes(), context=f"{kind}|{root_id}")
+    return serialization.load_pem_private_key(pem, password=None)
+
+
+def load_ca_key(pki_dir: Path, kind: str = "nodes"):
+    """加载指定域 active 根的私钥。"""
+    if kind not in CA_KINDS:
+        raise ValueError(f"unknown CA kind: {kind}")
+    state = _load_state(pki_dir, kind)
+    return load_ca_root_key(pki_dir, kind, state["active"])
+
+
 def root_files(pki_dir: Path, kind: str, root_id: str) -> tuple[Path, Path]:
     """校验 id 后返回某根的 (cert_path, key_path)；未知根抛 ValueError。"""
     if not ROOT_ID_PATTERN.fullmatch(root_id):
@@ -165,11 +184,14 @@ def _new_root(kind: str, directory: Path) -> tuple[str, object]:
         .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
         .sign(private_key=key, algorithm=crypto_profile.digest())
     )
-    _write_private(directory / CA_KEY_FILENAME, key.private_bytes(
+    root_id = _unique_root_id(cert, directory.parent)
+    key_pem = key.private_bytes(
         encoding=serialization.Encoding.PEM,
         format=serialization.PrivateFormat.TraditionalOpenSSL,
         encryption_algorithm=serialization.NoEncryption(),
-    ))
+    )
+    keyvault.write_encrypted_key(
+        directory / CA_KEY_FILENAME, key_pem, context=f"{kind}|{root_id}")
     cert_path = directory / CA_FILENAME
     cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
     os.chmod(cert_path, 0o644)
@@ -178,7 +200,7 @@ def _new_root(kind: str, directory: Path) -> tuple[str, object]:
              crypto_profile.digest_name())
     from ..auth import audit
     audit.alarm("ca_generated", detail=f"{kind} CA {cn}", route="pki")
-    return _root_id(cert), cert
+    return root_id, cert
 
 
 def _unique_root_id(cert, roots_dir: Path) -> str:
@@ -191,7 +213,7 @@ def _unique_root_id(cert, roots_dir: Path) -> str:
 
 
 def _ensure_root_layout(pki_dir: Path, kind: str) -> dict:
-    """幂等建立根目录布局；旧单根目录就地迁入 roots/<id>，不改证书内容。"""
+    """幂等建立根目录布局；已有根缺失或明文 CA 材料时拒绝启动。"""
     base = ca_dir(pki_dir, kind)
     base.mkdir(parents=True, exist_ok=True)
     roots = _roots_dir(pki_dir, kind)
@@ -205,24 +227,13 @@ def _ensure_root_layout(pki_dir: Path, kind: str) -> dict:
     cert_path = base / CA_FILENAME
     key_path = base / CA_KEY_FILENAME
     if cert_path.exists() or key_path.exists():
-        if not cert_path.is_file() or not key_path.is_file():
-            raise ValueError(f"CA material for {kind} is incomplete")
-        cert = _load_cert(cert_path)
-        root_id = _unique_root_id(cert, roots)
-        directory = roots / root_id
-        directory.mkdir(parents=True)
-        _write_private(directory / CA_KEY_FILENAME, key_path.read_bytes())
-        (directory / CA_FILENAME).write_bytes(cert_path.read_bytes())
-        os.chmod(directory / CA_FILENAME, 0o644)
-        _align_owner(directory / CA_FILENAME)
-        state = {"active": root_id, "retiring": {}}
-    else:
-        staging = roots / ".staging"
-        shutil.rmtree(staging, ignore_errors=True)
-        root_id, cert = _new_root(kind, staging)
-        root_id = _unique_root_id(cert, roots)
-        staging.rename(roots / root_id)
-        state = {"active": root_id, "retiring": {}}
+        raise ValueError(
+            f"legacy CA material for {kind} is not accepted; reset the state root and re-run kurrent init")
+    staging = roots / ".staging"
+    shutil.rmtree(staging, ignore_errors=True)
+    root_id, _ = _new_root(kind, staging)
+    staging.rename(roots / root_id)
+    state = {"active": root_id, "retiring": {}}
     _save_state(pki_dir, kind, state)
     _sync_active_links(pki_dir, kind, state["active"])
     for orphan in sorted(p.name for p in roots.iterdir()
@@ -232,31 +243,21 @@ def _ensure_root_layout(pki_dir: Path, kind: str) -> dict:
 
 
 def ensure_ca_set(pki_dir: Path) -> dict[str, tuple]:
-    """幂等确保三分根；遗留单 CA 在原位提升为 ca-nodes。
-
-    存量组件证书都由旧 CA 签发：把旧 CA 归入 nodes 域，现有 agent/nvmet
-    证书继续有效；users/control 两个域新生成，管理证书与控制面客户端证书
-    在启动时按 issuer 检测后重签。
-    """
+    """幂等确保三分根；遗留明文 CA 布局拒绝启动，须重置状态根并重新 init。"""
     pki_dir = Path(pki_dir)
     with _CRL_LOCK:
-        legacy_cert = pki_dir / CA_FILENAME
-        legacy_key = pki_dir / CA_KEY_FILENAME
-        nodes_dir = ca_dir(pki_dir, "nodes")
-        if legacy_cert.exists() and legacy_key.exists() and not nodes_dir.exists():
-            nodes_dir.mkdir(parents=True, exist_ok=True)
-            os.replace(legacy_cert, nodes_dir / CA_FILENAME)
-            os.replace(legacy_key, nodes_dir / CA_KEY_FILENAME)
-            log.warning("pki: promoted legacy CA to ca-nodes (existing component certs remain valid)")
+        if (pki_dir / CA_FILENAME).exists() or (pki_dir / CA_KEY_FILENAME).exists():
+            raise ValueError(
+                "legacy CA material in the PKI root is not accepted; reset the state root and re-run kurrent init")
         return {kind: ensure_ca(pki_dir, kind) for kind in CA_KINDS}
 
 
 def ensure_ca(pki_dir: Path, kind: str = "nodes") -> tuple:
     """幂等返回指定域的 active CA (cert, key)。"""
     with _CRL_LOCK:
-        _ensure_root_layout(pki_dir, kind)
+        state = _ensure_root_layout(pki_dir, kind)
         base = ca_dir(pki_dir, kind)
-        return _load_cert(base / CA_FILENAME), _load_key(base / CA_KEY_FILENAME)
+        return _load_cert(base / CA_FILENAME), load_ca_root_key(pki_dir, kind, state["active"])
 
 
 def rotate_ca(pki_dir: Path, kind: str) -> dict:
@@ -267,7 +268,6 @@ def rotate_ca(pki_dir: Path, kind: str) -> dict:
         staging = _roots_dir(pki_dir, kind) / ".staging"
         shutil.rmtree(staging, ignore_errors=True)
         new_id, _ = _new_root(kind, staging)
-        new_id = _unique_root_id(_load_cert(staging / CA_FILENAME), _roots_dir(pki_dir, kind))
         staging.rename(_roots_dir(pki_dir, kind) / new_id)
         new_state = {
             "active": new_id,

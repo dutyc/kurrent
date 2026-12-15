@@ -82,13 +82,13 @@ sudo kurrent config status
 
 - preflights Docker/Compose v2, the WebUI build output, and ownership/writability of the state root and `~/.kurrent`;
 - builds the validation image and fully validates the declaration, writing nothing on failure;
-- creates the system state root `/var/lib/kurrent` (root 0700), seeds the compose mount points, and writes `<state>/deployment.yaml` as `bootstrapping`; `--system` also installs the declaration at `/etc/kurrent/kurrent.yaml`;
+- creates the system state root `/var/lib/kurrent` (root 0700), seeds the compose mount points, and writes `<state>/deployment.yaml` as `bootstrapping`; `--system` also installs the declaration at `/etc/kurrent/kurrent.yaml`; idempotently creates the CA master key outside the state root (system `/etc/kurrent/ca-master.key`, root 0400; lab `~/.config/kurrent/ca-master.key`, 0600; existing keys are never overwritten, a missing key gets 32 random bytes) and mounts it read-only into the control plane via `KURRENT_CA_MASTER_KEY_FILE`;
 - starts the stack under the pinned project `kurrent`, restarts the control plane, and waits for `/healthz`; rolls back to the previous declaration and restores service on startup failure;
 - waits for the one-shot credential exchange, verifies it, installs it into `~/.kurrent`, and runs an mTLS `GET /whoami` self-test with the installed copy;
 - consumes the bundle, restarts dnsmasq, confirms it stays up, and moves the record to `ready`;
 - is idempotent: rerunning after an edit applies the change; after moving the checkout it reuses the recorded state root and recreates the containers.
 
-`--config` can point at another declaration file and apply it as the control-plane configuration. `--state-dir` selects the state root; `--system` uses `/var/lib/kurrent` and `/etc/kurrent` (requires root); `--adopt-state` migrates legacy in-repository state (stops the old stack, copies and verifies every file, then removes the old copies after success). A non-root lab deployment must pass an explicit `--state-dir`; a home-directory state root also requires `--allow-home-state`.
+`--config` can point at another declaration file and apply it as the control-plane configuration. `--state-dir` selects the state root; `--system` uses `/var/lib/kurrent` and `/etc/kurrent` (requires root); `--adopt-state` migrates legacy in-repository state (stops the old stack, copies and verifies every file, then removes the old copies after success). A non-root lab deployment must pass an explicit `--state-dir`; a home-directory state root also requires `--allow-home-state`. The CA master key can be overridden with `KURRENT_CA_MASTER_KEY_FILE` but must stay outside the state root. `reset --purge` removes the state root and user credential snapshot but not the external master key; delete the key manually after confirming no state backups remain.
 
 ## Node join
 
@@ -123,7 +123,7 @@ kurrent host check --role storage              # kernel nvmet prerequisites / co
 sudo kurrent host check --role control -o json --strict
 ```
 
-A read-only local check that does not call the management API and works before the control plane starts. Public TCP listeners, Docker daemon TCP exposure, and `DOCKER-USER`/ufw are checked for both roles, with role-specific port allowlists (control: 22/53/67/69/80/443; storage: 22/4840/4421). `control` additionally checks control-plane container exposure, credential permissions and the state root (outside the repository, 0700, correct owner, matching the deployment record); `storage` additionally checks the nvmet / nvmet-tcp modules, configfs, and `tlshd`; `all` is the union. Containers are identified by compose service labels, not fixed names. Statuses are `ok` / `warn` / `fail` / `skip`; exit codes are `0` pass, `1` FAIL, `2` usage error, and `--strict` also counts SKIP as failure. Fixing system state still uses `sudo bash storager/nvmeof/host-prepare.sh`.
+A read-only local check that does not call the management API and works before the control plane starts. Public TCP listeners, Docker daemon TCP exposure, and `DOCKER-USER`/ufw are checked for both roles, with role-specific port allowlists (control: 22/53/67/69/80/443; storage: 22/4840/4421). `control` additionally checks control-plane container exposure, credential permissions, the state root (outside the repository, 0700, correct owner, matching the deployment record) and the CA master key (present, 32 bytes, mode 0400/0600, outside the state root); `storage` additionally checks the nvmet / nvmet-tcp modules, configfs, and `tlshd`; `all` is the union. Containers are identified by compose service labels, not fixed names. Statuses are `ok` / `warn` / `fail` / `skip`; exit codes are `0` pass, `1` FAIL, `2` usage error, and `--strict` also counts SKIP as failure. Fixing system state still uses `sudo bash storager/nvmeof/host-prepare.sh`.
 
 ## Credential issuance
 
@@ -209,6 +209,8 @@ Positional arguments can be mixed freely with `--key value`, `--key=value`, and 
 | `config validate` fails | Fix the declaration per the error; unknown fields are rejected |
 | `init` reports a foreign state-root owner | Run the suggested `sudo chown -R "$(id -u):$(id -g)" <path>`; do not rerun as root |
 | `init` reports legacy state | Confirm the migration, then rerun with `--adopt-state` |
+| `init` reports bad CA master-key mode or length | The master key must be 32 bytes, mode 0400/0600, and outside the state root; do not regenerate it for an existing state root; follow the `host check` hint or restore it from backup |
+| Control-plane `/healthz` returns 503 and logs report a CA master-key/key error | Check `KURRENT_CA_MASTER_KEY_FILE` and the read-only mount; a missing or wrong master key cannot decrypt CA keys — restore it from backup or reset the state root and rerun `kurrent init` |
 | `join` stops at host preflight | Run `kurrent host check --role storage` first, then `host-prepare.sh` as instructed |
 | `join` reports a missing controller trust anchor | Supply the controller `server.crt` with `--cp-ca` (see the split-host step in deployment) |
 | Token invalid or expired | Run `token create` again; confirm `--agent-id` matches `<state>/storager/state/agent.id` |

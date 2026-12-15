@@ -28,7 +28,7 @@ Device identity is an attestation key (AK) inside the TPM: the private key is cr
 
 The control plane generates the boot-chain certificates idempotently at startup, separate from the three component roots:
 
-- `state/pki/ca/boot/ca.crt|ca.key`: the boot CA, 10 years, signs only boot endpoint certificates.
+- `state/pki/ca/boot/ca.crt|ca.key`: the boot CA, 10 years, signs only boot endpoint certificates; `ca.key` is AES-256-GCM ciphertext (0600) decrypted by the master key outside the state root.
 - `state/certs/boot-server.crt|boot-server.key`: the 4443 leaf certificate, 1 year, reusing `spec.serverCert.san`; it is re-issued automatically when fewer than 30 days remain, without rotating the boot CA.
 
 The nginx 4443 server only reverse-proxies the boot endpoints (`/boot/phase`, `/devices/enroll-report`, `/boot-vars`, `/devices/report`, `/devices/challenge`), does not require a client certificate, and returns 404 for unknown paths; the management plane, the WebUI and `/api/cp/` are not served on that port.
