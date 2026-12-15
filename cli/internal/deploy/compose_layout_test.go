@@ -14,7 +14,8 @@ import (
 type composeDoc struct {
 	Name     string `yaml:"name"`
 	Services map[string]struct {
-		Volumes []string `yaml:"volumes"`
+		Environment []string `yaml:"environment"`
+		Volumes     []string `yaml:"volumes"`
 	} `yaml:"services"`
 }
 
@@ -96,6 +97,44 @@ func TestRootComposePinsProjectAndStateRoot(t *testing.T) {
 	}
 	if stateMounts == 0 {
 		t.Fatal("no state-root mounts found in the root compose file")
+	}
+}
+
+func TestControlPlaneMountsMasterKeyReadOnly(t *testing.T) {
+	doc := readCompose(t, filepath.Join("..", "..", "..", "docker-compose.yml"))
+	control, ok := doc.Services["kurrent-control-plane"]
+	if !ok {
+		t.Fatal("kurrent-control-plane service is missing")
+	}
+	foundEnv := false
+	for _, entry := range control.Environment {
+		if entry == "KURRENT_CP_CA_MASTER_KEY_FILE=/run/secrets/ca-master.key" {
+			foundEnv = true
+		}
+	}
+	if !foundEnv {
+		t.Fatalf("control-plane environment does not point at /run/secrets/ca-master.key: %v", control.Environment)
+	}
+	foundMount := false
+	for _, volume := range control.Volumes {
+		parts := splitVolume(volume)
+		if len(parts) == 3 && parts[0] == "${KURRENT_CA_MASTER_KEY_FILE:?run kurrent init to provide the CA master key}" &&
+			parts[1] == "/run/secrets/ca-master.key" && parts[2] == "ro" {
+			foundMount = true
+		}
+	}
+	if !foundMount {
+		t.Fatalf("control-plane does not mount KURRENT_CA_MASTER_KEY_FILE read-only: %v", control.Volumes)
+	}
+	for service, svc := range doc.Services {
+		if service == "kurrent-control-plane" {
+			continue
+		}
+		for _, volume := range svc.Volumes {
+			if strings.Contains(volume, "ca-master.key") {
+				t.Errorf("%s must not mount the CA master key: %s", service, volume)
+			}
+		}
 	}
 }
 

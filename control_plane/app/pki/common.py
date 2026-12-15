@@ -39,10 +39,6 @@ REVOCATION_REASONS = {
 COMPONENT_PREFIX = {"agent": "agent", "nvmet-host": "nvmet", "control-plane": "control-plane"}
 
 
-def _load_key(path: Path):
-    return serialization.load_pem_private_key(path.read_bytes(), password=None)
-
-
 def _load_cert(path: Path):
     return x509.load_pem_x509_certificate(path.read_bytes())
 

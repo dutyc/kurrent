@@ -23,7 +23,9 @@ title: "基础与状态"
 ## 环境变量
 
 控制面不解析 `.env` 文件，全部通过容器环境变量（`os.getenv(...)`）读取。仓库根的
-`docker-compose.yml` 注入 `TZ`、`KURRENT_HTTPS_PORT` 与 `KURRENT_BOOT_HTTPS_PORT`；按需追加的开关（例如开发模式
+`docker-compose.yml` 注入 `TZ`、`KURRENT_HTTPS_PORT`、`KURRENT_BOOT_HTTPS_PORT`，并把
+`KURRENT_CA_MASTER_KEY_FILE` 只读挂载到 `/run/secrets/ca-master.key`、容器内以
+`KURRENT_CP_CA_MASTER_KEY_FILE=/run/secrets/ca-master.key` 指向它；按需追加的开关（例如开发模式
 `KURRENT_CP_INSECURE=1`，仅限本地、生产严禁）直接加到该服务的 `environment:` 下，
 或用 `docker compose --env-file` 传入。
 
@@ -43,7 +45,8 @@ title: "基础与状态"
 | `state/kurrent.db` → `users` | 管理面用户组映射（CN → groups；首次启动自举 admin 条目，之后随证书 CN 查组） |
 | `state/kurrent.db` → `sessions` | 服务端会话登记（key = `sha256(jti)`；删条目即失效，`epoch` 用于全部下线） |
 | `state/audit.db` → `auth_audit` | 认证/授权/凭据审计与告警（见[认证与授权](./auth.md)；独立 SQLite，专用写线程按批提交） |
-| `state/pki/ca/{users,nodes,control}/` | 三分根 CA（users=人类、nodes=节点组件、control=控制面客户端；活动根与待下线根在 `roots/`） |
+| `state/pki/ca/{users,nodes,control}/` | 三分根 CA（users=人类、nodes=节点组件、control=控制面客户端；活动根与待下线根在 `roots/`）；`ca.key` 为 AES-256-GCM 密文（0600） |
+| `state/pki/ca/boot/` | Secure Boot 引导 CA 证书与 `ca.key`（私钥同为 AES-256-GCM 密文，0600） |
 | `state/pki/users/issued.yml` | users 域证书登记（按序列号；含吊销时间与原因） |
 | `state/pki/components/issued.yml` | nodes 域组件证书登记（agent / nvmet-host，签发时写入；含吊销时间与原因） |
 | `state/pki/control/issued.yml` | control 域证书登记（控制面客户端，签发时写入；含吊销时间与原因） |
@@ -57,6 +60,7 @@ title: "基础与状态"
 说明：
 
 - 部署记录 `<state>/deployment.yaml`（0600）固定项目名、仓库根与状态根，不在容器内；`kurrent deployment show` 只读展示；
+- CA 私钥密文由状态根之外的 32 字节主密钥解密：系统部署为 `/etc/kurrent/ca-master.key`（root 0400），实验部署为 `~/.config/kurrent/ca-master.key`（0600），可用 `KURRENT_CA_MASTER_KEY_FILE` 覆盖；主密钥需单独备份，缺失、错误或密文被篡改时启动失败且不回退明文；
 - `kurrent.db 的 workers 表` **不记录 MAC**，MAC 与绑定关系统一由设备台账持有，Worker 侧只是投影；
 - compose 把整个 `dnsmasq/` 目录挂进控制面容器（控制面还要往该目录写 `dnsmasq.conf`）；
 - 写 `dhcp-hosts.conf` 采用**截断写**（保持 inode），不用临时文件做 atomic replace：该文件以文件级 bind mount 进 dnsmasq 容器，换掉 inode 后容器读到的仍是旧文件；
@@ -74,7 +78,7 @@ title: "基础与状态"
 
 ### 说明
 
-健康检查接口，不改状态，不需要鉴权。启动期派生件（`dnsmasq.conf`、服务器证书、组件 PKI）失败时返回 `503 {"status":"degraded"}`，`kurrent init` 据此回滚声明；错误详情只在已认证的 `GET /config` 返回。
+健康检查接口，不改状态，不需要鉴权。启动期派生件（`dnsmasq.conf`、服务器证书、组件 PKI、CA 主密钥校验与 CA 私钥解密）失败时返回 `503 {"status":"degraded"}`，`kurrent init` 据此回滚声明；错误详情只在已认证的 `GET /config` 返回。
 
 ### curl
 

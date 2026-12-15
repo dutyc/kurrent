@@ -12,8 +12,8 @@ import os
 import re
 import yaml
 from .common import COMPONENT_CRL_NEXT_UPDATE_DAYS, CRL_NEXT_UPDATE_DAYS, REVOCATION_REASONS, USERS_REGISTRY_FILENAME, _CRL_LOCK
-from .common import _align_owner, _load_cert, _load_key, _parse_ts, _subject_cn
-from .ca import ca_trust_pem, issuer_root_id, root_paths
+from .common import _align_owner, _load_cert, _parse_ts, _subject_cn
+from .ca import ca_trust_pem, issuer_root_id, load_ca_root_key, root_paths
 
 log = logging.getLogger("control-plane")
 
@@ -432,11 +432,10 @@ def revoke_control_cert(pki_dir: Path, cn: str, reason: str = "unspecified",
         ]
 
 
-def _build_crl(root_cert_path: Path, root_key_path: Path, revoked: list[dict],
+def _build_crl(root_cert_path: Path, ca_key, revoked: list[dict],
                next_update_days: int = CRL_NEXT_UPDATE_DAYS) -> bytes:
     """由某一根签发一张 CRL；revoked 条目为登记表记录（含 serial/revoked_at/reason）。"""
     ca_cert = _load_cert(root_cert_path)
-    ca_key = _load_key(root_key_path)
     now = _dt.datetime.now(_dt.timezone.utc)
     builder = (
         x509.CertificateRevocationListBuilder()
@@ -482,8 +481,9 @@ def _kind_crl_pem(pki_dir: Path, kind: str, revoked: list[dict],
     """为某类 CA 的每个根各签一张 CRL，按 active → retiring 顺序拼接。"""
     parts = []
     for root in root_paths(pki_dir, kind):
+        ca_key = load_ca_root_key(pki_dir, kind, root["id"])
         parts.append(_build_crl(
-            root["cert_path"], root["key_path"],
+            root["cert_path"], ca_key,
             _entries_for_root(revoked, root["id"]), next_update_days))
     return b"".join(parts)
 

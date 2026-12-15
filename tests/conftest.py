@@ -47,6 +47,10 @@ cp_cfg.DEFAULT_AUDIT_DB_FILE = str(_STATE_DIR / "audit.db")
 cp_cfg.DEFAULT_ADMIN_CONF = str(_STATE_DIR / "admin.conf")
 cp_cfg.DEFAULT_BOOTSTRAP_DIR = str(_STATE_DIR / "bootstrap")
 cp_cfg.DEFAULT_SESSION_KEY_FILE = str(_STATE_DIR / "session.key")
+_MASTER_KEY_FILE = _STATE_DIR / "ca-master.key"
+_MASTER_KEY_FILE.write_bytes(os.urandom(32))
+_MASTER_KEY_FILE.chmod(0o400)
+cp_cfg.DEFAULT_CA_MASTER_KEY_FILE = str(_MASTER_KEY_FILE)
 # 测试环境不触达真实 dnsmasq 容器（dnsmasq 自己监听 dhcp-hostsfile，控制面不通知）
 # 控制面认证：测试统一走开发模式放行（KURRENT_CP_INSECURE=1）；认证器链行为由
 # tests/control_plane/test_auth.py 以隔离 env 单独覆盖

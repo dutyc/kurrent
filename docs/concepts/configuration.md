@@ -10,7 +10,7 @@ storager/kurrent.yaml           → 数据目录、后端与 NQN 命名域
 
 节点身份不在声明里。它由控制面在签发引导 token 时分配，单独存为节点状态文件。两者的性质不同：声明是人能选择的参数，随仓库移动；身份是系统分配的事实，属于这台机器，不随仓库移动。
 
-`<state>` 是仓库外的状态根（系统部署为 `/var/lib/kurrent`，root 0700），由部署记录 `<state>/deployment.yaml` 固定。声明随仓库移动，运行时状态不随仓库移动。
+`<state>` 是仓库外的状态根（系统部署为 `/var/lib/kurrent`，root 0700），由部署记录 `<state>/deployment.yaml` 固定。声明随仓库移动，运行时状态不随仓库移动。CA 私钥加密主密钥不属于声明，位于状态根之外（系统部署 `/etc/kurrent/ca-master.key`，实验部署 `~/.config/kurrent/ca-master.key`，可用 `KURRENT_CA_MASTER_KEY_FILE` 覆盖），由 `kurrent init` 生成并单独备份。
 
 ## 一份声明长什么样
 
@@ -39,7 +39,7 @@ spec:
 | 声明 | 业务策略、网络、路径、命名域等人能选择的参数 | `kurrent.yaml` |
 | 节点状态 | 机器身份（agent_id） | `<state>/storager/state/agent.id` |
 | 编排 | 容器名、镜像、挂载目标、端口映射、内部地址 | `docker-compose.yml` |
-| 运行时状态 | 部署注册窗口、会话、设备、Worker、盘、凭据、审计 | `<state>/control-plane/state/` |
+| 运行时状态 | 部署注册窗口、会话、设备、Worker、盘、凭据、审计、CA 密文 | `<state>/control-plane/state/` |
 | 一次性凭据 | bootstrap token、派生 token | `<state>/storager/bootstrap/` |
 | 首次部署交接 | 管理凭据交换（`request` → `ready` → `consumed`） | `<state>/control-plane/bootstrap/` |
 

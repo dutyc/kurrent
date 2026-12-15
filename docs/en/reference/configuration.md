@@ -256,6 +256,8 @@ Runtime settings such as the deployment enrollment window and TPM attestation en
 | Variable | Effect | Scope |
 | --- | --- | --- |
 | `KURRENT_CONFIG_FILE` | Host path of the declaration; the CLI injects it into compose, and in the container it overrides the process read path | Control plane and node; for test injection |
+| `KURRENT_CA_MASTER_KEY_FILE` | Host path of the CA master key; the CLI injects it into compose and mounts it read-only into the container; must be outside the state root | Control-plane deployments |
+| `KURRENT_CP_CA_MASTER_KEY_FILE` | In-container CA master-key path (default `/run/secrets/ca-master.key`) | Control-plane process |
 | `KURRENT_CP_INSECURE` | Development mode allowing all requests | Local development only, never production |
 | `KURRENT_CP_OPENAPI` | Enables the OpenAPI document endpoints | Off by default |
 | `KURRENT_CP_ALARM_WEBHOOK` | Alarm delivery URL | Optional |

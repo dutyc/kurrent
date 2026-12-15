@@ -54,23 +54,18 @@ def test_root_layout_uses_symlinked_active_files(tmp_path):
         assert roots[0]["algorithm"] == "rsa-3072"
 
 
-def test_legacy_directory_migrates_without_reissuing(tmp_path):
+def test_legacy_directory_without_root_state_is_rejected(tmp_path):
     pki.ensure_ca_set(tmp_path)
     nodes = tmp_path / "ca" / "nodes"
     cert_bytes = (nodes / "ca.crt").read_bytes()
-    key_bytes = (nodes / "ca.key").read_bytes()
     import shutil
     shutil.rmtree(nodes)
     nodes.mkdir(parents=True)
     (nodes / "ca.crt").write_bytes(cert_bytes)
-    (nodes / "ca.key").write_bytes(key_bytes)
-    (nodes / "ca.key").chmod(0o600)
+    (nodes / "ca.key").write_bytes(b"-----BEGIN PRIVATE KEY-----\nplaintext\n")
 
-    ca_set = pki.ensure_ca_set(tmp_path)
-    assert ca_set["nodes"][0].public_bytes(serialization.Encoding.PEM) == cert_bytes
-    assert (nodes / "ca.crt").is_symlink()
-    assert pki.ca_trust_pem(tmp_path, "nodes") == cert_bytes
-    assert yaml.safe_load((nodes / "roots.yml").read_text())["active"]
+    with pytest.raises(ValueError, match="legacy CA material"):
+        pki.ensure_ca_set(tmp_path)
 
 
 def test_rotate_routes_new_issuance_and_keeps_old_trusted(tmp_path):

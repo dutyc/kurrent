@@ -359,3 +359,71 @@ func TestShellQuotePath(t *testing.T) {
 
 // syscall 引用：属主检查依赖 Stat_t（避免平台差异时静默跳过）。
 var _ = syscall.Stat_t{}
+
+func TestEnsureMasterKeyGeneratesOnceAndValidates(t *testing.T) {
+	stateRoot := t.TempDir()
+	keyPath := filepath.Join(t.TempDir(), "config", "ca-master.key")
+	t.Setenv("KURRENT_CA_MASTER_KEY_FILE", keyPath)
+	q := DeployQuery{StateDir: stateRoot}
+	got, err := EnsureMasterKey(q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != keyPath {
+		t.Fatalf("key path = %q, want %q", got, keyPath)
+	}
+	data, err := os.ReadFile(keyPath)
+	if err != nil || len(data) != MasterKeyBytes {
+		t.Fatalf("key = %d bytes, %v; want %d", len(data), err, MasterKeyBytes)
+	}
+	fi, err := os.Stat(keyPath)
+	if err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("mode = %v, %v; want 0600", fi.Mode().Perm(), err)
+	}
+	if _, err := EnsureMasterKey(q); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := os.ReadFile(keyPath)
+	if string(after) != string(data) {
+		t.Fatal("existing master key must not be overwritten")
+	}
+	if err := os.Chmod(keyPath, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := EnsureMasterKey(q); err == nil || !strings.Contains(err.Error(), "insecure mode") {
+		t.Fatalf("err = %v, want insecure mode rejection", err)
+	}
+	if err := os.Chmod(keyPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := EnsureMasterKey(q); err == nil || !strings.Contains(err.Error(), "insecure mode") {
+		t.Fatalf("mode 0700 err = %v, want rejection", err)
+	}
+	if err := os.Chmod(keyPath, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keyPath, []byte("short"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := EnsureMasterKey(q); err == nil || !strings.Contains(err.Error(), "exactly 32 bytes") {
+		t.Fatalf("err = %v, want length rejection", err)
+	}
+}
+
+func TestEnsureMasterKeySystemModeAndPlacement(t *testing.T) {
+	keyPath := filepath.Join(t.TempDir(), "ca-master.key")
+	t.Setenv("KURRENT_CA_MASTER_KEY_FILE", keyPath)
+	if _, err := EnsureMasterKey(DeployQuery{StateDir: DefaultStateRoot}); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(keyPath)
+	if err != nil || fi.Mode().Perm() != 0o400 {
+		t.Fatalf("system key mode = %v, %v; want 0400", fi.Mode().Perm(), err)
+	}
+	stateRoot := t.TempDir()
+	inside := filepath.Join(stateRoot, "ca-master.key")
+	t.Setenv("KURRENT_CA_MASTER_KEY_FILE", inside)
+	if _, err := EnsureMasterKey(DeployQuery{StateDir: stateRoot}); err == nil || !strings.Contains(err.Error(), "outside the state root") {
+		t.Fatalf("err = %v, want placement rejection", err)
+	}
+}

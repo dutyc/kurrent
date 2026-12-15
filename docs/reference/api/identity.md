@@ -364,7 +364,7 @@ curl -s -X DELETE "$BASE_URL/pki/control/control-plane?reason=key_compromise" \
 
 ## CA 根轮换
 
-users / nodes / control 三类 CA 各自维护一个活动根与零到多个待下线根。新证书只由活动根签发；待下线根停止签发，但继续出现在信任包与 CRL 中，直到显式下线。根材料位于 `state/pki/ca/<kind>/roots/<root_id>/`，`ca.crt`、`ca.key` 是指向活动根的符号链接。
+users / nodes / control 三类 CA 各自维护一个活动根与零到多个待下线根。新证书只由活动根签发；待下线根停止签发，但继续出现在信任包与 CRL 中，直到显式下线。根材料位于 `state/pki/ca/<kind>/roots/<root_id>/`，`ca.crt`、`ca.key` 是指向活动根的符号链接；`ca.key` 为 AES-256-GCM 密文（0600，AAD 绑定 CA 类别与根 ID），由状态根之外的主密钥解密。
 
 | 端点 | 作用 |
 | --- | --- |

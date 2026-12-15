@@ -82,13 +82,13 @@ sudo kurrent config status
 
 - 预检 Docker/Compose v2、WebUI 构建产物、状态根与 `~/.kurrent` 的属主与可写性；
 - 构建校验镜像并全量校验声明，失败不写盘；
-- 在系统状态根 `/var/lib/kurrent`（root 0700）建立目录并种下 compose 挂载点，写入部署记录 `<state>/deployment.yaml` 为 `bootstrapping`；`--system` 同时把声明安装到 `/etc/kurrent/kurrent.yaml`；
+- 在系统状态根 `/var/lib/kurrent`（root 0700）建立目录并种下 compose 挂载点，写入部署记录 `<state>/deployment.yaml` 为 `bootstrapping`；`--system` 同时把声明安装到 `/etc/kurrent/kurrent.yaml`；幂等生成状态根之外的 CA 主密钥（系统部署 `/etc/kurrent/ca-master.key`，root 0400；实验部署 `~/.config/kurrent/ca-master.key`，0600；已存在时不覆盖，缺失则生成 32 字节随机值），并以 `KURRENT_CA_MASTER_KEY_FILE` 只读挂载到控制面；
 - 以固定项目名 `kurrent` 启动、重启控制面并等待 `/healthz`；启动失败回滚上一份声明并恢复运行；
 - 等待一次性凭据交换，校验后安装到 `~/.kurrent`，以安装副本完成 mTLS `GET /whoami` 自检；
 - 交换包消费后重启 dnsmasq 并核验其保持运行，部署记录转 `ready`；
 - 幂等：修改声明后重跑即生效；移动仓库后重跑按记录复用状态根并重建容器。
 
-`--config` 可指向其他声明文件，将其应用为控制面配置；`--state-dir` 指定状态根；`--system` 使用 `/var/lib/kurrent` 与 `/etc/kurrent`（要求 root）；`--adopt-state` 把仓库内旧状态迁移到状态根（先停旧编排、逐文件校验复制，成功后删除旧副本）。非 root 的实验部署必须显式给出 `--state-dir`，状态根位于家目录时还需 `--allow-home-state`。
+`--config` 可指向其他声明文件，将其应用为控制面配置；`--state-dir` 指定状态根；`--system` 使用 `/var/lib/kurrent` 与 `/etc/kurrent`（要求 root）；`--adopt-state` 把仓库内旧状态迁移到状态根（先停旧编排、逐文件校验复制，成功后删除旧副本）。非 root 的实验部署必须显式给出 `--state-dir`，状态根位于家目录时还需 `--allow-home-state`。CA 主密钥可用 `KURRENT_CA_MASTER_KEY_FILE` 覆盖，但必须位于状态根之外。`reset --purge` 删除状态根与用户凭据快照，不删除状态根之外的主密钥；确认不再需要状态备份后再手工删除主密钥。
 
 ## 节点加入
 
@@ -131,7 +131,7 @@ sudo kurrent host check --role control -o json --strict
 
 两种角色都检查公共 TCP 监听、Docker 守护进程 TCP 暴露与 `DOCKER-USER`/ufw，端口白名单按角色区分（control：22/53/67/69/80/443；storage：22/4840/4421）。
 
-- `control` 另查控制面容器暴露面、凭据权限与状态根（须在仓库外、0700、属主正确，且与部署记录一致）。
+- `control` 另查控制面容器暴露面、凭据权限、状态根（须在仓库外、0700、属主正确，且与部署记录一致）以及 CA 主密钥（存在、32 字节、权限 0400/0600、位于状态根之外）。
 - `storage` 另查 nvmet / nvmet-tcp 模块、configfs 与 `tlshd`。
 - `all` 取并集。
 
@@ -221,6 +221,8 @@ kurrent devices set-mac 00:0c:29:b9:8b:2d 00:0c:29:b9:8b:2e
 | `config validate` 失败 | 按报错修正声明；未知字段会被拒绝 |
 | `init` 报状态根属主不符 | 按提示执行 `sudo chown -R "$(id -u):$(id -g)" <路径>`，不要以 root 重跑 |
 | `init` 报旧布局状态 | 确认迁移后加 `--adopt-state` 重跑 |
+| `init` 报 CA 主密钥权限或长度不符 | 主密钥须为 32 字节且权限 0400/0600、位于状态根外；不要为已有状态根重新生成，按 `host check` 提示修复或从备份恢复 |
+| 控制面 `/healthz` 503 且日志报 CA 主密钥/CA 私钥错误 | 检查 `KURRENT_CA_MASTER_KEY_FILE` 与只读挂载；损坏或缺失的主密钥无法解密 CA 私钥，需从备份恢复主密钥，或重置状态根后重新 `kurrent init` |
 | `join` 停在宿主预检 | 先跑 `kurrent host check --role storage` 定位，再按提示执行 `host-prepare.sh` |
 | `join` 报缺少控制面信任锚 | 用 `--cp-ca` 提供控制面的 `server.crt`（见部署页分机步骤） |
 | token 无效或已过期 | 重新 `token create`；确认 `--agent-id` 与节点状态文件 `<state>/storager/state/agent.id` 一致 |

@@ -34,7 +34,7 @@ Kurrent 的安全边界由四组彼此独立的信任组成：
 - **平台基线验收**：独立 TPM 与 AMD fTPM 的 PCR 行为、签名固件的逐型号验收尚未完成。
 - **宿主 root 与控制面单点**：控制面或存储节点宿主 root 视为对应边界失守；控制面为单节点、文件状态，宿主故障需要备份恢复。
 - **物理访问**：清除 TPM 或更换主板会失去原 AK，设备退化为未注册设备，需要删除登记并在部署注册窗口内重新入池，原身份不复活。
-- **密钥静态加密**：DHHC-1、派生 PSK 与 CA 私钥在必要位置以明文存在（见数据面），磁盘与备份加密由部署方负责。
+- **密钥静态加密**：users / nodes / control / boot 四类 CA 私钥以 AES-256-GCM 密文保存在状态根内，主密钥位于状态根之外；DHHC-1、派生 PSK 与叶证书私钥仍以明文存在（见数据面），磁盘与备份加密由部署方负责。主密钥与运行中的控制面进程可解密 CA 私钥，宿主 root 与控制面进程被控仍属对应边界失守。
 
 ## 管理面
 
@@ -62,6 +62,7 @@ nginx 按证书 issuer 判定主体类：
 | 管理 token | 台账只存摘要；scope 收窄权限；TTL 与吊销 |
 | 会话 | Cookie 只含 jti/exp/epoch；身份以服务端台账为准；可逐个吊销与全部下线 |
 | 管理凭据交接 | 一次性交换目录：逐文件 SHA-256、目录 0700 / 文件 0600、属主对齐；CLI 自检通过才消费并删除副本，权威文件留在状态根 |
+| CA 私钥 | users / nodes / control / boot CA 私钥以 AES-256-GCM 信封保存在 `state/pki/ca`（0600，AAD 绑定 CA 类型与根 ID）；32 字节主密钥位于状态根之外，容器只读挂载到 `/run/secrets/ca-master.key` |
 
 读请求只需已认证，写请求需要 `admin` 组；会话写请求额外做同源校验。
 
@@ -117,15 +118,22 @@ PCR 基线覆盖固件、Secure Boot 策略与启动配置。升级固件、修�
 - PSK 在存储节点落入内核 `.nvme` keyring；`tlshd >= 1.5.0` 与进程 keyring 优先是避免旧钥遮蔽新钥的前提。
 - nvmet 后端缺少密钥或端口未就绪时，控制面不下发完整引导变量；非 nvmet 后端不投影 NVMe-oF 凭据。`menu.ipxe` 在缺少必要变量时直接失败，不拼接明文 URI。
 
-### 静态明文边界
+### 静态边界
 
-DHHC-1、派生 PSK 与 CA 私钥以明文形式存在于必要位置：
+CA 私钥在状态根内以密文保存：
+
+- users、nodes、control 三类 CA 的根私钥与 boot CA 私钥均为 `KURRENT-CA-KEY-V1` AES-256-GCM 信封，文件权限 0600；附加认证数据（AAD）绑定 `kurrent-ca-key:v1|<kind>|<root_id>` 或 `kurrent-ca-key:v1|boot`，替换到别的根或类别会导致认证失败。
+- 主密钥为 32 字节随机值，位于状态根之外：系统部署为 `/etc/kurrent/ca-master.key`（root 0400），实验部署为 `~/.config/kurrent/ca-master.key`（0600），可用 `KURRENT_CA_MASTER_KEY_FILE` 覆盖；compose 只读挂载到控制面的 `/run/secrets/ca-master.key`，容器内路径由 `KURRENT_CP_CA_MASTER_KEY_FILE` 指定。
+- 缺失、长度不符、权限过宽、密文损坏或主密钥不匹配时控制面不回退明文，`/healthz` 返回 503 并记录启动错误；明文 CA 私钥被拒绝，需要重置状态根后重新 `kurrent init`。
+- 主密钥需与状态根分开备份；丢失主密钥后无法解密状态备份中的 CA 私钥，重新生成 CA 会使既有证书与内嵌 boot CA 的签名固件失效。宿主 root 或运行中的控制面进程仍可读取主密钥并解密 CA 私钥，这是静态加密的边界。
+
+DHHC-1、派生 PSK 与叶证书私钥（包括 boot-server 叶证书、管理端/组件/client 叶私钥）仍以明文形式存在于必要位置：
 
 - 控制面状态文件（0600）；
 - Agent 缓存（0600）；
 - 存储节点 configfs 与内核 keyring。
 
-Kurrent 不在应用层再加密这些位置。部署方需要负责磁盘/备份加密、宿主 root 边界与物理安全。
+部署方需要负责这些位置的磁盘/备份加密、宿主 root 边界与物理安全。
 
 ## 接下来
 

@@ -39,6 +39,7 @@ from .fleet import routes_devices as devices
 from .fleet import routes_worker_disks as worker_disks
 from .fleet import routes_workers as workers
 from .pki import boot as boot_pki
+from .pki import keyvault as pki_keyvault
 from .pki import routes as certs
 from .pki import routes_enroll as enroll
 
@@ -139,9 +140,10 @@ except Exception as exc:
 
 # 启动时幂等生成组件 PKI：三分根（users/nodes/control）+ 控制面自身 client cert +
 # 管理凭据（admin 证书/admin.conf/会话密钥）——CLI 自动发现 admin.conf 走 443 mTLS。
-# 遗留单 CA 在原位提升为 nodes，存量组件证书继续有效；管理证书与 control 证书
-# 按 issuer 检测后重签。nginx 只读挂载 nginx/ca-bundle.pem（users + nodes）。
+# CA 私钥经主密钥加密落盘（解密失败记录启动错误并 healthz 503）；管理证书与
+# control 证书按 issuer 检测后重签。nginx 只读挂载 nginx/ca-bundle.pem（users + nodes）。
 try:
+    pki_keyvault.validate_master_key()
     ca_set = pki.ensure_ca_set(config.settings.pki_dir)
     users.ensure_admin(config.settings.admin_cn)
     pki.ensure_control_plane_client_cert(
@@ -169,6 +171,7 @@ try:
     utils.align_owner(config.settings.audit_db_file, ref=state_root)
 except Exception as exc:
     log.exception("pki: failed to ensure component PKI")
+    audit.alarm("pki_initialization_failed", detail=str(exc), route="startup")
     runtime_status.record_error("failed to initialize the component PKI", exc)
 
 # 首次部署的管理凭据交换：交换目录存在 request 时发布 admin.conf 副本与 ready
@@ -184,8 +187,11 @@ except Exception as exc:
 # 启动时幂等生成 Secure Boot 引导 PKI（boot CA 10 年 + 4443 叶证书 1 年）。
 # 与组件三分根完全分离；失败会让 4443 引导入口与 TPM 准入不可用，不影响 443 管理面。
 try:
+    pki_keyvault.validate_master_key()
     boot_pki.ensure_boot_pki(
         config.settings.pki_dir, config.settings.cert_dir, config.settings.cert_san,
     )
-except Exception:
+except Exception as exc:
     log.exception("boot-pki: failed to ensure Secure Boot PKI")
+    audit.alarm("boot_pki_initialization_failed", detail=str(exc), route="startup")
+    runtime_status.record_error("failed to initialize the Secure Boot PKI", exc)

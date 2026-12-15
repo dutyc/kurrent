@@ -424,3 +424,60 @@ func TestParseExecStartPath(t *testing.T) {
 		t.Fatalf("empty output should yield an empty path: %q", got)
 	}
 }
+
+func TestMasterKeyChecks(t *testing.T) {
+	root := t.TempDir()
+	stateRoot := filepath.Join(root, "state")
+	stateDir := filepath.Join(stateRoot, "control-plane", "state")
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(root, "ca-master.key")
+	env := HostEnv{
+		ControlStateDir: stateDir,
+		StateRoot:       stateRoot,
+		MasterKeyFile:   keyPath,
+		lookPath:        fakeTools(),
+		output:          fakeCommands(map[string]string{}),
+		uid:             func() int { return 1000 },
+	}
+	report := RunHostChecks(env, root, RoleControl)
+	if got := statusOf(report, "control.ca-master-key"); got != checkFail {
+		t.Errorf("missing key = %s, want fail", got)
+	}
+	if err := os.WriteFile(keyPath, make([]byte, 32), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	report = RunHostChecks(env, root, RoleControl)
+	if got := statusOf(report, "control.ca-master-key"); got != checkFail {
+		t.Errorf("loose mode = %s, want fail", got)
+	}
+	if err := os.Chmod(keyPath, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keyPath, make([]byte, 31), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	report = RunHostChecks(env, root, RoleControl)
+	if got := statusOf(report, "control.ca-master-key"); got != checkFail {
+		t.Errorf("short key = %s, want fail", got)
+	}
+	if err := os.WriteFile(keyPath, make([]byte, 32), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	report = RunHostChecks(env, root, RoleControl)
+	if got := statusOf(report, "control.ca-master-key"); got != checkOK {
+		t.Errorf("valid key = %s, want ok", got)
+	}
+	if got := statusOf(report, "control.ca-master-key-placement"); got != checkOK {
+		t.Errorf("outside placement = %s, want ok", got)
+	}
+	env.MasterKeyFile = filepath.Join(stateRoot, "ca-master.key")
+	if err := os.WriteFile(env.MasterKeyFile, make([]byte, 32), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	report = RunHostChecks(env, root, RoleControl)
+	if got := statusOf(report, "control.ca-master-key-placement"); got != checkFail {
+		t.Errorf("inside placement = %s, want fail", got)
+	}
+}

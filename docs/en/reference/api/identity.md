@@ -392,7 +392,7 @@ curl -s -X DELETE "$BASE_URL/pki/control/control-plane?reason=key_compromise" \
 
 ## CA root rotation
 
-Each of the users, nodes, and control CAs keeps one active root and zero or more retiring roots. New certificates are issued only by the active root; a retiring root stops issuing but remains in trust bundles and CRLs until it is explicitly decommissioned. Root material lives under `state/pki/ca/<kind>/roots/<root_id>/`; `ca.crt` and `ca.key` are symlinks to the active root.
+Each of the users, nodes, and control CAs keeps one active root and zero or more retiring roots. New certificates are issued only by the active root; a retiring root stops issuing but remains in trust bundles and CRLs until it is explicitly decommissioned. Root material lives under `state/pki/ca/<kind>/roots/<root_id>/`; `ca.crt` and `ca.key` are symlinks to the active root; `ca.key` is AES-256-GCM ciphertext (0600, AAD bound to CA kind and root ID) decrypted by the master key outside the state root.
 
 | Endpoint | Effect |
 | --- | --- |

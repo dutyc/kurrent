@@ -18,9 +18,9 @@ nginx trusts only the users + nodes bundle and derives the principal class from 
 
 ### CA root rotation
 
-Each CA keeps one active root and zero or more retiring roots. The active root issues new certificates; retiring roots stop issuing but remain in trust bundles and CRLs, so already-issued certificates keep working. Rotation, switching back to an older root, and decommissioning are explicit management operations recorded in the audit log; decommissioning is rejected while unexpired leaf certificates remain. Root material lives under `state/pki/ca/<kind>/roots/<root_id>/`, with `ca.crt` and `ca.key` as symlinks to the active root.
+Each CA keeps one active root and zero or more retiring roots. The active root issues new certificates; retiring roots stop issuing but remain in trust bundles and CRLs, so already-issued certificates keep working. Rotation, switching back to an older root, and decommissioning are explicit management operations recorded in the audit log; decommissioning is rejected while unexpired leaf certificates remain. Root material lives under `state/pki/ca/<kind>/roots/<root_id>/`, with `ca.crt` and `ca.key` symlinks to the active root; `ca.key` is AES-256-GCM ciphertext (AAD bound to CA kind and root ID) decrypted by the master key outside the state root (`/etc/kurrent/ca-master.key` for system deployments, `~/.config/kurrent/ca-master.key` for lab deployments), and the boot CA key uses the same envelope.
 
-CRLs are generated per root and concatenated for distribution; revocation entries go to the CRL of their issuing root. Components obtain the latest trust bundles and CRLs through `/enroll/crl` within 60 seconds by default. When the set of trusted roots changes, the component re-executes itself to rebuild its inbound TLS context (a brief management-plane interruption); nginx reloads after a root state change.
+CRLs are generated per root and concatenated for distribution; revocation entries go to the CRL of their issuing root; signing a CRL decrypts the matching root key. Components obtain the latest trust bundles and CRLs through `/enroll/crl` within 60 seconds by default. When the set of trusted roots changes, the component re-executes itself to rebuild its inbound TLS context (a brief management-plane interruption); nginx reloads after a root state change.
 
 ## User Certificates
 

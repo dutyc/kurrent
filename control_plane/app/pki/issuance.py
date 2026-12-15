@@ -13,8 +13,8 @@ import os
 import secrets
 import yaml
 from .common import CA_FILENAME, CA_KEY_FILENAME, COMPONENT_PREFIX, USER_CN_PATTERN
-from .ca import active_root_id, issuer_root_id
-from .common import _align_owner, _chown_like, _load_cert, _load_key, _write_private, ca_dir
+from .ca import active_root_id, issuer_root_id, load_ca_key
+from .common import _align_owner, _chown_like, _load_cert, _write_private, ca_dir
 from . import profile as crypto_profile
 from .registries import register_component_cert, register_control_cert, register_user_cert
 from .signing import _build_csr, _csr_cn, _parse_csr, _sign_csr
@@ -44,7 +44,7 @@ def issue_user_cert(pki_dir: Path, cn: str, csr_pem: bytes, days: int | None = N
     if _csr_cn(parsed) != cn:
         raise ValueError(f"csr cn mismatch: expect {cn}")
     ca_cert = _load_cert(ca_dir(pki_dir, "users") / CA_FILENAME)
-    ca_key = _load_key(ca_dir(pki_dir, "users") / CA_KEY_FILENAME)
+    ca_key = load_ca_key(pki_dir, "users")
     cert_pem = _sign_csr(ca_cert, ca_key, csr_pem, "clientAuth", [], days, subject_cn=cn)
     cert = x509.load_pem_x509_certificate(cert_pem)
     serial = format(cert.serial_number, "x")

@@ -24,7 +24,7 @@ Controller 是管理中枢，决定谁能启动、启动哪块盘、盘放在哪
 - 80 端口只做一件事：把 HTTP 请求重定向到 HTTPS。
 - dnsmasq 以 host 网络模式运行，提供 DHCP、TFTP 与引导文件分发，是设备开机后最先接触到的服务。
 
-控制面台账、会话、用户与审计持久化在仓库外状态根下的 `control-plane/state/kurrent.db`（SQLite，WAL、0600）；密钥材料与 `control-plane/dnsmasq/` 等派生文件仍在磁盘。系统状态根为 `/var/lib/kurrent`。控制面声明是唯一的权威输入，`dnsmasq.conf` 等派生文件在启动时按声明渲染，不手工维护。
+控制面台账、会话、用户与审计持久化在仓库外状态根下的 `control-plane/state/kurrent.db`（SQLite，WAL、0600）；CA 私钥以 AES-256-GCM 密文保存在状态根内，由状态根之外的主密钥解密；`control-plane/dnsmasq/` 等派生文件仍在磁盘。系统状态根为 `/var/lib/kurrent`，系统主密钥为 `/etc/kurrent/ca-master.key`（root 0400）。控制面声明是唯一的权威输入，`dnsmasq.conf` 等派生文件在启动时按声明渲染，不手工维护。
 
 WebUI 与 CLI 都只是 REST API 的客户端，不直接读写状态文件；状态位置与代码仓库解耦，移动仓库不影响运行中的系统。
 
@@ -137,14 +137,14 @@ NQN（NVMe Qualified Name）是 NVMe 子系统的全局唯一名称，系统盘�
 
 信任材料同样位于状态根：
 
-- 三个根 CA（users、nodes、control）分别签发人员、组件与控制面证书。
+- 三个根 CA（users、nodes、control）分别签发人员、组件与控制面证书；四类 CA 私钥（含 boot CA）均为 AES-256-GCM 密文，主密钥位于状态根之外，丢失后无法解密 CA 私钥。
 - 服务器证书与 CRL 供 nginx 使用；引导链的信任锚是构建时内嵌在固件里的引导 CA。
 - 节点侧的身份、引导凭据、组件证书与日志位于 `<state>/storager`。
 - 首次部署的管理凭据经 `<state>/control-plane/bootstrap` 一次性交换交给部署用户，交换包消费后即删除；权威凭据 `admin.conf` 始终留在控制面状态目录。
 
 派生物从权威单向生成：dnsmasq 配置由网络声明渲染，引导菜单与默认盘由控制面投影，WebUI 与引导脚本来自仓库构建。修改权威后派生物随之更新，反向修改派生物不会生效。
 
-系统当前没有数据库，控制面为单节点纯文件存储。状态备份、文件权限与单机故障边界由部署方承担。状态外置之后，移动代码 checkout 不再影响台账与引导身份。
+控制面为单节点状态存储：台账、会话与审计在 SQLite，CA 私钥为状态根内的密文信封，主密钥位于状态根之外。状态备份、文件权限与单机故障边界由部署方承担。状态外置之后，移动代码 checkout 不再影响台账与引导身份。
 
 ## 端口
 
@@ -188,7 +188,7 @@ NQN（NVMe Qualified Name）是 NVMe 子系统的全局唯一名称，系统盘�
 | nginx 停止 | 管理面与引导链 HTTPS 不可用；数据面不受影响 |
 | dnsmasq 停止 | 新设备无法 DHCP/TFTP 引导；已运行系统不受影响 |
 | 单个存储节点停止 | 该节点上的盘无法启动或 I/O 中断；其他节点不受影响 |
-| 控制面宿主损坏 | 需要从备份恢复；丢失 PKI/证书会导致组件重新 enroll、设备重新信任 |
+| 控制面宿主损坏 | 需要从状态根与主密钥备份恢复；丢失 PKI/证书会导致组件重新 enroll、设备重新信任，丢失主密钥无法解密 CA 私钥 |
 | 设备损坏 | 换绑到新设备；系统盘与 Worker 身份保留 |
 
 ## 协议演进

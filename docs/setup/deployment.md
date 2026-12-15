@@ -100,14 +100,14 @@ sudo kurrent config validate && sudo kurrent config show
 
 ### 1.2 启动
 
-WebUI 需要先构建出静态产物，再由 `kurrent init --system` 一并拉起；系统部署同时把仓库内声明安装到 `/etc/kurrent/kurrent.yaml`：
+WebUI 需要先构建出静态产物，再由 `kurrent init --system` 一并拉起；系统部署同时把仓库内声明安装到 `/etc/kurrent/kurrent.yaml`，并在状态根之外幂等生成 CA 主密钥 `/etc/kurrent/ca-master.key`（root 0400，只读挂载到控制面的 `/run/secrets/ca-master.key`）。实验部署的主密钥位于 `~/.config/kurrent/ca-master.key`（0600）。主密钥需与状态根分开备份，丢失后状态根内的 CA 私钥无法解密，已有 CA 与内嵌 boot CA 的签名固件都需要重建。
 
 ```bash
 (cd webui/app && npm ci && npm run build && test -f dist/index.html)
 sudo kurrent init --system
 ```
 
-启动失败会自动回滚到上一份声明；凭据交换失败时重跑即可续做。完整流程见[CLI 参考](../reference/cli.md#控制面初始化)。
+启动失败会自动回滚到上一份声明；凭据交换失败时重跑即可续做。完整流程见[CLI 参考](../reference/cli.md#控制面初始化)。状态根重置或更换后重新生成 CA 会改变 boot CA，需要按第 3 步重新构建并部署内嵌新 boot CA 的签名固件。
 
 ### 1.3 验证
 
@@ -316,8 +316,8 @@ DHCP → iPXE → /boot-vars → NVMe/TCP TLS 1.3 → GRUB → 内核 → initra
 | --- | --- |
 | 网络与交换 | PXE 网段独立，控制面是唯一 DHCP/TFTP 提供者；TFTP 根只挂首跳固件（`snponly.efi` / `ipxe.efi`）与 `boot.ipxe`；交换机启用 DHCP snooping、DAI、RA guard 与端口安全 |
 | 对外端口 | 控制面 22、53/67/69、80/443/4443（4443 仅引导网段）；存储节点 4840/4421 |
-| 宿主基线 | `sudo kurrent host check --strict` 无 FAIL、无 SKIP；CA 私钥、`admin.conf`、凭据与审计文件为 600 |
+| 宿主基线 | `sudo kurrent host check --strict` 无 FAIL、无 SKIP；CA 密文、`admin.conf`、凭据与审计文件为 600；CA 主密钥位于状态根之外、权限 0400/0600 且长度为 32 字节 |
 | 注册与证明 | 部署注册窗口按需开启并设额度，用后关闭；TPM 证明默认开启；无 TPM 设备不入池 |
 | Secure Boot 与产物 | 目标机 `db` 预置站点签名证书与 Microsoft UEFI CA；产物来自 `build-sb.sh` 签名构建，`/boot-assets` 的 `secureboot.status` 为 `ok` |
 | 证书与审计 | 人员证书按需签发、离职或泄露立即吊销；定期检查 CRL、凭据推送与审计告警 |
-| 备份与固件 | 备份加密并验证恢复；固件产物校验 `SHA256SUMS` |
+| 备份与固件 | 状态根与 CA 主密钥分别加密备份并验证恢复；丢失主密钥无法解密 CA 私钥；固件产物校验 `SHA256SUMS` |

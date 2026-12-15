@@ -335,6 +335,24 @@ func (q DeployQuery) ConfigFile() string {
 	return filepath.Join(q.RepoRoot, "control_plane", "kurrent.yaml")
 }
 
+// MasterKeyFile CA 主密钥路径：KURRENT_CA_MASTER_KEY_FILE 覆盖；系统部署用
+// /etc/kurrent，其他状态根用 ~/.config/kurrent，均位于状态根之外。
+func (q DeployQuery) MasterKeyFile() string {
+	if p := strings.TrimSpace(os.Getenv("KURRENT_CA_MASTER_KEY_FILE")); p != "" {
+		if abs, err := filepath.Abs(p); err == nil {
+			return abs
+		}
+		return p
+	}
+	if filepath.Clean(q.StateDir) == filepath.Clean(DefaultStateRoot) {
+		return filepath.Join(SystemConfigDir, "ca-master.key")
+	}
+	if home := fsx.UserHomeDir(); home != "" {
+		return filepath.Join(home, ".config", "kurrent", "ca-master.key")
+	}
+	return ""
+}
+
 // ResolveDeployment 解析状态根、部署记录与仓库根：
 //   - 状态根：--state-dir ＞ KURRENT_STATE_DIR ＞ /var/lib/kurrent（仅 root）；
 //   - 记录：<state>/deployment.yaml（其 stateDir 必须与状态根一致）；
@@ -382,6 +400,7 @@ func (q DeployQuery) ComposeEnv() []string {
 	return []string{
 		"KURRENT_STATE_DIR=" + q.StateDir,
 		"KURRENT_CONFIG_FILE=" + q.ConfigFile(),
+		"KURRENT_CA_MASTER_KEY_FILE=" + q.MasterKeyFile(),
 		"KURRENT_HTTPS_PORT=" + httpsPort,
 	}
 }

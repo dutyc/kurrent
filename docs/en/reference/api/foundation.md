@@ -26,7 +26,9 @@ Replace with the actual address if you expose it on a different port or domain.
 
 The control plane does **not** parse a `.env` file; it reads container environment
 variables via `os.getenv(...)`. The root `docker-compose.yml` injects
-`TZ`, `KURRENT_HTTPS_PORT` and `KURRENT_BOOT_HTTPS_PORT`; add any extra switch you need (for example the development-mode
+`TZ`, `KURRENT_HTTPS_PORT` and `KURRENT_BOOT_HTTPS_PORT`, mounts
+`KURRENT_CA_MASTER_KEY_FILE` read-only at `/run/secrets/ca-master.key`, and sets
+`KURRENT_CP_CA_MASTER_KEY_FILE=/run/secrets/ca-master.key` in the container; add any extra switch you need (for example the development-mode
 `KURRENT_CP_INSECURE=1`, local only, never in production) to that service's
 `environment:` block, or pass it with `docker compose --env-file`.
 
@@ -46,7 +48,8 @@ The Control Plane keeps business ledgers in `state/kurrent.db` (0600) and authen
 | `state/kurrent.db` → `users` | Management-plane user→group map (CN → groups; admin entry bootstrapped on first start, then groups resolve by cert CN) |
 | `state/kurrent.db` → `sessions` | Server-side session registry (key = `sha256(jti)`; deleting an entry invalidates it, `epoch` invalidates all) |
 | `state/audit.db` → `auth_audit` | Authentication/authorization/credential audit and alarms (see [Authentication](./auth.md); dedicated SQLite with a batched writer thread) |
-| `state/pki/ca/{users,nodes,control}/` | Three separate root CAs (users=humans, nodes=node components, control=control-plane clients; active and retiring roots live under `roots/`) |
+| `state/pki/ca/{users,nodes,control}/` | Three separate root CAs (users=humans, nodes=node components, control=control-plane clients; active and retiring roots live under `roots/`); `ca.key` is AES-256-GCM ciphertext (0600) |
+| `state/pki/ca/boot/` | Secure Boot boot CA certificate and `ca.key` (private key also AES-256-GCM ciphertext, 0600) |
 | `state/pki/users/issued.yml` | users-domain certificate registry (by serial; includes revocation time and reason) |
 | `state/pki/components/issued.yml` | nodes-domain component certificate registry (agent / nvmet-host, written at issuance; includes revocation time and reason) |
 | `state/pki/control/issued.yml` | control-domain certificate registry (control-plane clients, written at issuance; includes revocation time and reason) |
@@ -60,6 +63,7 @@ The Control Plane keeps business ledgers in `state/kurrent.db` (0600) and authen
 Notes:
 
 - The deployment record `<state>/deployment.yaml` (0600) pins the project names, repository root and state root; it lives outside the container and is read-only through `kurrent deployment show`;
+- CA key ciphertext is decrypted by the 32-byte master key outside the state root: `/etc/kurrent/ca-master.key` (root 0400) for system deployments, `~/.config/kurrent/ca-master.key` (0600) for lab deployments, overridable with `KURRENT_CA_MASTER_KEY_FILE`; back up the master key separately — a missing or wrong key, or tampered ciphertext, fails startup without plaintext fallback;
 - the `workers` table in `state/kurrent.db` does **not** store MAC addresses — MAC addresses and bindings live in the device ledger, and the Worker side only holds a projection.
 - The Compose file mounts the whole `dnsmasq/` directory into the control-plane container (which also writes `dnsmasq.conf` there).
 - `dhcp-hosts.conf` is written by **truncating in place** (preserving the inode) rather than via an atomic replace: the file is bind-mounted into the dnsmasq container at file level, so replacing the inode would leave the container reading the old file.
@@ -81,7 +85,7 @@ artifact is out of sync; it does not change binding authority.
 
 ### Description
 
-Health check endpoint. Does not change any state and requires no authentication. When a startup-derived artifact (`dnsmasq.conf`, server certificate, component PKI) fails it returns `503 {"status":"degraded"}` — `kurrent init` uses this to roll back the declaration; error details are only returned by the authenticated `GET /config`.
+Health check endpoint. Does not change any state and requires no authentication. When a startup-derived artifact (`dnsmasq.conf`, server certificate, component PKI, CA master-key validation or CA key decryption) fails it returns `503 {"status":"degraded"}` — `kurrent init` uses this to roll back the declaration; error details are only returned by the authenticated `GET /config`.
 
 ### curl
 

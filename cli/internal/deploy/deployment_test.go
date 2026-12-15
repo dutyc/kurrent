@@ -363,8 +363,34 @@ func TestComposeEnvDefaults(t *testing.T) {
 	}
 	env := q.ComposeEnv()
 	if !containsKV(env, "KURRENT_STATE_DIR=/srv/state") || !containsKV(env, "KURRENT_HTTPS_PORT=443") ||
-		!containsKV(env, "KURRENT_CONFIG_FILE="+filepath.Join(repo, "control_plane", "kurrent.yaml")) {
+		!containsKV(env, "KURRENT_CONFIG_FILE="+filepath.Join(repo, "control_plane", "kurrent.yaml")) ||
+		!containsKV(env, "KURRENT_CA_MASTER_KEY_FILE="+q.MasterKeyFile()) {
 		t.Fatalf("env = %v", env)
+	}
+}
+
+func TestMasterKeyFileFollowsStateRoot(t *testing.T) {
+	home := t.TempDir()
+	oldHome := fsx.UserHomeDir
+	fsx.UserHomeDir = func() string { return home }
+	t.Cleanup(func() { fsx.UserHomeDir = oldHome })
+	t.Setenv("KURRENT_CA_MASTER_KEY_FILE", "")
+
+	system := DeployQuery{RepoRoot: "/repo", StateDir: DefaultStateRoot}
+	if got, want := system.MasterKeyFile(), filepath.Join(SystemConfigDir, "ca-master.key"); got != want {
+		t.Fatalf("system key = %q, want %q", got, want)
+	}
+	lab := DeployQuery{RepoRoot: "/repo", StateDir: filepath.Join(home, "state")}
+	if got, want := lab.MasterKeyFile(), filepath.Join(home, ".config", "kurrent", "ca-master.key"); got != want {
+		t.Fatalf("lab key = %q, want %q", got, want)
+	}
+	override := filepath.Join(t.TempDir(), "custom.key")
+	t.Setenv("KURRENT_CA_MASTER_KEY_FILE", override)
+	if got := lab.MasterKeyFile(); got != override {
+		t.Fatalf("override key = %q, want %q", got, override)
+	}
+	if got := system.MasterKeyFile(); got != override {
+		t.Fatalf("system override key = %q, want %q", got, override)
 	}
 }
 
