@@ -39,7 +39,7 @@ also require `Origin` to match `Host`. Boot-chain endpoints (`/boot-vars`,
 `anonymous` (Bearer bootstrap token) and `automation`; `POST /enroll/renew` accepts
 `component` only.
 
-**Audit**: every request appends one event to the `auth_audit` table in `state/kurrent.db` (`event` /
+**Audit**: every request appends one event to the `auth_audit` table in `state/audit.db` (dedicated audit database, batched writer thread) (`event` /
 `principal_class` / `principal` / `issuer` / `serial` / `fingerprint_sha256` / `route` /
 `decision` / `reason` / `request_id` / `client_ip`), and the response carries
 `X-Request-Id`; secrets, token plaintext, private keys and PSKs are never recorded. If the

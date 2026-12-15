@@ -32,7 +32,7 @@ variables via `os.getenv(...)`. The root `docker-compose.yml` injects
 
 ## State and Configuration Files
 
-The Control Plane keeps its ledgers in one SQLite database (`state/kurrent.db`, 0600); key material and derived files stay on disk (container paths; host counterparts are `control-plane/{state,dnsmasq,bootstrap}/` under the state root, which is `/var/lib/kurrent` and can be overridden with `KURRENT_STATE_DIR`):
+The Control Plane keeps business ledgers in `state/kurrent.db` (0600) and authentication audit in a separate `state/audit.db` (0600); key material and derived files stay on disk (container paths; host counterparts are `control-plane/{state,dnsmasq,bootstrap}/` under the state root, which is `/var/lib/kurrent` and can be overridden with `KURRENT_STATE_DIR`):
 
 | Storage | Meaning |
 |---|---|
@@ -45,7 +45,7 @@ The Control Plane keeps its ledgers in one SQLite database (`state/kurrent.db`, 
 | `state/kurrent.db` → `kv_settings` | Runtime settings (deployment enrollment window, enforcement switch) |
 | `state/kurrent.db` → `users` | Management-plane user→group map (CN → groups; admin entry bootstrapped on first start, then groups resolve by cert CN) |
 | `state/kurrent.db` → `sessions` | Server-side session registry (key = `sha256(jti)`; deleting an entry invalidates it, `epoch` invalidates all) |
-| `state/kurrent.db` → `auth_audit` | Authentication/authorization/credential audit and alarms (see [Authentication](./auth.md); separate from the `operations` table) |
+| `state/audit.db` → `auth_audit` | Authentication/authorization/credential audit and alarms (see [Authentication](./auth.md); dedicated SQLite with a batched writer thread) |
 | `state/pki/ca/{users,nodes,control}/` | Three separate root CAs (users=humans, nodes=node components, control=control-plane clients; active and retiring roots live under `roots/`) |
 | `state/pki/users/issued.yml` | users-domain certificate registry (by serial; includes revocation time and reason) |
 | `state/pki/components/issued.yml` | nodes-domain component certificate registry (agent / nvmet-host, written at issuance; includes revocation time and reason) |

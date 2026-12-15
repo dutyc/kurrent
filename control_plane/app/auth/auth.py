@@ -31,7 +31,9 @@ from .. import pki
 from . import sessions
 from ..storage.operations import current_actor
 from . import users
+from ..core import ratelimit
 from ..core.config import ADMIN_GROUP, CLIENT_CERT_DN_HEADER, CLIENT_CLASS_HEADER, settings
+from . import audit
 
 log = logging.getLogger("control-plane")
 
@@ -265,6 +267,15 @@ async def authenticate(request: Request, response: Response) -> Identity:
         _check_origin(request)
     request.state.identity = ident
     current_actor.set(ident.name)
+    wait = ratelimit.check("management", f"{ident.principal_class}:{ident.name}")
+    if wait is not None:
+        request.state.skip_audit = True
+        if ratelimit.check("management_alarm", f"{ident.principal_class}:{ident.name}") is None:
+            audit.alarm("management_rate_limited",
+                        detail="authenticated management requests rate limited",
+                        route=request.url.path, principal=ident.name)
+        raise HTTPException(status_code=429, detail="too many requests",
+                            headers={"Retry-After": str(int(wait))})
     if ident.method == "session":
         _refresh_session(request, response)
     return ident

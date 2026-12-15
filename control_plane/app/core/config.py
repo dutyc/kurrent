@@ -32,7 +32,8 @@ DEFAULT_CONTROL_PLANE_COMPONENT = "control-plane"       # 控制面自身 client
 DEFAULT_ADMIN_CONF = "/app/state/admin.conf"               # 管理凭据文件（kurrent 原生扁平 YAML，CLI 自动发现；证书路径为相对引用）
 DEFAULT_BOOTSTRAP_DIR = "/app/bootstrap"                    # 一次性管理凭据交换目录（kurrent init 写 request，控制面发布副本）
 DEFAULT_SESSION_KEY_FILE = "/app/state/session.key"        # 会话签名密钥（运行时秘密，0600）
-DEFAULT_DB_FILE = "/app/state/kurrent.db"                  # 控制面状态库（台账/会话/审计；0600）
+DEFAULT_DB_FILE = "/app/state/kurrent.db"                  # 控制面状态库（台账/会话；0600）
+DEFAULT_AUDIT_DB_FILE = "/app/state/audit.db"             # 认证审计独立库（0600；不与业务台账争写锁）
 
 # ── 协议契约/安全边界（代码层常量，不收敛 yml）──
 # 注册窗口 TTL 下限（分钟）：窗口只在部署期短开，不可配置为永久
@@ -72,6 +73,7 @@ _PATH_FIELDS = {
     "bootstrap_dir": "DEFAULT_BOOTSTRAP_DIR",
     "session_key_file": "DEFAULT_SESSION_KEY_FILE",
     "db_file": "DEFAULT_DB_FILE",
+    "audit_db_file": "DEFAULT_AUDIT_DB_FILE",
 }
 _STR_FIELDS = {
     "control_plane_component": "DEFAULT_CONTROL_PLANE_COMPONENT",

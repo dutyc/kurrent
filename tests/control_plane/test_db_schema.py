@@ -26,7 +26,8 @@ def test_initialize_is_idempotent_and_0600():
     finally:
         conn.close()
     assert {"workers", "devices", "agents", "credentials", "credential_pushes",
-            "sessions", "users", "operations", "auth_audit", "kv_settings"} <= tables
+            "sessions", "users", "operations", "kv_settings"} <= tables
+    assert "auth_audit" not in tables
 
 
 def test_worker_delete_unbinds_device_and_cascades_credentials():
@@ -62,3 +63,17 @@ def test_master_tag_cascades_with_agent():
     masters.save({"a1b2c3d4e5f6": {"ubuntu": {"os": "ubuntu", "os_version": "24.04"}}})
     agents.delete("a1b2c3d4e5f6")
     assert masters.load().get("a1b2c3d4e5f6", {}) == {}
+
+
+def test_audit_db_initialized_0600_with_auth_audit():
+    from control_plane.app.storage import audit as audit_store
+
+    audit_store.initialize()
+    path = Path(settings.audit_db_file)
+    assert oct(path.stat().st_mode & 0o777) == "0o600"
+    conn = sqlite3.connect(path)
+    try:
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    finally:
+        conn.close()
+    assert "auth_audit" in tables

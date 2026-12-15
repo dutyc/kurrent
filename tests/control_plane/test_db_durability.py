@@ -18,7 +18,7 @@ import control_plane.app.core.config as cfg
 cfg.DEFAULT_DB_FILE = sys.argv[1]
 from control_plane.app.storage import db
 db.initialize()
-conn = db._connect(db.db_path())
+conn = db.connect(db.db_path())
 conn.execute("BEGIN IMMEDIATE")
 conn.execute(
     "INSERT INTO operations(ts, op, status, payload) VALUES ('t', 'crash.op', 'ok', '{{}}')"

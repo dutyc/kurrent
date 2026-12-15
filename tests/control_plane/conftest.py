@@ -14,6 +14,7 @@ from control_plane.app.auth import users as auth_users
 from control_plane.app.core import ratelimit
 from control_plane.app.trust import trust as trust_mod
 from control_plane.app.core.config import settings
+from control_plane.app.storage import audit as audit_store
 from control_plane.app.storage import db as storage_db
 from control_plane.app.main import app
 
@@ -34,9 +35,13 @@ MAC_D = "00:11:22:33:44:88"
 def client():
     """TestClient：每个用例前重建状态库 + 清空 dnsmasq 投影与挑战 nonce，保证用例互不污染。"""
     db = settings.db_file
-    for f in (db, Path(f"{db}-wal"), Path(f"{db}-shm")):
+    audit_db = settings.audit_db_file
+    audit_store.reset()
+    for f in (db, Path(f"{db}-wal"), Path(f"{db}-shm"),
+              audit_db, Path(f"{audit_db}-wal"), Path(f"{audit_db}-shm")):
         f.unlink(missing_ok=True)
     storage_db.initialize()
+    audit_store.initialize()
     auth_users.ensure_admin(settings.admin_cn)
     settings.dnsmasq_hosts_file.unlink(missing_ok=True)
     trust_mod._nonce_store.clear()

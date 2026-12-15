@@ -10,6 +10,7 @@ import uuid
 
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import audit
@@ -43,11 +44,17 @@ def install(app) -> None:
 
         response = await call_next(request)
         status = response.status_code
-        decision = "deny" if status in (401, 403) else "allow"
-        reason = getattr(request.state, "auth_error", "") if decision == "deny" else ""
         ident = getattr(request.state, "identity", None)
         cls = ident.principal_class if ident else principal_class(request)
         client_ip = client_source(request)
+        audit_fields = dict(getattr(request.state, "audit_fields", {}) or {})
+        decision = audit_fields.pop(
+            "decision", "deny" if status in (401, 403) else "allow")
+        reason = (
+            audit_fields.pop("reason", "")
+            or getattr(request.state, "audit_reason", "")
+            or (getattr(request.state, "auth_error", "") if decision == "deny" else "")
+        )
 
         # 被限速拒绝的请求不逐条落库：否则匿名喷洒仍按请求数压审计写锁。
         if getattr(request.state, "skip_audit", False):
@@ -89,15 +96,21 @@ def install(app) -> None:
             issuer = audit.issuer_name(cert_issuer)
             serial, fingerprint = cert_serial, cert_fp
 
-        event = "credential" if path.startswith("/enroll") else (
-            "authz" if status == 403 else "authn")
+        event = (
+            audit_fields.pop("event", "")
+            or getattr(request.state, "audit_event", "")
+            or ("credential" if path.startswith("/enroll") else (
+                "authz" if status == 403 else "authn"))
+        )
+        emit_fields = dict(
+            principal_class=cls, principal=principal, issuer=issuer,
+            serial=serial, fingerprint_sha256=fingerprint,
+            route=f"{request.method} {path}", decision=decision, reason=reason,
+            request_id=request_id, client_ip=client_ip,
+        )
+        emit_fields.update(audit_fields)
         try:
-            audit.emit(
-                event, principal_class=cls, principal=principal, issuer=issuer,
-                serial=serial, fingerprint_sha256=fingerprint,
-                route=f"{request.method} {path}", decision=decision, reason=reason,
-                request_id=request_id, client_ip=client_ip,
-            )
+            await run_in_threadpool(audit.emit, event, **emit_fields)
         except Exception:
             log.exception("audit write failed; rejecting %s %s", request.method, path)
             audit.alarm("audit_write_failure", detail=f"{request.method} {path}",

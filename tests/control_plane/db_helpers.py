@@ -8,13 +8,17 @@ from control_plane.app.storage import credentials as credentials_repo
 from control_plane.app.storage import pushes as pushes_repo
 
 
-def query(sql: str) -> list[dict]:
-    conn = sqlite3.connect(settings.db_file)
+def query(sql: str, *, db_path: str | None = None) -> list[dict]:
+    conn = sqlite3.connect(db_path or settings.db_file)
     conn.row_factory = sqlite3.Row
     try:
         return [dict(row) for row in conn.execute(sql)]
     finally:
         conn.close()
+
+
+def audit_query(sql: str) -> list[dict]:
+    return query(sql, db_path=str(settings.audit_db_file))
 
 
 def operations_text() -> str:
@@ -46,7 +50,7 @@ def pushes_doc() -> dict:
 def audit_text() -> str:
     """认证审计按旧 jsonl 行形态重建。"""
     lines: list[str] = []
-    for row in query("SELECT * FROM auth_audit ORDER BY id"):
+    for row in audit_query("SELECT * FROM auth_audit ORDER BY id"):
         entry = {
             "ts": row["ts"], "event": row["event"],
             "principal_class": row["principal_class"], "principal": row["principal"],

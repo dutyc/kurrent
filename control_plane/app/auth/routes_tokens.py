@@ -84,11 +84,12 @@ def issue_token(request: Request, req: IssueTokenRequest | None = None):
     info = pki.get_bootstrap_token(config.settings.pki_dir, token_id) or {}
     record("pki.token", "ok", client=client_host(request), token_id=token_id,
            usage=info.get("usage", []))
-    audit.emit("credential", principal_class=ident.principal_class, principal=ident.name,
-               issuer=ident.issuer or "session", route="POST /pki/tokens",
-               decision="allow", reason="token_issued", token_id=token_id,
-               request_id=getattr(request.state, "request_id", ""),
-               client_ip=client_host(request))
+    audit.annotate_request(
+        request, event="credential", decision="allow", reason="token_issued",
+        principal_class=ident.principal_class, principal=ident.name,
+        issuer=ident.issuer or "session", token_id=token_id,
+        client_ip=client_host(request),
+    )
     return {
         "token": token,
         "expires_at": info.get("expires_at", ""),
@@ -123,14 +124,16 @@ def revoke_token(token_id: str, request: Request):
     if not pki.revoke_bootstrap_token(config.settings.pki_dir, token_id):
         record("pki.token.revoke", "failed", client=client_host(request), token_id=token_id,
                error="token not found")
-        audit.emit("credential", route="DELETE /pki/tokens/{token_id}", decision="deny",
-                   reason="token_not_found", token_id=token_id,
-                   request_id=getattr(request.state, "request_id", ""))
+        audit.annotate_request(
+            request, event="credential", decision="deny", reason="token_not_found",
+            token_id=token_id, client_ip=client_host(request),
+        )
         raise HTTPException(404, f"token not found: {token_id}")
     sessions_revoked = sessions.revoke_user(f"token:{token_id}")
     record("pki.token.revoke", "ok", client=client_host(request), token_id=token_id,
            sessions_revoked=sessions_revoked)
-    audit.emit("credential", route="DELETE /pki/tokens/{token_id}", decision="allow",
-               reason="token_revoked", token_id=token_id,
-               request_id=getattr(request.state, "request_id", ""))
+    audit.annotate_request(
+        request, event="credential", decision="allow", reason="token_revoked",
+        token_id=token_id, client_ip=client_host(request),
+    )
     return {"revoked": token_id}

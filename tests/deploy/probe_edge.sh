@@ -136,7 +136,7 @@ else
     fail "nginx container is missing /etc/nginx/pki/clients.crl"
 fi
 if docker exec kurrent-control-plane test -s /app/state/kurrent.db; then
-    if docker exec kurrent-control-plane python -c 'import sqlite3,sys; c=sqlite3.connect("/app/state/kurrent.db"); sys.exit(0 if c.execute("select 1 from auth_audit where length(request_id) > 0 limit 1").fetchone() else 1)'; then
+    if docker exec kurrent-control-plane python -c 'import sqlite3,sys; c=sqlite3.connect("/app/state/audit.db"); sys.exit(0 if c.execute("select 1 from auth_audit where length(request_id) > 0 limit 1").fetchone() else 1)'; then
         pass "audit events contain request_id"
     else
         fail "audit events are missing request_id"
@@ -225,7 +225,7 @@ if [ -n "$TOKEN" ]; then
         "$(code -X DELETE -H "Authorization: Bearer $TOKEN" "$BASE/api/cp/devices/revoked")"
     check_code 200 "revoke the readonly token" \
         "$(code -X DELETE --cert "$CERT" --key "$KEY" "$BASE/api/cp/pki/tokens/$TOKEN_ID")"
-    if docker exec kurrent-control-plane python -c 'import sqlite3; c=sqlite3.connect("/app/state/kurrent.db"); [print("|".join(str(v) for v in r)) for r in c.execute("select * from auth_audit")]' | grep -qF "$TOKEN"; then
+    if docker exec kurrent-control-plane python -c 'import sqlite3; c=sqlite3.connect("/app/state/audit.db"); [print("|".join(str(v) for v in r)) for r in c.execute("select * from auth_audit")]' | grep -qF "$TOKEN"; then
         fail "the audit records contain a plaintext token"
     else
         pass "the audit records do not contain a plaintext token"
