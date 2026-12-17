@@ -19,7 +19,13 @@ Reads the Control Plane operation audit log. This endpoint provides an increment
 | `since` | No | `0` | Only return records with `id > since`. |
 | `limit` | No | `1000` | Maximum number of records to return. |
 | `mac` | No | — | Only return operations of this device (MAC, normalized then filtered by the `mac` field before `limit` is applied); used for viewing device binding history. |
-| `op` | No | — | Only return the given operation type (e.g. `platform.enroll`, `device.bind`), filtered before `limit` is applied. |
+| `op` | No | — | Only return the given operation type (e.g. `platform.enroll`, `storage.resource.create.namespace`), filtered before `limit` is applied. |
+| `operation_id` | No | — | Filter by operation ID to correlate pending and final records of one change across resources. |
+| `agent_id` | No | — | Filter by storage-node Agent. |
+| `resource_kind` | No | — | Filter by storage resource kind (`volume` / `port` / `subsystem` / `namespace` / `host` / `grant` / `port_link`). |
+| `resource_id` | No | — | Filter by storage resource identifier. |
+| `actor` | No | — | Filter by principal. |
+| `status` | No | — | Filter by operation status (e.g. `ok` / `pending` / `partial` / `failed` / `skipped`). |
 | `order` | No | `asc` | `asc` returns records in write order; `desc` returns only the latest page, newest first (for overview queries), with `next_cursor` set to the newest record's `id`. |
 
 ### curl

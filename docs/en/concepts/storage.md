@@ -12,6 +12,14 @@ Storage nodes host master images and system disks and export block devices to de
 
 nvmet is the primary backend. iSCSI (stgt / lio) is retained as a compatibility backend, but the main branch has no live boot path; the historical implementation lives in `iscsi-classic`. Backend differences are encapsulated in the Agent — the control plane only speaks HTTP.
 
+## NVMe-oF Resources
+
+The control plane models the export capabilities of an nvmet node as constrained first-class resources: volumes, ports, subsystems, namespaces, hosts, grants, and port links. Desired state lives in control-plane SQLite; the Agent receives a full versioned snapshot, nvmet-host converges it into kernel configfs, and the control plane reads back the actual topology. Writes do not touch the kernel directly: when an Agent is offline, desired state is retained and reconciliation retries until the node converges to the same declaration.
+
+Resources are owned by the operator, by `system:<worker_id>`, or are foreign. When a system disk is created, its volume, subsystem, namespace, host, grant, and port link are composed on the same resource path and owned by the creating Worker; these resources are read-only in manual management, configuration changes follow the Worker and system-disk workflow, and recovery can retry reconciliation or kick connections. Objects present on the node without a desired record appear as foreign and can be adopted into operator desired state or removed by writing a delete tombstone. The default data-plane port is a built-in protected port.
+
+Every change carries an operation ID and records its trigger, redacted before/after summaries, and per-step results. Failures retain their error reason and recover through reconciliation or manual retry. DHHC-1 keys and derived TLS PSKs exist only in the control-plane credential store, Agent cache, and node kernel; management APIs, operation records, and the UI never echo them. The stgt / lio compatibility backends keep their target/LUN interface.
+
 ## Master Images
 
 A master image is the clone source and is never booted. It lives under the storage node's `spec.agent.diskDir`, with `_tpl_` in the filename. It must use 4K-native GPT and sit on a reflink-capable filesystem; otherwise cloning fails or degrades to a full copy.

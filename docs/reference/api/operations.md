@@ -19,7 +19,13 @@ title: "运维与验证"
 | `since` | 否 | `0` | 只返回 `id > since` 的记录 |
 | `limit` | 否 | `1000` | 最多返回多少条 |
 | `mac` | 否 | — | 仅返回该设备（MAC）的操作（规范化后按 `mac` 字段过滤，先过滤再计 `limit`），用于设备绑定记录查看 |
-| `op` | 否 | — | 仅返回该操作类型（如 `platform.enroll`、`device.bind`），先过滤再计 `limit` |
+| `op` | 否 | — | 仅返回该操作类型（如 `platform.enroll`、`storage.resource.create.namespace`），先过滤再计 `limit` |
+| `operation_id` | 否 | — | 按操作编号过滤，串联一次跨资源变更的 pending 与最终记录 |
+| `agent_id` | 否 | — | 按存储节点 Agent 过滤 |
+| `resource_kind` | 否 | — | 按存储资源类型过滤（`volume` / `port` / `subsystem` / `namespace` / `host` / `grant` / `port_link`） |
+| `resource_id` | 否 | — | 按存储资源标识过滤 |
+| `actor` | 否 | — | 按操作主体过滤 |
+| `status` | 否 | — | 按操作状态过滤（如 `ok` / `pending` / `partial` / `failed` / `skipped`） |
 | `order` | 否 | `asc` | `asc` 按写入顺序返回；`desc` 只取最新一页并按新到旧返回（概览类查询用），`next_cursor` 为该页最新条目的 `id` |
 
 ### curl

@@ -7,7 +7,7 @@
 | 组件 | 位置 | 职责 |
 | --- | --- | --- |
 | Storager Agent | 存储节点 `:4840`（mTLS） | 盘文件生命周期、母盘扫描、克隆、删除；向本机后端下发指令 |
-| nvmet-host | 共享卷 UDS（mTLS） | 操作内核 configfs：subsystem / namespace / port / allowed_hosts / DHHC-1；注入 TLS PSK |
+| nvmet-host | 共享卷 UDS（mTLS） | 操作内核 configfs：port / subsystem / namespace / host / grant / 端口绑定；注入 TLS PSK |
 | 宿主内核 nvmet | 存储节点宿主 | NVMe/TCP target，数据面端口 `4421` |
 
 mTLS 即双向 TLS：通信双方都出示证书，互相验证。UDS 是 unix domain socket，只在本机进程间通信，不经过网络。configfs 是内核提供的配置接口，nvmet-host 通过它告诉内核要导出哪块盘、允许谁来连。
@@ -15,6 +15,14 @@ mTLS 即双向 TLS：通信双方都出示证书，互相验证。UDS 是 unix d
 ![存储路径：从母盘克隆系统盘，经 nvmet-host 导出到设备数据面](/diagrams/zh/storage-data-plane.svg)
 
 Agent 与 nvmet-host 分开：两者权限需求不同，Agent 管理盘文件，nvmet-host 操作内核导出配置。后端以 nvmet 为主。iSCSI（stgt / lio）代码保留为兼容后端，但主分支没有存活的引导路径，历史实现见 `iscsi-classic` 分支。后端差异封装在 Agent 内部，控制面只发 HTTP。
+
+## NVMe-oF 资源
+
+控制面把 nvmet 节点对外提供的导出能力建模为受约束的一等资源：卷、端口、subsystem、namespace、host、grant 与端口绑定。期望状态保存在控制面 SQLite，Agent 按版本号整份接收快照，由 nvmet-host 收敛到内核 configfs，再读回实际拓扑。写入不直接改内核；Agent 离线时保留期望状态并对账重试，节点恢复后收敛到同一声明。
+
+资源归属分为 operator、`system:<worker_id>` 与 foreign。系统盘建盘时在同一资源路径上组合卷、subsystem、namespace、host、grant 与端口绑定，归属创建它的 Worker；这类资源在手工管理界面只读，修改走 Worker 与系统盘流程，恢复可执行重试或踢连接。节点上实际存在但没有期望记录的对象展示为 foreign，经采纳纳入 operator 期望状态，或经移除写入删除墓碑。默认数据面端口为内置受保护端口。
+
+每次变更分配操作编号，记录触发来源、脱敏前后摘要与逐步结果；收敛失败保留错误原因，可由对账或手工重试恢复。DHHC-1 密钥与派生 TLS PSK 仅出现在控制面凭据库、Agent 缓存与节点内核，管理 API、操作记录与界面不回显。兼容后端 stgt / lio 沿用原有 target/LUN 接口。
 
 ## 母盘
 

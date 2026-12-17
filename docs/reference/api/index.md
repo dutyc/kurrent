@@ -43,7 +43,7 @@ title: "API 参考"
 | [设备池](./devices.md) | 设备台账、绑定、注销与证明基线 |
 | [Worker](./workers.md) | Worker 身份、查询、换绑与批量操作 |
 | [系统盘与凭据](./disks.md) | 建盘、默认盘、删盘与 NVMe-oF 凭据 |
-| [Agent 与存储](./agents.md) | Agent 台账、母盘标签、LUN 与母盘清单 |
+| [Agent 与存储](./agents.md) | Agent 台账、母盘标签、NVMe-oF 资源、兼容后端 LUN 与母盘清单 |
 | [身份与 PKI](./identity.md) | token、一键加入、会话与证书吊销 |
 | [运维与验证](./operations.md) | 操作日志与典型调用顺序 |
 
@@ -104,7 +104,28 @@ title: "API 参考"
 | `POST` | `/enroll/renew` | 组件证书续签（仅 `component` 主体，见[身份与 PKI](./identity.md)） |
 | `GET` | `/crl/nodes.crl` | 公开只读的 nodes CRL（无认证、仅 GET/HEAD，供被吊销组件启动自检，见[身份与 PKI](./identity.md)） |
 | `DELETE` | `/agents/{agent_id}` | 删除 Agent 台账（含母盘标签清理，见[Agent 与存储](./agents.md)） |
-| `GET` | `/agents/{agent_id}/luns` | 列出指定 Agent 上的 target/LUN（NVMe-oF 主路径与 iSCSI 兼容后端，见[Agent 与存储](./agents.md)） |
+| `GET` | `/agents/{agent_id}/luns` | 列出指定 Agent 上的 target/LUN（iSCSI 兼容后端，见[Agent 与存储](./agents.md)） |
+| `GET` | `/agents/{agent_id}/nvmeof` | 读取节点 NVMe-oF 能力、同步状态、期望与实际资源与会话（见[Agent 与存储](./agents.md)） |
+| `POST` | `/agents/{agent_id}/nvmeof/retry` | 立即触发节点资源对账（见[Agent 与存储](./agents.md)） |
+| `POST` | `/agents/{agent_id}/nvmeof/adopt` | 将节点未托管对象纳入 operator 期望状态（见[Agent 与存储](./agents.md)） |
+| `POST` | `/agents/{agent_id}/nvmeof/discard` | 删除节点未托管对象（见[Agent 与存储](./agents.md)） |
+| `GET` | `/agents/{agent_id}/nvmeof/operations` | 读取节点资源操作记录与过滤（见[Agent 与存储](./agents.md)） |
+| `POST` | `/agents/{agent_id}/nvmeof/volumes` | 创建 NVMe-oF 卷（见[Agent 与存储](./agents.md)） |
+| `DELETE` | `/agents/{agent_id}/nvmeof/volumes/{name}` | 删除 NVMe-oF 卷（见[Agent 与存储](./agents.md)） |
+| `POST` | `/agents/{agent_id}/nvmeof/ports` | 创建 NVMe-oF 端口（见[Agent 与存储](./agents.md)） |
+| `DELETE` | `/agents/{agent_id}/nvmeof/ports/{port_id}` | 删除 NVMe-oF 端口（见[Agent 与存储](./agents.md)） |
+| `POST` | `/agents/{agent_id}/nvmeof/subsystems` | 创建 subsystem（见[Agent 与存储](./agents.md)） |
+| `DELETE` | `/agents/{agent_id}/nvmeof/subsystems/{nqn}` | 删除 subsystem（见[Agent 与存储](./agents.md)） |
+| `POST` | `/agents/{agent_id}/nvmeof/subsystems/{nqn}/namespaces` | 创建 namespace（见[Agent 与存储](./agents.md)） |
+| `DELETE` | `/agents/{agent_id}/nvmeof/subsystems/{nqn}/namespaces/{nsid}` | 删除 namespace（见[Agent 与存储](./agents.md)） |
+| `POST` | `/agents/{agent_id}/nvmeof/hosts` | 创建 host 与 DHHC-1 凭据（见[Agent 与存储](./agents.md)） |
+| `PUT` | `/agents/{agent_id}/nvmeof/hosts/{hostnqn}/credential` | 轮换本地 host 凭据（见[Agent 与存储](./agents.md)） |
+| `DELETE` | `/agents/{agent_id}/nvmeof/hosts/{hostnqn}` | 删除 host（见[Agent 与存储](./agents.md)） |
+| `PUT` | `/agents/{agent_id}/nvmeof/subsystems/{nqn}/hosts/{hostnqn}` | 授予 host 访问 subsystem（见[Agent 与存储](./agents.md)） |
+| `DELETE` | `/agents/{agent_id}/nvmeof/subsystems/{nqn}/hosts/{hostnqn}` | 撤销 host 授权（见[Agent 与存储](./agents.md)） |
+| `PUT` | `/agents/{agent_id}/nvmeof/ports/{port_id}/subsystems/{nqn}` | 绑定 subsystem 到端口（见[Agent 与存储](./agents.md)） |
+| `DELETE` | `/agents/{agent_id}/nvmeof/ports/{port_id}/subsystems/{nqn}` | 解除 subsystem 端口绑定（见[Agent 与存储](./agents.md)） |
+| `POST` | `/agents/{agent_id}/nvmeof/subsystems/{nqn}/kick` | 踢断 subsystem 既有控制器连接（见[Agent 与存储](./agents.md)） |
 | `GET` | `/masters` | 聚合列出全部存储节点上的母盘清单（合并登记标签，供克隆选盘，见[Agent 与存储](./agents.md)） |
 | `PUT` | `/agents/{agent_id}/masters/{master_name}/tag` | 登记母盘标签（os / os_version 备注，见[Agent 与存储](./agents.md)） |
 | `DELETE` | `/agents/{agent_id}/masters/{master_name}/tag` | 清除母盘标签（见[Agent 与存储](./agents.md)） |

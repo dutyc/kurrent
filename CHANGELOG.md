@@ -13,6 +13,21 @@
 
 ---
 
+## 2026-12-16
+
+### 新增
+
+- **存储节点 NVMe-oF 资源管理**：控制面新增 `/agents/{agent_id}/nvmeof` 端点，将 nvmet 节点的卷、端口、subsystem、namespace、host、grant 与端口绑定建模为受约束资源，保存期望状态并经 Agent 全量快照收敛，读回实际拓扑形成期望/实际对照；支持采纳与移除节点未托管对象、引用检查、恢复动作（重试对账、踢会话）与后台退避对账。
+- **资源归属与只读语义**：资源区分 `operator`、`system:<worker_id>` 与 `foreign`；系统盘流程通过同一资源路径组合系统拥有的资源，手工管理界面中配置只读，恢复动作可用。
+- **操作记录与过滤**：每次资源变更生成 `operation_id`，记录脱敏前后摘要、触发来源与步骤；`GET /agents/{agent_id}/nvmeof/operations` 与 `GET /operations` 支持按操作编号、节点、资源类型、资源标识、主体、状态与操作名过滤。
+- **CLI 与 WebUI**：CLI 新增 `kurrent agents nvmeof` 子命令组（密钥仅从文件、标准输入或生成获取）；WebUI 节点页在 nvmet 后端展示资源工作区，按对象分页签，区分期望与实际状态并提供恢复、采纳与移除入口；操作审计页与节点页新增过滤项。
+
+### 变更
+
+- **nvmet 数据面资源路径**：Agent 以 `PUT /nvmeof/desired` 接收版本化快照并在 `GET /nvmeof/state` 返回实际拓扑与执行器信息；`nvmet-host` 公开端口、subsystem、namespace、host、grant、TLS PSK 与会话踢断操作，端口绑定为显式关系，删除清理内核 keyring。
+- **系统盘与凭据流程**：nvmet 建盘、删盘、Worker 状态与放置统计改由资源模型驱动；凭据签发、轮换、吊销与对账通过 system host 资源快照下发，吊销踢断既有连接；`/boot-vars` 对 nvmet 校验 system 资源归属与授权关系。
+- **兼容后端边界**：Agent 旧 LUN 与凭据私路径仅服务 stgt / lio 兼容后端，nvmet 节点调用返回 409；管理该后端继续使用原有 LUN 接口。
+
 ## 2026-12-15
 
 ### 变更

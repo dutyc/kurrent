@@ -342,15 +342,201 @@ curl -s -X DELETE "$BASE_URL/agents/a1b2c3d4e5f6" \
 | `401` | 缺少 Token 或 Token 错误 |
 | `404` | Agent 不存在 |
 
-## Agent LUN/target 管理（NVMe-oF 主路径）
+## NVMe-oF 资源管理（nvmet 主路径）
+
+### 说明
+
+控制面把 nvmet 后端的 NVMe-oF 导出对象建模为受约束的一等资源：`volume`、`port`、`subsystem`、`namespace`、`host`、`grant`、`port_link`。控制面在 SQLite `storage_resources` 保存期望状态，经 Agent 全量快照收敛到节点 `nvmet-host`，并读回节点实际拓扑形成期望与实际对照。系统盘流程在同一资源路径上组合系统拥有的资源，与手工资源共用收敛、对账与操作审计。
+
+写入类端点要求 admin 主体，读取类端点允许已认证主体。所有资源操作以 `(agent_id, kind, resource_id)` 标识：
+
+| kind | resource_id |
+|---|---|
+| `volume` | 卷名（镜像文件名） |
+| `port` | `port_id` |
+| `subsystem` | `nqn` |
+| `namespace` | `nqn/nsid` |
+| `host` | `hostnqn` |
+| `grant` | `nqn/hostnqn` |
+| `port_link` | `port_id/nqn` |
+
+归属由 `owner_kind` 与 `owner` 表示：
+
+- `operator`：操作员通过本节接口管理的资源，可创建、修改、删除。
+- `system:<worker_id>`（展示为 `system`）：系统盘流程创建的 volume、subsystem、namespace、host、grant 与端口关联，配置只读；修改须走 Worker 与系统盘流程。
+- `foreign`：节点实际存在但控制面无期望记录的对象；可 `adopt` 纳入 operator 管理，或 `discard` 写入删除墓碑后移除。
+
+默认数据面端口（`capabilities.port.port_id`，端口 `4421`）是内置受保护端口，展示为 `system`，不可通过本节接口修改或删除。
+
+资源状态（`state`）：
+
+| 状态 | 含义 |
+|---|---|
+| `synced` | 期望与节点实际一致 |
+| `pending` | 期望已记录，节点尚未确认 |
+| `error` | 本次收敛失败，`error` 给出原因 |
+| `deleting` | 已写入删除墓碑，等待节点确认实际消失 |
+| `stale` | 节点不可达，`actual` 为最近一次观测 |
+| `credential_missing` | host 的凭据未签发、已吊销或本地缺失 |
+| `foreign` | 仅节点实际存在，无期望记录 |
+
+删除遵循引用约束，被其他资源引用时返回 `409`：volume 不可被 namespace 引用，subsystem 不可被 namespace、grant 或 port_link 引用，port 不可被 port_link 引用，host 不可被 grant 引用。删除按依赖顺序收敛，全部引用解除后才删除对象。
+
+每次写操作生成 `operation_id`，先记录 `pending`，收敛结束后记录最终 `ok` / `partial` / `failed`，操作记录包含脱敏后的前后摘要、触发来源与逐步结果，可通过节点 `operations` 端点或 `/operations` 过滤查询。写请求同步触发一次收敛；节点离线或收敛失败时返回 `status=failed` 或 `partial` 与 `error`，期望状态保留，后台对账按退避间隔重试。DHHC-1 密钥与 TLS PSK 仅写入，响应、操作记录与日志不回显。
+
+### GET /agents/{agent_id}/nvmeof
+
+读取节点能力、同步状态、期望与实际资源、会话。
+
+#### 成功返回示例
+
+```json
+{
+  "agent_id": "a1b2c3d4e5f6",
+  "backend": "nvmet",
+  "node": {
+    "desired_revision": 3,
+    "observed_revision": 3,
+    "reachable": true,
+    "stale": false,
+    "synced": true,
+    "last_error": "",
+    "last_operation_id": "op-2026-12-16T10:00:00-0001",
+    "executor": {"applied_revision": 3, "last_result": {"status": "ok", "steps": []}}
+  },
+  "resources": {
+    "volumes": [
+      {
+        "kind": "volume", "id": "data-01.img",
+        "spec": {"name": "data-01.img", "size": "10G", "master": ""},
+        "owner": "operator", "owner_kind": "operator", "owner_ref": "",
+        "generation": 1, "deleted": false, "state": "synced",
+        "error": "", "desired": true, "foreign": false,
+        "actual": {"name": "data-01.img", "size": 10737418240}
+      }
+    ],
+    "ports": [], "subsystems": [], "namespaces": [],
+    "hosts": [], "grants": [], "port_links": []
+  },
+  "sessions": [
+    {"subsystem": "nqn.2026-07.com.kurrent:data-01", "controller": "c1"}
+  ]
+}
+```
+
+资源项字段：`kind`、`id`、`spec`（host 的 `secret` 不返回）、`owner`、`owner_kind`、`owner_ref`、`generation`、`deleted`、`state`、`error`、`actual`（实际观测）、`desired`、`foreign`；受保护端口带 `protected: true`，host 带 `credential_source` 与已签发时的 `credential_generation`。
+
+### 资源写端点与请求体
+
+写成功返回统一信封：
+
+```json
+{
+  "operation_id": "op-2026-12-16T10:00:00-0001",
+  "status": "ok",
+  "error": "",
+  "steps": [],
+  "resource": {"kind": "subsystem", "id": "nqn.2026-07.com.kurrent:data-01", "state": "synced"}
+}
+```
+
+删除类响应无 `resource` 字段，改为 `resource_id`；失败时 `status` 为 `failed` 或 `partial`，`error` 给出原因。Agent 不存在返回 `404 agent not found`；参数非法返回 `400`；资源已存在、受保护端口或引用冲突返回 `409`。
+
+| 方法与路径 | 请求体 | 说明 |
+|---|---|---|
+| `POST /agents/{agent_id}/nvmeof/volumes` | `{name, size?, master?}`，`size` 与 `master` 二选一 | 创建卷；`master` 从母盘克隆，`size` 建空白稀疏盘；卷名不得包含 `_tpl_` |
+| `DELETE /agents/{agent_id}/nvmeof/volumes/{name}` | — | 删除卷；被 namespace 引用返回 409 |
+| `POST /agents/{agent_id}/nvmeof/ports` | `{port_id, trsvcid, traddr?, adrfam?}` | 创建 TLS 1.3 端口；`adrfam` 取 `ipv4` / `ipv6`，`traddr` 缺省为 `0.0.0.0` / `::` |
+| `DELETE /agents/{agent_id}/nvmeof/ports/{port_id}` | — | 删除端口；默认端口与被 port_link 引用的端口返回 409 |
+| `POST /agents/{agent_id}/nvmeof/subsystems` | `{nqn}` | 创建 subsystem，严格主机 ACL，不隐式挂端口 |
+| `DELETE /agents/{agent_id}/nvmeof/subsystems/{nqn}` | — | 删除 subsystem；存在 namespace、grant 或 port_link 时返回 409 |
+| `POST /agents/{agent_id}/nvmeof/subsystems/{nqn}/namespaces` | `{nsid, volume}` | 创建 namespace；`nsid` 为正整数，`volume` 必须存在 |
+| `DELETE /agents/{agent_id}/nvmeof/subsystems/{nqn}/namespaces/{nsid}` | — | 删除 namespace |
+| `POST /agents/{agent_id}/nvmeof/hosts` | `{hostnqn, secret, credential_source?}` | 创建 host；`secret` 为 DHHC-1 密钥，仅写入；`credential_source` 取 `local` 或 `worker:<id>` |
+| `PUT /agents/{agent_id}/nvmeof/hosts/{hostnqn}/credential` | `{secret}` | 轮换本地 host 凭据并同步派生 TLS PSK；worker 拥有的 host 返回 409 |
+| `DELETE /agents/{agent_id}/nvmeof/hosts/{hostnqn}` | — | 删除 host；被 grant 引用返回 409 |
+| `PUT /agents/{agent_id}/nvmeof/subsystems/{nqn}/hosts/{hostnqn}` | — | 授予 host 访问 subsystem |
+| `DELETE /agents/{agent_id}/nvmeof/subsystems/{nqn}/hosts/{hostnqn}` | — | 撤销授权 |
+| `PUT /agents/{agent_id}/nvmeof/ports/{port_id}/subsystems/{nqn}` | — | 将 subsystem 绑定到端口 |
+| `DELETE /agents/{agent_id}/nvmeof/ports/{port_id}/subsystems/{nqn}` | — | 解除端口绑定 |
+
+#### curl 示例
+
+```bash
+# 创建空白卷
+curl -s -X POST "$BASE_URL/agents/a1b2c3d4e5f6/nvmeof/volumes" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "data-01.img", "size": "10G"}'
+
+# 创建 subsystem 与 namespace
+curl -s -X POST "$BASE_URL/agents/a1b2c3d4e5f6/nvmeof/subsystems" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"nqn": "nqn.2026-07.com.kurrent:data-01"}'
+curl -s -X POST "$BASE_URL/agents/a1b2c3d4e5f6/nvmeof/subsystems/nqn.2026-07.com.kurrent:data-01/namespaces" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"nsid": 1, "volume": "data-01.img"}'
+
+# 创建 host（密钥从文件读取，避免进入 shell 历史）
+curl -s -X POST "$BASE_URL/agents/a1b2c3d4e5f6/nvmeof/hosts" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "{\"hostnqn\": \"nqn.2026-07.com.example:client-01\", \"secret\": \"$(cat /secure/dhhc1.key)\"}"
+
+# 授权并绑定端口
+curl -s -X PUT "$BASE_URL/agents/a1b2c3d4e5f6/nvmeof/subsystems/nqn.2026-07.com.kurrent:data-01/hosts/nqn.2026-07.com.example:client-01" \
+  -H "Authorization: Bearer $TOKEN"
+curl -s -X PUT "$BASE_URL/agents/a1b2c3d4e5f6/nvmeof/ports/3/subsystems/nqn.2026-07.com.kurrent:data-01" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+### 恢复动作
+
+| 方法与路径 | 说明 |
+|---|---|
+| `POST /agents/{agent_id}/nvmeof/retry` | 立即对节点执行一次对账，不受后台退避间隔限制 |
+| `POST /agents/{agent_id}/nvmeof/subsystems/{nqn}/kick` | 踢断 subsystem 的既有控制器连接，触发主机重连 |
+
+恢复动作对 admin 开放，适用于 operator 与 system 资源。`kick` 返回 `{operation_id, status, result}`，失败透传 Agent 错误并记审计。
+
+### 采纳与移除节点上的未托管对象
+
+| 方法与路径 | 请求体 | 说明 |
+|---|---|---|
+| `POST /agents/{agent_id}/nvmeof/adopt` | `{kind, id, secret?, credential_source?}` | 把 foreign 对象纳入 operator 期望状态；采纳 host 时 `local` 凭据必须提供 DHHC-1 `secret`；返回 201 |
+| `POST /agents/{agent_id}/nvmeof/discard` | `{kind, id}` | 不经采纳直接对 foreign 对象写入删除墓碑并收敛删除；已托管对象返回 409 |
+
+### GET /agents/{agent_id}/nvmeof/operations
+
+按节点读取操作记录，支持与 `/operations` 相同的过滤字段。
+
+#### Query 参数
+
+| 参数 | 必填 | 默认值 | 说明 |
+|---|---:|---|---|
+| `since` | 否 | `0` | 只返回 `id > since` 的记录 |
+| `limit` | 否 | `200` | 最多返回条数，最小 0 |
+| `order` | 否 | `desc` | `asc` 按写入顺序；`desc` 取最新一页 |
+| `operation_id` | 否 | — | 按操作编号过滤，用于跨资源串联一次变更 |
+| `resource_kind` | 否 | — | 按资源类型过滤 |
+| `resource_id` | 否 | — | 按资源标识过滤 |
+| `actor` | 否 | — | 按操作主体过滤 |
+| `status` | 否 | — | 按状态过滤（`pending` / `ok` / `partial` / `failed` / `skipped`） |
+| `op` | 否 | — | 按操作名过滤（如 `storage.resource.create.namespace`） |
+
+响应形如 `{"next_cursor": 12, "entries": [...]}`，每条记录包含 `operation_id`、`agent_id`、`resource_kind`、`resource_id`、`actor`、`status`、`op`、`trigger`、`steps`、`error` 以及脱敏后的 `change` 或 `credential_generation` / `revision`。
+
+---
+
+## Agent LUN/target 管理（iSCSI 兼容后端）
 
 ### 说明
 
 控制面 可以直接管理任意 Agent 上的 LUN/target。请求经 控制面 转发到 Agent（mTLS，控制面组件客户端证书绑定内部 CA），因此调用方只需持有 控制面 凭据，无需直接接触 Agent。
 
-数据面后端由节点声明 `spec.agent.backend` 决定：`nvmet`（默认、主路径）的 target 标识是**盘 NQN**；`stgt` / `lio` 是 iSCSI 兼容后端，target 标识是 IQN。
-
-为兼容两套数据面，本组端点沿用 `iqn` 作为请求键：Agent 在 nvmet 后端内部将它还原为 NQN（同后缀前缀变换），列表响应同时返回 `nqn`（nvmet）或 `iqn`（stgt/lio）。
+本组端点仅服务 `stgt` / `lio` iSCSI 兼容后端，target 标识是 IQN。`nvmet` 主路径使用上文 NVMe-oF 资源管理端点，调用本组端点在 Agent 侧返回 `409 nvmet backend uses /nvmeof resource API, not legacy LUN/credential endpoints`。
 
 与 Worker 生命周期接口（`POST /workers`、`DELETE /workers/{worker_id}`）的区别：
 
@@ -365,7 +551,7 @@ curl -s -X DELETE "$BASE_URL/agents/a1b2c3d4e5f6" \
 
 ### GET /agents/{agent_id}/luns
 
-列出指定 Agent 上的全部 target/LUN。nvmet 后端的 target 标识为 NQN（`nqn` 字段；`iqn` 键保留历史接口契约，与 `nqn` 同值）；stgt 带 `tid` 字段，LIO 为 `targetcli` 解析结果。控制面 原样透传。
+列出指定 Agent 上的全部 target/LUN。stgt 带 `tid` 字段，LIO 为 `targetcli` 解析结果；控制面原样透传。
 
 #### Path 参数
 
@@ -380,24 +566,7 @@ curl -s "$BASE_URL/agents/a1b2c3d4e5f6/luns" \
   -H "Authorization: Bearer $TOKEN"
 ```
 
-#### 成功返回示例（nvmet）
-
-```json
-[
-  {
-    "nqn": "nqn.2026-07.com.kurrent:worker-01.ubuntu.0d26b6f33a89",
-    "iqn": "nqn.2026-07.com.kurrent:worker-01.ubuntu.0d26b6f33a89",
-    "luns": [
-      {
-        "lun": 1,
-        "backing": "/home/iscsi_img/worker-01.ubuntu.0d26b6f33a89.img"
-      }
-    ]
-  }
-]
-```
-
-stgt/lio 后端的条目不返回 `nqn`，形如：
+#### 成功返回示例
 
 ```json
 [
@@ -418,7 +587,7 @@ stgt/lio 后端的条目不返回 `nqn`，形如：
 
 在指定 Agent 上创建磁盘 LUN。传 `master` 走母盘克隆（优先 btrfs / ZFS(≥2.2) reflink 秒级），传 `size` 建空白盘（sparse）。
 
-错误：Agent 未配置 `role.disk` 时返回 `400 agent ... not configured for disk role`；已停用（排空）时返回 `409 agent ... disabled: not accepting new LUNs`；nvmet 数据面下母盘为 512 字节扇区布局的 GPT 时返回 `400`（并给出 4K 重建指引，见本节 `gpt` 字段）。
+仅 `stgt` / `lio` 后端可用；`nvmet` 后端返回 `409`，系统盘与卷分别通过 Worker 接口和 NVMe-oF 资源端点管理。错误：Agent 未配置 `role.disk` 时返回 `400 agent ... not configured for disk role`；已停用（排空）时返回 `409 agent ... disabled: not accepting new LUNs`。
 
 #### Path 参数
 
@@ -430,7 +599,7 @@ stgt/lio 后端的条目不返回 `nqn`，形如：
 
 | 字段 | 必填 | 说明 |
 |---|---:|---|
-| `iqn` | 是 | target 标识的 iSCSI 形态（盘 IQN，由盘 NQN 派生），必须以该 Agent 的派生 IQN base（`nqn_to_iqn(spec.agent.nqnBase)`）为前缀；nvmet 后端内部还原为 NQN |
+| `iqn` | 是 | target 标识的 IQN，必须以该 Agent 的派生 IQN base（`nqn_to_iqn(spec.agent.nqnBase)`）为前缀 |
 | `filename` | 否 | backing 文件名；不传时由 Agent 按 IQN 自动生成 |
 | `master` | 条件必填 | 母盘文件名（存在 `DISK_DIR` 下），与 `size` 二选一 |
 | `size` | 条件必填 | 空白盘大小，如 `40G`，与 `master` 二选一 |
@@ -471,7 +640,7 @@ curl -s -X POST "$BASE_URL/agents/a1b2c3d4e5f6/luns/disk" \
 
 在指定 Agent 上创建 CD（ISO 虚拟光驱）LUN。仅 `role.cd` 为 true 的 Agent 支持。
 
-错误：nvmet 后端不支持 CD（返回 `400 nvmet backend does not support cd`）；未配置 cd 角色时返回 `400 agent ... not configured for cd role`；已停用（排空）时返回 `409 agent ... disabled: not accepting new LUNs`。
+仅 `stgt` / `lio` 后端可用；`nvmet` 后端返回 `409`。未配置 cd 角色时返回 `400 agent ... not configured for cd role`；已停用（排空）时返回 `409 agent ... disabled: not accepting new LUNs`。
 
 #### 请求体字段
 
@@ -536,9 +705,7 @@ curl -s -X DELETE "$BASE_URL/agents/a1b2c3d4e5f6/luns?iqn=iqn.2026-07.com.kurren
 
 ### POST /agents/{agent_id}/luns/scan
 
-触发 Agent 扫描镜像目录，为缺失的 `.img` 文件重建 target（文件即真相）；母盘（`*_tpl_*`）由母盘扫描器单独管理，跳过。
-
-nvmet 的子系统在 configfs 中持久，通常全部跳过；stgt 返回重建结果。`stgt` 会为 `.iso` 建 CD target，`nvmet` / `lio` 跳过 ISO。
+触发 Agent 扫描镜像目录，为缺失的 `.img` 文件重建 target；母盘（`*_tpl_*`）由母盘扫描器单独管理，跳过。仅 `stgt` / `lio` 后端可用；`nvmet` 后端返回 `409`，其导出对象完全由期望状态快照收敛。`stgt` 会为 `.iso` 建 CD target，`lio` 跳过 ISO。
 
 #### curl
 
