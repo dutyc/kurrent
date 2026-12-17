@@ -72,19 +72,34 @@ def fake_host():
     """内存 fake nvmet-host 客户端：记录调用序列，可注入 404/不可达。"""
     from app.nvmet import NvmetHostError
 
+    DEFAULT_PORT = "1"
+
     class FakeHost:
         def __init__(self):
             self.calls: list = []
+            self.ports: dict = {
+                DEFAULT_PORT: {"port_id": DEFAULT_PORT, "trsvcid": "4421",
+                               "traddr": "0.0.0.0", "adrfam": "ipv4",
+                               "tsas": "tls1.3", "subsystems": set()},
+            }
             self.subsystems: dict = {}
-            self.tls_keys: dict = {}
+            self.hosts: dict = {}
+            self.tls_keys: set = set()
             self.unreachable = False
             self.configfs = True
-            self.tls_ready = True  # 置 False 模拟宿主服务无 TLS 端口（PUT /tls → 409）
-            self.kick_error = ""  # 非空模拟 kick 端点失败（吊销踢连接重试路径）
+            self.tls_ready = True
 
         def _check(self):
             if self.unreachable:
                 raise NvmetHostError(0, "nvmet host unreachable: test")
+
+        def _require_port(self, port_id):
+            if port_id not in self.ports:
+                raise NvmetHostError(404, f"port not found: {port_id}")
+
+        def _require_sub(self, nqn):
+            if nqn not in self.subsystems:
+                raise NvmetHostError(404, f"subsystem not found: {nqn}")
 
         def healthz(self, timeout=None):
             self._check()
@@ -92,73 +107,190 @@ def fake_host():
 
         def capabilities(self):
             self._check()
-            return {"backend": "nvmet", "cd": False}
+            return {"backend": "nvmet", "cd": False,
+                    "port": {"port_id": DEFAULT_PORT, "trsvcid": "4421",
+                             "traddr": "0.0.0.0", "adrfam": "ipv4",
+                             "tsas": "tls1.3"}}
 
-        def create_subsystem(self, nqn, backing):
+        def topology(self):
+            self._check()
+            return {
+                "ports": [{
+                    "port_id": p["port_id"], "trsvcid": p["trsvcid"],
+                    "traddr": p["traddr"], "adrfam": p["adrfam"],
+                    "tsas": p["tsas"], "subsystems": sorted(p["subsystems"]),
+                    "protected": p["port_id"] == DEFAULT_PORT,
+                } for p in self.ports.values()],
+                "subsystems": [{
+                    "nqn": nqn,
+                    "allow_any_host": bool(s.get("allow_any_host", False)),
+                    "namespaces": [dict(ns) for _, ns in sorted(s["namespaces"].items())],
+                    "ports": sorted(s["ports"]),
+                    "hosts": [{"hostnqn": hn,
+                               "dhchap_configured": hn in self.hosts and self.hosts[hn],
+                               "tls_psk_present": (nqn, hn) in self.tls_keys}
+                              for hn in sorted(s["hosts"])],
+                    "controllers": list(s["controllers"]),
+                } for nqn, s in self.subsystems.items()],
+                "hosts": [{"hostnqn": hn, "dhchap_configured": cfg,
+                           "allowed_subsystems": sorted(
+                               nqn for nqn, s in self.subsystems.items() if hn in s["hosts"])}
+                          for hn, cfg in self.hosts.items()],
+            }
+
+        def create_port(self, port_id, trsvcid, traddr="0.0.0.0", adrfam="ipv4"):
+            self._check()
+            if port_id == DEFAULT_PORT:
+                raise NvmetHostError(409, "protected data-plane port")
+            if port_id in self.ports:
+                raise NvmetHostError(409, "port exists")
+            self.calls.append(("create_port", port_id))
+            self.ports[port_id] = {"port_id": port_id, "trsvcid": str(trsvcid),
+                                   "traddr": traddr, "adrfam": adrfam,
+                                   "tsas": "tls1.3", "subsystems": set()}
+            return {"port_id": port_id}
+
+        def delete_port(self, port_id):
+            self._check()
+            self._require_port(port_id)
+            if port_id == DEFAULT_PORT:
+                raise NvmetHostError(409, "protected data-plane port")
+            if self.ports[port_id]["subsystems"]:
+                raise NvmetHostError(409, "port attached")
+            self.calls.append(("delete_port", port_id))
+            del self.ports[port_id]
+            return {"deleted": port_id}
+
+        def create_subsystem(self, nqn):
             self._check()
             if nqn in self.subsystems:
                 raise NvmetHostError(409, f"subsystem exists: {nqn}")
-            self.calls.append(("create_subsystem", nqn, backing))
-            self.subsystems[nqn] = backing
+            self.calls.append(("create_subsystem", nqn))
+            self.subsystems[nqn] = {"namespaces": {}, "hosts": set(),
+                                    "ports": set(), "controllers": [],
+                                    "allow_any_host": False}
+            return {"nqn": nqn}
 
         def delete_subsystem(self, nqn):
             self._check()
+            self._require_sub(nqn)
             self.calls.append(("delete_subsystem", nqn))
-            if nqn not in self.subsystems:
-                raise NvmetHostError(404, f"subsystem not found: {nqn}")
+            for pid in list(self.subsystems[nqn]["ports"]):
+                self.ports[pid]["subsystems"].discard(nqn)
             del self.subsystems[nqn]
             for key in [k for k in self.tls_keys if k[0] == nqn]:
-                self.tls_keys.pop(key, None)
+                self.tls_keys.discard(key)
+            return {"deleted": nqn}
 
-        def list_subsystems(self):
+        def create_namespace(self, nqn, nsid, backing):
             self._check()
-            return [{"nqn": n, "namespaces": [{"nsid": 1, "device_path": b}], "hosts": []}
-                    for n, b in self.subsystems.items()]
+            self._require_sub(nqn)
+            if int(nsid) in self.subsystems[nqn]["namespaces"]:
+                raise NvmetHostError(409, f"namespace exists: {nsid}")
+            self.calls.append(("create_namespace", nqn, nsid, backing))
+            self.subsystems[nqn]["namespaces"][int(nsid)] = {
+                "nsid": int(nsid), "device_path": backing, "enable": True}
+            return {"nsid": int(nsid), "device_path": backing}
 
-        def set_host(self, nqn, hostnqn, secret):
+        def enable_namespace(self, nqn, nsid):
             self._check()
-            if nqn not in self.subsystems:
-                raise NvmetHostError(404, f"subsystem not found: {nqn}")
-            self.calls.append(("set_host", nqn, hostnqn, secret))
+            self._require_sub(nqn)
+            if int(nsid) not in self.subsystems[nqn]["namespaces"]:
+                raise NvmetHostError(404, f"namespace not found: {nsid}")
+            self.calls.append(("enable_namespace", nqn, int(nsid)))
+            self.subsystems[nqn]["namespaces"][int(nsid)]["enable"] = True
+            return {"nsid": int(nsid), "enable": True}
 
-        def delete_host(self, nqn, hostnqn):
+        def set_subsystem_strict(self, nqn):
             self._check()
-            if nqn not in self.subsystems:
-                raise NvmetHostError(404, f"subsystem not found: {nqn}")
-            self.calls.append(("delete_host", nqn, hostnqn))
+            self._require_sub(nqn)
+            self.calls.append(("set_subsystem_strict", nqn))
+            self.subsystems[nqn]["allow_any_host"] = False
+            return {"nqn": nqn, "allow_any_host": False}
+
+        def delete_namespace(self, nqn, nsid):
+            self._check()
+            self._require_sub(nqn)
+            if int(nsid) not in self.subsystems[nqn]["namespaces"]:
+                raise NvmetHostError(404, f"namespace not found: {nsid}")
+            self.calls.append(("delete_namespace", nqn, nsid))
+            del self.subsystems[nqn]["namespaces"][int(nsid)]
+            return {"deleted": True}
+
+        def set_host_key(self, hostnqn, secret):
+            self._check()
+            self.calls.append(("set_host_key", hostnqn))
+            self.hosts[hostnqn] = True
+            return {"hostnqn": hostnqn}
+
+        def delete_host_key(self, hostnqn):
+            self._check()
+            if any(hostnqn in s["hosts"] for s in self.subsystems.values()):
+                raise NvmetHostError(409, "host still granted")
+            self.calls.append(("delete_host_key", hostnqn))
+            self.hosts.pop(hostnqn, None)
+            return {"deleted": hostnqn}
+
+        def grant_host(self, nqn, hostnqn):
+            self._check()
+            self._require_sub(nqn)
+            if hostnqn not in self.hosts:
+                raise NvmetHostError(404, f"host not found: {hostnqn}")
+            self.calls.append(("grant_host", nqn, hostnqn))
+            self.subsystems[nqn]["hosts"].add(hostnqn)
+            return {"granted": True}
+
+        def revoke_host(self, nqn, hostnqn):
+            self._check()
+            self._require_sub(nqn)
+            self.calls.append(("revoke_host", nqn, hostnqn))
+            self.subsystems[nqn]["hosts"].discard(hostnqn)
+            return {"revoked": True}
+
+        def attach_port(self, nqn, port_id):
+            self._check()
+            self._require_sub(nqn)
+            self._require_port(port_id)
+            self.calls.append(("attach_port", nqn, port_id))
+            self.subsystems[nqn]["ports"].add(port_id)
+            self.ports[port_id]["subsystems"].add(nqn)
+            return {"attached": True}
+
+        def detach_port(self, nqn, port_id):
+            self._check()
+            self._require_port(port_id)
+            self.calls.append(("detach_port", nqn, port_id))
+            if nqn in self.subsystems:
+                self.subsystems[nqn]["ports"].discard(port_id)
+            self.ports[port_id]["subsystems"].discard(nqn)
+            return {"detached": True}
 
         def set_tls_key(self, nqn, hostnqn, psk):
             self._check()
-            if nqn not in self.subsystems:
-                raise NvmetHostError(404, f"subsystem not found: {nqn}")
+            self._require_sub(nqn)
             if not self.tls_ready:
                 raise NvmetHostError(409, "TLS port disabled (NVMET_TLS_PORT_ID is empty)")
-            self.calls.append(("set_tls_key", nqn, hostnqn, psk))
-            self.tls_keys[(nqn, hostnqn)] = 1
+            self.calls.append(("set_tls_key", nqn, hostnqn))
+            self.tls_keys.add((nqn, hostnqn))
+            return {"key_serial": 1}
 
         def delete_tls_key(self, nqn, hostnqn):
             self._check()
-            if nqn not in self.subsystems:
-                raise NvmetHostError(404, f"subsystem not found: {nqn}")
             self.calls.append(("delete_tls_key", nqn, hostnqn))
-            self.tls_keys.pop((nqn, hostnqn), None)
-
-        def kick(self, nqn):
-            self._check()
-            if nqn not in self.subsystems:
-                raise NvmetHostError(404, f"subsystem not found: {nqn}")
-            if self.kick_error:
-                raise NvmetHostError(500, self.kick_error)
-            self.calls.append(("kick", nqn))
-            return {"nqn": nqn, "kicked_ports": ["1"]}
+            self.tls_keys.discard((nqn, hostnqn))
+            return {"deleted": True}
 
         def get_tls_key(self, nqn, hostnqn):
             self._check()
-            if nqn not in self.subsystems:
-                raise NvmetHostError(404, f"subsystem not found: {nqn}")
             present = (nqn, hostnqn) in self.tls_keys
             return {"nqn": nqn, "hostnqn": hostnqn, "present": present,
                     "serials": [1] if present else []}
+
+        def kick(self, nqn):
+            self._check()
+            self._require_sub(nqn)
+            self.calls.append(("kick", nqn))
+            return {"nqn": nqn, "kicked_ports": ["1"]}
 
     host = FakeHost()
     return host, host.calls
@@ -166,29 +298,32 @@ def fake_host():
 
 @pytest.fixture()
 def backend(fake_host, tmp_path):
-    """NvmetBackend + NvmetCredentialCache（fake host + 独立缓存文件）。"""
-    from app.nvmet import NvmetBackend, NvmetCredentialCache
+    """NvmetBackend + NvmeofExecutor（fake host + 独立缓存文件）。"""
+    from app.nvmeof import NvmeofExecutor, NvmetBackend
 
     host, calls = fake_host
     disk_dir = tmp_path / "disks"
     disk_dir.mkdir()
-    cache = NvmetCredentialCache(host, str(tmp_path / "creds.json"))
-    return NvmetBackend(host, cache, str(disk_dir), "nqn.2026-07.com.test"), cache, calls
+    executor = NvmeofExecutor(host, str(disk_dir), str(tmp_path / "desired.json"),
+                              default_port_id="1")
+    b = NvmetBackend(host, executor, str(disk_dir), "nqn.2026-07.com.test")
+    return b, executor, calls
 
 
 @pytest.fixture()
 def agent_client(monkeypatch, fake_host, tmp_path):
     """Agent FastAPI 端点夹具：monkeypatch 全局 backend 为 nvmet 实例（不触发 lifespan）。"""
-    from app.nvmet import NvmetBackend, NvmetCredentialCache
+    from app.nvmeof import NvmeofExecutor, NvmetBackend
     from fastapi.testclient import TestClient
 
     host, calls = fake_host
-    cache = NvmetCredentialCache(host, str(tmp_path / "agent-creds.json"))
     disk_dir = tmp_path / "disks"
     disk_dir.mkdir()
-    fake = NvmetBackend(host, cache, str(disk_dir), "nqn.2026-07.com.test")
+    executor = NvmeofExecutor(host, str(disk_dir), str(tmp_path / "agent-desired.json"),
+                              default_port_id="1")
+    fake = NvmetBackend(host, executor, str(disk_dir), "nqn.2026-07.com.test")
     monkeypatch.setattr(routes_mod, "backend", fake)
-    routes_mod._backend_probe_cache.update(ts=0.0, value=None)  # healthz 探针缓存跨用例不残留
+    routes_mod._backend_probe_cache.update(ts=0.0, value=None)
     client = TestClient(agent_main.app, base_url="https://testserver")
     return client, fake, calls
 

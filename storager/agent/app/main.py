@@ -55,19 +55,17 @@ def _startup() -> None:
 
 
 def _reconcile_loop() -> None:
-    """nvmet 凭据缓存周期重放（仅 nvmet 后端）：覆盖宿主服务不可达窗口的推送丢失。"""
-    from .nvmet import NvmetBackend
+    """nvmet 资源快照周期重放（仅 nvmet 后端）：覆盖宿主服务不可达/重启窗口。"""
+    from .nvmeof import NvmetBackend
     if not isinstance(backend, NvmetBackend):
         return
-    log.info(f"nvmet credential reconcile loop started: interval={backend.cache.interval}s")
-    while not _reconcile_stop.wait(backend.cache.interval):
+    interval = backend.executor.interval
+    log.info("nvmet resource reconcile loop started: interval=%ss", interval)
+    while not _reconcile_stop.wait(interval):
         try:
-            result = backend.cache.reconcile()
-            if result["failed"]:
-                log.warning(f"nvmet credential reconcile: applied={result['applied']} "
-                            f"failed={result['failed']}")
+            backend.reconcile()
         except Exception as exc:
-            log.warning(f"nvmet credential reconcile failed: {exc}")
+            log.warning("nvmet resource reconcile failed: %s", exc)
 
 
 @asynccontextmanager

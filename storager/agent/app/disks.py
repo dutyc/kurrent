@@ -8,6 +8,7 @@ import logging
 import os
 import re
 import shutil
+import tempfile
 import threading
 
 from fastapi import HTTPException
@@ -23,12 +24,26 @@ def file_exists(path: str) -> bool:
     return os.path.exists(path)
 
 
-def _parse_size(s: str) -> int:
-    s = s.strip().upper()
+def parse_size(s: str) -> int:
+    s = (s or "").strip().upper()
     units = {"K": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4}
     if s and s[-1] in units:
-        return int(float(s[:-1]) * units[s[-1]])
-    return int(s)
+        value = int(float(s[:-1]) * units[s[-1]])
+    else:
+        value = int(s)
+    if value <= 0:
+        raise ValueError("size must be positive")
+    return value
+
+
+def _temp_sibling(path: str) -> str:
+    directory = os.path.dirname(path) or "."
+    fd, tmp = tempfile.mkstemp(prefix=f".{os.path.basename(path)}.", suffix=".tmp", dir=directory)
+    try:
+        os.fchmod(fd, 0o644)
+    finally:
+        os.close(fd)
+    return tmp
 
 
 def _reflink(src: str, dst: str) -> bool:
@@ -83,24 +98,43 @@ def _same_fs(src: str, dst: str) -> bool:
 
 
 def clone_master(master_path: str, backing: str) -> None:
-    if _reflink(master_path, backing):
-        log.info(f"clone by reflink (instant): {backing}")
-    else:
-        # 诊断回退原因：ZFS 需 OpenZFS >= 2.2 且母盘与克隆盘在同一数据集才支持文件级 reflink
-        fs = fs_type(backing)
-        if fs == "zfs":
-            if not _same_fs(master_path, backing):
-                log.warning(f"clone by copy (ZFS reflink requires master and work disk in the same dataset): {backing}")
-            else:
-                log.warning(f"clone by copy (ZFS file-level reflink requires OpenZFS >= 2.2): {backing}")
+    tmp = _temp_sibling(backing)
+    try:
+        if _reflink(master_path, tmp):
+            log.info(f"clone by reflink (instant): {backing}")
         else:
-            log.warning(f"clone by copy (reflink unsupported on {fs}): {backing}")
-        shutil.copy(master_path, backing)
+            # 诊断回退原因：ZFS 需 OpenZFS >= 2.2 且母盘与克隆盘在同一数据集才支持文件级 reflink
+            fs = fs_type(backing)
+            if fs == "zfs":
+                if not _same_fs(master_path, backing):
+                    log.warning(f"clone by copy (ZFS reflink requires master and work disk in the same dataset): {backing}")
+                else:
+                    log.warning(f"clone by copy (ZFS file-level reflink requires OpenZFS >= 2.2): {backing}")
+            else:
+                log.warning(f"clone by copy (reflink unsupported on {fs}): {backing}")
+            shutil.copy(master_path, tmp)
+        os.replace(tmp, backing)
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def make_empty(backing: str, size: str) -> None:
-    with open(backing, "wb") as f:
-        f.truncate(_parse_size(size))
+    size_bytes = parse_size(size)
+    tmp = _temp_sibling(backing)
+    try:
+        with open(tmp, "wb") as f:
+            f.truncate(size_bytes)
+        os.replace(tmp, backing)
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def remove_file(path: str) -> None:
