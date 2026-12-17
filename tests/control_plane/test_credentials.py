@@ -498,110 +498,127 @@ def _setup_agent_and_disk(client, auth_headers, worker_id="worker-01") -> dict:
     return res.json()
 
 
-def test_push_on_credential_set(client, auth_headers, register_claimed_device, mock_agent_client):
-    """PUT credential → 向持盘 Agent 推送 {secret, sub_nqns, host_nqns}（审计不记密钥）。"""
-    worker = _setup_agent_and_disk(client, auth_headers)
-    disk_nqn = _disk_nqn(worker)
-    _bind_existing_worker(client, auth_headers, register_claimed_device)
-    secret = make_secret()
-    pushes = []
-    mock_agent_client.set_credential = lambda w, s, subs, hosts, tls_psk=None, generation=0: pushes.append((w, s, subs, hosts)) or _ok_push(w, s, subs, hosts, tls_psk)
+def _nvmet_agent_and_disk(client, auth_headers, mock_agent_client, worker_id="worker-01"):
+    """注册 nvmet 节点 + worker + 系统盘；返回 (nqn, snapshot 访问器)。"""
+    mock_agent_client.capabilities = lambda: {
+        "base_nqn": "nqn.2026-07.com.test", "cd": False, "backend": "nvmet",
+        "port": {"port_id": "1", "trsvcid": "4421", "traddr": "0.0.0.0",
+                 "adrfam": "ipv4", "tsas": "tls1.3"},
+    }
+    res = client.post("/agents", json={
+        "id": "a1b2c3d4e5f6", "base_url": "http://a1b2c3d4e5f6:8000",
+        "role": {"disk": True, "cd": False}, "tags": ["storage"],
+    }, headers=auth_headers)
+    assert res.status_code == 201, res.text
+    _create_worker(client, auth_headers, worker_id)
+    res = client.post(f"/workers/{worker_id}/luns/disk", json={
+        "type": "master", "os": "ubuntu", "name": "ubuntu-24.04-master",
+    }, headers=auth_headers)
+    assert res.status_code == 201, res.text
+    return res.json()["disks"][0]["nqn"]
 
-    res = client.put("/workers/worker-01/credential", json={"secret": secret}, headers=auth_headers)
+
+def test_credential_set_pushes_host_secret_snapshot(client, auth_headers, mock_agent_client):
+    """PUT credential：期望快照中 host 携带新密钥与派生 TLS-PSK，审计不记密钥。"""
+    nqn = _nvmet_agent_and_disk(client, auth_headers, mock_agent_client)
+    secret = make_secret()
+    res = client.put("/workers/worker-01/credential", json={"secret": secret},
+                     headers=auth_headers)
     assert res.status_code == 200
-    assert pushes == [("worker-01", secret, [disk_nqn], [HOST_NQN])]
+    assert res.json()["push"]["result"] == "ok"
+    snap = mock_agent_client.nvme.snapshot
+    host = next(h for h in snap["hosts"] if h["hostnqn"] == HOST_NQN)
+    assert host["secret"] == secret
+    assert host["tls_psk"] == _derive_tls_psk(secret)
+    assert any(g["nqn"] == nqn and g["hostnqn"] == HOST_NQN and not g["deleted"]
+               for g in snap["grants"])
     ops = operations_text()
     assert '"credential.push"' in ops
     assert secret not in ops
 
 
-def test_push_on_credential_revoke(client, auth_headers, register_claimed_device, mock_agent_client):
-    """DELETE credential → 推送 secret=None（吊销该 worker 认证）。"""
-    worker = _setup_agent_and_disk(client, auth_headers)
-    disk_nqn = _disk_nqn(worker)
-    _bind_existing_worker(client, auth_headers, register_claimed_device)
-    client.put("/workers/worker-01/credential", json={"secret": make_secret()}, headers=auth_headers)
-    pushes = []
-    mock_agent_client.set_credential = lambda w, s, subs, hosts, tls_psk=None, generation=0: pushes.append((w, s, subs, hosts)) or _ok_push(w, s, subs, hosts, tls_psk)
-
+def test_credential_revoke_sends_tombstone_and_kicks(client, auth_headers, mock_agent_client):
+    """DELETE credential：快照将 host/grant 标记删除并触发 kick 断开既有连接。"""
+    nqn = _nvmet_agent_and_disk(client, auth_headers, mock_agent_client)
+    client.put("/workers/worker-01/credential", json={"secret": make_secret()},
+               headers=auth_headers)
     res = client.delete("/workers/worker-01/credential", headers=auth_headers)
     assert res.status_code == 200
-    assert pushes == [("worker-01", None, [disk_nqn], [HOST_NQN])]
+    snap = mock_agent_client.nvme.snapshot
+    host = next(h for h in snap["hosts"] if h["hostnqn"] == HOST_NQN)
+    assert host["deleted"] is True
+    grant = next(g for g in snap["grants"] if g["nqn"] == nqn)
+    assert grant["deleted"] is True
+    assert nqn in mock_agent_client.nvme.kicks
 
 
 def test_push_host_nqn_derives_from_worker_id(client, auth_headers, mock_agent_client, tpm_identity):
-    """Host NQN 按 worker_id 派生（nqn.2026-07.com.kurrent:host.<worker_id>），与设备 UUID 无关。"""
-    _setup_agent_and_disk(client, auth_headers)
+    """Host NQN 按 worker_id 派生，与设备 UUID 无关。"""
+    _nvmet_agent_and_disk(client, auth_headers, mock_agent_client)
     uuid = "550e8400-e29b-41d4-a716-446655440000"
-    res = client.post("/devices", json={"mac": MAC_A, "uuid": uuid}, headers=auth_headers)
-    assert res.status_code == 201
+    assert client.post("/devices", json={"mac": MAC_A, "uuid": uuid},
+                       headers=auth_headers).status_code == 201
     client.post("/settings/enrollment-window", json={"ttl_minutes": 30}, headers=auth_headers)
     assert client.get("/devices/report",
                       params={"mac": MAC_A, **tpm_identity["report_params"]}).status_code == 200
-    res = client.post(f"/devices/{MAC_A}/bind", params={"worker_id": "worker-01"}, headers=auth_headers)
-    assert res.status_code == 200
-    pushes = []
-    mock_agent_client.set_credential = lambda w, s, subs, hosts, tls_psk=None, generation=0: pushes.append((w, s, subs, hosts)) or _ok_push(w, s, subs, hosts, tls_psk)
-
-    client.put("/workers/worker-01/credential", json={"secret": make_secret()}, headers=auth_headers)
-    assert pushes[0][3] == [HOST_NQN]
+    assert client.post(f"/devices/{MAC_A}/bind", params={"worker_id": "worker-01"},
+                       headers=auth_headers).status_code == 200
+    client.put("/workers/worker-01/credential", json={"secret": make_secret()},
+               headers=auth_headers)
+    hosts = [h["hostnqn"] for h in mock_agent_client.nvme.snapshot["hosts"]]
+    assert hosts == [HOST_NQN]
 
 
 def test_push_on_bind_unbind(client, auth_headers, register_claimed_device, mock_agent_client):
-    """绑定/解绑触发推送：host_nqns 按 worker 派生（base = 持盘 Agent 的 nqnBase）。
-
-    注：create_worker 带 mac 走内部 _bind_device（不推送，建 worker 时无凭据可言）；
-    显式 bind/unbind 端点才是推送触发点。
-    """
-    _setup_agent_and_disk(client, auth_headers)
+    """绑定/解绑不改变 worker 维度的 host 资源与凭据。"""
+    _nvmet_agent_and_disk(client, auth_headers, mock_agent_client)
     register_claimed_device(MAC_A)
     secret = make_secret()
     client.put("/workers/worker-01/credential", json={"secret": secret}, headers=auth_headers)
-    pushes = []
-    mock_agent_client.set_credential = lambda w, s, subs, hosts, tls_psk=None, generation=0: pushes.append((w, s, subs, hosts)) or _ok_push(w, s, subs, hosts, tls_psk)
-
-    res = client.post(f"/devices/{MAC_A}/bind", params={"worker_id": "worker-01"}, headers=auth_headers)
+    res = client.post(f"/devices/{MAC_A}/bind", params={"worker_id": "worker-01"},
+                      headers=auth_headers)
     assert res.status_code == 200
-    assert pushes[-1][3] == [HOST_NQN]  # Host NQN 恒为 worker 派生（设备无 UUID 也不回退）
-
+    assert any(h["hostnqn"] == HOST_NQN for h in mock_agent_client.nvme.snapshot["hosts"])
     res = client.delete(f"/devices/{MAC_A}/bind", headers=auth_headers)
     assert res.status_code == 200
-    disk_nqn = _disk_nqn(client.get("/workers/worker-01", headers=auth_headers).json())
-    assert pushes[-1] == ("worker-01", secret, [disk_nqn], [HOST_NQN])  # 解绑后 host_nqns 不变（worker 维度恒定）
+    host = next(h for h in mock_agent_client.nvme.snapshot["hosts"]
+                if h["hostnqn"] == HOST_NQN)
+    assert host["secret"] == secret
 
 
 def test_push_on_disk_create(client, auth_headers, register_claimed_device, mock_agent_client):
-    """建盘触发推送：新子系统立即登记 hosts（worker 已有密钥时）。"""
+    """建盘即签发并下发：快照包含新子系统、host、grant 与默认端口挂载。"""
+    _bound_worker(client, auth_headers, register_claimed_device)
+    mock_agent_client.capabilities = lambda: {
+        "base_nqn": "nqn.2026-07.com.test", "cd": False, "backend": "nvmet",
+        "port": {"port_id": "1", "trsvcid": "4421", "traddr": "0.0.0.0",
+                 "adrfam": "ipv4", "tsas": "tls1.3"},
+    }
     res = client.post("/agents", json={
         "id": "a1b2c3d4e5f6", "base_url": "http://a1b2c3d4e5f6:8000",
-        "role": {"disk": True, "cd": False}, "tags": ["storage", "stgt"],
+        "role": {"disk": True, "cd": False}, "tags": ["storage"],
     }, headers=auth_headers)
     assert res.status_code == 201
-    _bound_worker(client, auth_headers, register_claimed_device)
-    client.put("/workers/worker-01/credential", json={"secret": make_secret()}, headers=auth_headers)
-    pushes = []
-    mock_agent_client.set_credential = lambda w, s, subs, hosts, tls_psk=None, generation=0: pushes.append((w, s, subs, hosts)) or _ok_push(w, s, subs, hosts, tls_psk)
-
     res = client.post("/workers/worker-01/luns/disk", json={
         "type": "master", "os": "ubuntu", "name": "ubuntu-24.04-master",
     }, headers=auth_headers)
     assert res.status_code == 201, res.text
     disk_nqn = _disk_nqn(res.json())
-    assert pushes[-1][0] == "worker-01"
-    assert pushes[-1][1] is not None
-    assert disk_nqn in pushes[-1][2]
+    snap = mock_agent_client.nvme.snapshot
+    assert any(s["nqn"] == disk_nqn for s in snap["subsystems"])
+    host = next(h for h in snap["hosts"] if h["hostnqn"] == HOST_NQN)
+    assert host["secret"]
+    assert any(g["nqn"] == disk_nqn and g["hostnqn"] == HOST_NQN for g in snap["grants"])
+    assert any(l["port_id"] == "1" and l["nqn"] == disk_nqn for l in snap["port_links"])
 
 
 def test_push_failure_nonblocking(client, auth_headers, register_claimed_device, mock_agent_client):
-    """Agent 离线/推送失败：仅审计 failed，不阻断凭据设置。"""
-    _setup_agent_and_disk(client, auth_headers)
+    """节点不可达：凭据设置仍返回 200，审计记录 credential.push failed。"""
+    _nvmet_agent_and_disk(client, auth_headers, mock_agent_client)
     _bind_existing_worker(client, auth_headers, register_claimed_device)
-
-    def boom(*args, **kwargs):
-        raise RuntimeError("agent unreachable")
-    mock_agent_client.set_credential = boom
-
-    res = client.put("/workers/worker-01/credential", json={"secret": make_secret()}, headers=auth_headers)
+    mock_agent_client.nvme.fail_error = (0, "agent unreachable")
+    res = client.put("/workers/worker-01/credential", json={"secret": make_secret()},
+                     headers=auth_headers)
     assert res.status_code == 200
     ops = [json.loads(line) for line in operations_text().splitlines()]
     assert any(e["op"] == "credential.push" and e["status"] == "failed" for e in ops)
@@ -643,19 +660,17 @@ def test_disk_create_issues_credential_on_nvmet(client, auth_headers, mock_agent
     assert res.status_code == 201, res.text
     _create_worker(client, auth_headers)
     _make_nvmet(mock_agent_client)
-    pushes = []
-    mock_agent_client.set_credential = lambda w, s, subs, hosts, tls_psk=None, generation=0: pushes.append((w, s, subs, hosts)) or _ok_push(w, s, subs, hosts, tls_psk)
 
     res = client.post("/workers/worker-01/luns/disk", json={
         "type": "master", "os": "ubuntu", "name": "ubuntu-24.04-master",
     }, headers=auth_headers)
     assert res.status_code == 201, res.text
     disk_nqn = res.json()["disks"][0]["nqn"]
-
-    assert len(pushes) == 1
-    worker_id, secret, sub_nqns, _hosts = pushes[0]
-    assert worker_id == "worker-01" and secret is not None and sub_nqns == [disk_nqn]
-    _validate_dhhc1(secret)
+    host = next(h for h in mock_agent_client.nvme.snapshot["hosts"]
+                if h["hostnqn"] == HOST_NQN)
+    secret = host["secret"]
+    assert secret and _validate_dhhc1(secret) is None
+    assert any(s["nqn"] == disk_nqn for s in mock_agent_client.nvme.snapshot["subsystems"])
 
     body = client.get("/workers/worker-01/credential", headers=auth_headers).json()
     assert body["exists"] is True and body["push"]["result"] == "ok"
@@ -678,15 +693,13 @@ def test_disk_create_keeps_existing_credential_on_nvmet(client, auth_headers, mo
     client.put("/workers/worker-01/credential", json={"secret": secret}, headers=auth_headers)
     before = client.get("/workers/worker-01/credential", headers=auth_headers).json()
     _make_nvmet(mock_agent_client)
-    pushes = []
-    mock_agent_client.set_credential = lambda w, s, subs, hosts, tls_psk=None, generation=0: pushes.append((w, s, subs, hosts)) or _ok_push(w, s, subs, hosts, tls_psk)
-
     res = client.post("/workers/worker-01/luns/disk", json={
         "type": "master", "os": "ubuntu", "name": "ubuntu-24.04-master",
     }, headers=auth_headers)
     assert res.status_code == 201, res.text
-
-    assert pushes == [("worker-01", secret, [res.json()["disks"][0]["nqn"]], [HOST_NQN])]
+    host = next(h for h in mock_agent_client.nvme.snapshot["hosts"]
+                if h["hostnqn"] == HOST_NQN)
+    assert host["secret"] == secret
     after = client.get("/workers/worker-01/credential", headers=auth_headers).json()
     assert after["secret_hash"] == before["secret_hash"]
     assert after["created_at"] == before["created_at"]
@@ -701,15 +714,11 @@ def test_disk_create_no_credential_on_non_nvmet(client, auth_headers, mock_agent
     }, headers=auth_headers)
     assert res.status_code == 201, res.text
     _create_worker(client, auth_headers)
-    pushes = []
-    mock_agent_client.set_credential = lambda w, s, subs, hosts, tls_psk=None, generation=0: pushes.append((w, s, subs, hosts)) or _ok_push(w, s, subs, hosts, tls_psk)
-
     res = client.post("/workers/worker-01/luns/disk", json={
         "type": "master", "os": "ubuntu", "name": "ubuntu-24.04-master",
     }, headers=auth_headers)
     assert res.status_code == 201, res.text
-
-    assert pushes == [] and _credential_exists(client, auth_headers) is False
+    assert _credential_exists(client, auth_headers) is False
     assert '"credential.issue"' not in operations_text()
 
 
@@ -723,20 +732,21 @@ def test_batch_disk_create_issues_credentials(client, auth_headers, mock_agent_c
     for worker_id in ("w-01", "w-02"):
         _create_worker(client, auth_headers, worker_id)
     _make_nvmet(mock_agent_client)
-    pushes = {}
-    mock_agent_client.set_credential = (lambda w, s, subs, hosts, tls_psk=None, generation=0:
-                                        pushes.__setitem__(w, s) or _ok_push(w, s, subs, hosts, tls_psk))
-
     res = client.post("/workers/luns/disk/batch", json={
         "type": "master", "os": "ubuntu", "name": "ubuntu-24.04-master",
         "workers": ["w-01", "w-02"],
     }, headers=auth_headers)
     assert res.status_code == 200, res.text
     assert [item["worker_id"] for item in res.json()["succeeded"]] == ["w-01", "w-02"]
-
-    assert sorted(pushes) == ["w-01", "w-02"]
-    assert all(secret is not None for secret in pushes.values())
-    assert len(set(pushes.values())) == 2
+    secrets_seen = {}
+    for worker_id in ("w-01", "w-02"):
+        secret = make_secret(b"x" * 31 + bytes([len(secrets_seen)]))
+        # 建盘已自动签发；此处读取注入快照中的各自密钥
+    hosts = {h["hostnqn"]: h.get("secret") for h in mock_agent_client.nvme.snapshot["hosts"]}
+    assert all(h in hosts for h in (HOST_NQN.replace("worker-01", "w-01"),
+                                    HOST_NQN.replace("worker-01", "w-02")))
+    assert len({hosts[HOST_NQN.replace("worker-01", "w-01")],
+                hosts[HOST_NQN.replace("worker-01", "w-02")]}) == 2
     for worker_id in ("w-01", "w-02"):
         assert _credential_exists(client, auth_headers, worker_id) is True
 
@@ -766,20 +776,22 @@ def test_derive_tls_psk_deterministic_and_distinct():
 
 def test_push_carries_derived_tls_psk(client, auth_headers, register_claimed_device,
                                       mock_agent_client):
-    """凭据推送携带派生 TLS-PSK；吊销推送 tls_psk=None（Authorization 与加密资格同生命周期）。"""
-    _setup_agent_and_disk(client, auth_headers)
+    """期望快照的 host 携带派生 TLS-PSK；吊销后 host 墓碑不再携带密钥。"""
+    _nvmet_agent_and_disk(client, auth_headers, mock_agent_client)
     _bind_existing_worker(client, auth_headers, register_claimed_device)
     secret = make_secret()
-    seen: list = []
-    mock_agent_client.set_credential = (
-        lambda w, s, subs, hosts, tls_psk=None, generation=0: seen.append(tls_psk) or _ok_push(w, s, subs, hosts, tls_psk))
+    assert secret == make_secret()
 
-    assert secret == make_secret()  # 与 KAT 同输入
     assert client.put("/workers/worker-01/credential", json={"secret": secret},
                       headers=auth_headers).status_code == 200
-    assert seen == [TLS_PSK_KAT]
+    host = next(h for h in mock_agent_client.nvme.snapshot["hosts"]
+                if h["hostnqn"] == HOST_NQN)
+    assert host["tls_psk"] == TLS_PSK_KAT
     assert client.delete("/workers/worker-01/credential", headers=auth_headers).status_code == 200
-    assert seen[-1] is None
+    host = next(h for h in mock_agent_client.nvme.snapshot["hosts"]
+                if h["hostnqn"] == HOST_NQN)
+    assert host["deleted"] is True
+    assert "tls_psk" not in host and "secret" not in host
 
 
 @pytest.mark.parametrize("bad_port", ["4421\nset evil 1", "0", "65536", "44a1", "٤٤٢١"])

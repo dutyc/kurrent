@@ -170,6 +170,19 @@ class AgentClient:
         """列出 Agent 上可用母盘（后台扫描缓存的 *_tpl_* 文件清单）。"""
         return self._request("GET", "/masters")
 
+    def nvmeof_state(self) -> dict[str, Any]:
+        return self._request("GET", "/nvmeof/state") or {}
+
+    def nvmeof_apply(self, snapshot: dict[str, Any]) -> dict[str, Any]:
+        return self._request("PUT", "/nvmeof/desired", json=snapshot) or {}
+
+    def nvmeof_action(self, action: str, *, operation_id: str = "",
+                      subsystem: str = "", payload: dict | None = None) -> dict[str, Any]:
+        return self._request("POST", "/nvmeof/actions", json={
+            "action": action, "operation_id": operation_id,
+            "subsystem": subsystem or None, "payload": payload or {},
+        }) or {}
+
     def set_credential(self, worker_id: str, secret: str | None, sub_nqns: list[str],
                        host_nqns: list[str], tls_psk: str | None = None,
                        generation: int = 0) -> dict[str, Any]:

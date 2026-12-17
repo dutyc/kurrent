@@ -419,10 +419,16 @@ def _worker_boot_payload(
         payload["storager_ip"] = storager_ip
         if backend in {"stgt", "lio"}:
             payload["iscsi_sep"] = ":::1:" if backend == "stgt" else "::::"
-        # Host NQN 注入（C2 凭据链路配套）：base 与盘 NQN 同域（节点侧
-        # spec.agent.nqnBase 权威，经盘 NQN 前缀派生）；无 base（盘缺 nqn 存量）
-        # → 不注入，固件走默认 hostnqn（与 base-nqn 投影同条件）
-        if base_nqn:
+        # Host NQN 注入：nvmet 从系统归属资源解析 host/grant/port_link；
+        # stgt/lio 继续按盘 NQN 前缀派生。
+        if backend == "nvmet" and nqn:
+            hostnqn = _nvmet_system_hostnqn(agent_id, worker_id, str(nqn))
+            if not hostnqn:
+                record("boot_vars.resources", "denied", worker_id=worker_id,
+                       agent=agent_id, resource_id=str(nqn), reason="system_resources_unavailable")
+                return {}
+            payload["hostnqn"] = hostnqn
+        elif base_nqn:
             payload["hostnqn"] = _host_nqn_for(base_nqn, worker_id)
     # NVMe-oF 认证密钥注入（C2，按 Worker 跟盘裁定）：绑定 worker 在密钥库有条目时注入。
     # 固件侧消费：menu 拼 nvme://...?secret=${nbft-secret}（C3 已启用，secret 条件化拼装）；
@@ -482,6 +488,29 @@ def _backend_for(agent_id: str) -> str | None:
     log.warning("boot: agent %s reported invalid storage backend %r; treating as unknown",
                 agent_id, backend)
     return None
+
+
+
+def _nvmet_system_hostnqn(agent_id: str, worker_id: str, nqn: str) -> str:
+    """由系统盘资源组合解析 hostnqn，并确认子系统/grant/端口挂载仍处于期望状态。"""
+    from ..storage import storage_resources as repo
+    rows = [r for r in repo.list_resources(agent_id) if not r["deleted"]]
+    sub = next((r for r in rows if r["kind"] == "subsystem"
+                and r["resource_id"] == nqn), None)
+    if not sub or sub["owner_kind"] != "system" or sub["owner_ref"] != worker_id:
+        return ""
+    hosts = [r for r in rows if r["kind"] == "host" and r["owner_kind"] == "system"
+             and r["owner_ref"] == worker_id
+             and r["spec"].get("credential_source") == f"worker:{worker_id}"]
+    if len(hosts) != 1:
+        return ""
+    hostnqn = hosts[0]["resource_id"]
+    if not any(r["kind"] == "grant" and r["spec"].get("nqn") == nqn
+               and r["spec"].get("hostnqn") == hostnqn for r in rows):
+        return ""
+    if not any(r["kind"] == "port_link" and r["spec"].get("nqn") == nqn for r in rows):
+        return ""
+    return hostnqn
 
 
 def _nvmet_data_port_for(agent_id: str) -> str:

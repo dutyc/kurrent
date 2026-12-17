@@ -5,6 +5,7 @@
 """
 
 import copy
+import os
 from typing import Any
 
 from fastapi import HTTPException
@@ -14,7 +15,8 @@ from .registry import registry as agents
 from ..boot.dnsmasq import DnsmasqHosts
 from ..core.config import settings
 from ..core.utils import find_disk_by_tag, worker_disks
-from ..storage import devices as devices_repo
+from ..storage import devices as devices_repo, storage_resources as resources_repo
+from . import storage_resources as storage_svc
 
 dnsmasq = DnsmasqHosts(settings.dnsmasq_hosts_file)
 
@@ -33,6 +35,30 @@ def _delete_target(target_record: dict[str, Any], *, delete_file: bool, ignore_m
             return
         raise AgentAPIError(target_record["agent"], 404,
                             f"agent not registered: {target_record['agent']}")
+    backend = target_record.get("backend", "")
+    if not backend:
+        try:
+            backend = str((agents.client(agent).capabilities() or {}).get("backend", ""))
+        except Exception:
+            backend = ""
+    if backend == "nvmet":
+        nqn = str(target_record.get("nqn") or target_record.get("iqn") or "")
+        try:
+            res = storage_svc.remove_system_disk_by_nqn(
+                agent.id, nqn, delete_file=delete_file,
+                volume_name=str(target_record.get("filename") or "") or
+                os.path.basename(str(target_record.get("backing") or "")))
+        except storage_svc.StorageError as exc:
+            if ignore_missing and exc.status_code == 404:
+                return
+            raise AgentAPIError(agent.id, exc.status_code, exc.detail) from None
+        if res.get("status") == "skipped" and res.get("missing"):
+            return
+        if res.get("status") not in ("ok", "skipped"):
+            raise AgentAPIError(
+                agent.id, 502,
+                res.get("error") or f"system disk resource deletion failed ({res.get('status')})")
+        return
     try:
         agents.client(agent).delete_lun(target_record["iqn"], delete_file=delete_file)
     except AgentAPIError as exc:
@@ -111,9 +137,23 @@ def _target_actual(target_record: dict[str, Any] | None, os: str | None = None) 
         return None
     try:
         agent = agents.get(target_record["agent"])
+        backend = target_record.get("backend", "")
+        if not backend:
+            backend = str((agents.client(agent).capabilities() or {}).get("backend", ""))
+        record_ids = {target_record.get("iqn"), target_record.get("nqn")} - {None}
+        if backend == "nvmet":
+            state = agents.client(agent).nvmeof_state()
+            for sub in state.get("subsystems", []):
+                if sub.get("nqn") not in record_ids:
+                    continue
+                filename = target_record.get("filename")
+                for ns in sub.get("namespaces", []):
+                    if ns.get("volume") == filename:
+                        return {"os": os, "exists": True,
+                                "target": {"nqn": sub.get("nqn"), "nsid": ns.get("nsid"),
+                                           "volume": ns.get("volume")}}
+            return {"os": os, "exists": False, "target": None}
         targets = agents.client(agent).list_luns()
-        # 标识集合对比（兼容双数据面）：nvmet 的 target 标识是 NQN，stgt/lio 是 IQN
-        record_ids = {target_record["iqn"], target_record.get("nqn")} - {None}
         found = next((t for t in targets if (t.get("nqn") or t.get("iqn")) in record_ids), None)
         return {"os": os, "exists": found is not None, "target": found}
     except Exception as exc:

@@ -124,51 +124,56 @@ def _set_push_state(worker_id: str, agent_id: str, result: str,
     return True
 
 
-def _push_result(resp: object, *, secret: str | None, tls_psk: str | None,
-                 expected: int) -> tuple[str, str]:
-    """按 Agent 回报判定推送结果：TLS-PSK 必须逐对应用到目标端，不能只看 HTTP 200。
 
-    Agent 不可达时 set_credential 直接抛错；这里处理 200 但未真正应用的情况：
-    - applied == expected → ok；
-    - 全部缺失且原因是宿主未启用 TLS（409）→ degraded（认证已写，引导仍会拒绝）；
-    - 其他（含旧 Agent 不回报、部分应用、子系统 404）→ failed，由对账重试。"""
-    if not isinstance(resp, dict):
-        return PUSH_FAILED, "agent response missing tls application status"
-    if secret is None:
-        if expected == 0:
-            return PUSH_OK, ""
-        if resp.get("tls_revoked") == expected:
-            return PUSH_OK, ""
-        return PUSH_FAILED, (
-            f"tls psk revoke not applied: {resp.get('tls_revoked', 'missing')}/{expected}")
-    if not tls_psk or expected == 0:
-        return PUSH_OK, ""
-    applied = resp.get("tls_applied")
-    if not isinstance(applied, int):
-        return PUSH_FAILED, "agent response missing tls_applied"
-    app_expected = resp.get("tls_expected")
-    if app_expected != expected:
-        return PUSH_FAILED, (
-            f"agent tls target mismatch: expected {expected}, got {app_expected}")
-    if applied == expected:
-        return PUSH_OK, ""
-    unavailable = resp.get("tls_unavailable") or 0
-    missing = resp.get("tls_missing") or 0
-    detail = f"tls psk not applied: {applied}/{expected}"
-    if resp.get("tls_error"):
-        detail += f" ({resp['tls_error']})"
-    if unavailable and not missing and applied + unavailable == expected:
-        return PUSH_DEGRADED, detail
-    return PUSH_FAILED, detail
+def _credential_in_place(agent_id: str, worker_id: str, sub_nqns: list[str],
+                         secret: str | None) -> bool:
+    """回查节点实际拓扑：认证配置与各子系统 PSK/授权在位状态是否与期望一致。"""
+    if not sub_nqns:
+        return False
+    base = _base_nqn_from_target(sub_nqns[0])
+    if not base:
+        return False
+    hostnqn = _host_nqn_for(base, worker_id)
+    try:
+        agent = agents.get(agent_id)
+        state = agents.client(agent).nvmeof_state()
+    except Exception:
+        return False
+    hosts = {h.get("hostnqn"): h for h in state.get("hosts", []) if isinstance(h, dict)}
+    subs = {s.get("nqn"): s for s in state.get("subsystems", []) if isinstance(s, dict)}
+    if secret:
+        if not hosts.get(hostnqn, {}).get("dhchap_configured"):
+            return False
+        for nqn in sub_nqns:
+            sub = subs.get(nqn)
+            if not sub:
+                return False
+            entry = next((h for h in sub.get("hosts", [])
+                          if (h.get("hostnqn") if isinstance(h, dict) else h) == hostnqn),
+                         None)
+            if not entry:
+                return False
+            if isinstance(entry, dict) and not entry.get("tls_psk_present"):
+                return False
+        return True
+    if hosts.get(hostnqn, {}).get("dhchap_configured"):
+        return False
+    for nqn in sub_nqns:
+        for h in subs.get(nqn, {}).get("hosts", []):
+            hn = h.get("hostnqn") if isinstance(h, dict) else h
+            if hn == hostnqn:
+                return False
+    return True
 
 
 def _push_one(worker_id: str, agent_id: str, sub_nqns: list[str], secret: str | None,
               *, audit_always: bool, generation: int) -> str:
-    """推送单个 (worker, agent) 对并回写状态记录；返回 ok|degraded|failed|n/a|skipped。
+    """通过存储节点资源协调器应用单个 (worker, agent) 的 host 凭据期望状态。
 
-    审计：用户动作（audit_always=True）每次记录；对账重放仅在结果或期望密钥变化时
-    记录（周期重放不刷屏）。Agent 登记缺失（登记删除语义 = 仅清控制面记录）跳过且
-    不留状态——登记恢复后由对账补推；非 nvmet 后端记 n/a（凭据不适用，不计故障）。"""
+    返回 ok|degraded|failed|n/a|skipped，并回写 credential_pushes 供既有凭据状态投影。
+    审计：用户动作（audit_always=True）每次记录；对账重放仅在结果或期望密钥变化时记录。"""
+    from . import storage_resources as storage_svc
+
     try:
         agent = agents.get(agent_id)
     except KeyError:
@@ -176,41 +181,45 @@ def _push_one(worker_id: str, agent_id: str, sub_nqns: list[str], secret: str | 
                reason="agent not registered")
         return "skipped"
     prev = pushes_repo.get(worker_id, agent_id) or {}
-    # Host NQN base：盘 NQN 前缀（与 base_nqn 投影同机制）——同一 worker 持多盘
-    # 时各盘同 agent 同域，base 一致；缺 nqn 的盘已跳过，此处恒有值
-    host_nqns = [_host_nqn_for(_base_nqn_from_target(sub_nqns[0]), worker_id)]
-    # TLS-PSK 随认证密钥派生（_derive_tls_psk）；secret=None（吊销）→ 同步吊销目标端 PSK
-    tls_psk = _derive_tls_psk(secret) if secret else None
+    opid = storage_svc.new_operation_id()
     try:
-        resp = agents.client(agent).set_credential(worker_id, secret, sub_nqns, host_nqns,
-                                                   tls_psk=tls_psk, generation=generation)
-        result, error = _push_result(resp, secret=secret, tls_psk=tls_psk,
-                                     expected=len(sub_nqns) * len(host_nqns))
-    except AgentAPIError as exc:
-        if exc.status_code == 400 and "backend=nvmet" in exc.detail:
-            result, error = PUSH_NA, ""
-        else:
-            result, error = PUSH_FAILED, exc.detail
+        resp = storage_svc.sync_worker_credential_agent(
+            worker_id, agent_id, secret, generation,
+            operation_id=opid, trigger="credential", record_op=False)
     except Exception as exc:
         result, error = PUSH_FAILED, str(exc)
+    else:
+        status = resp.get("status")
+        if status == "skipped":
+            result, error = PUSH_NA, ""
+        elif status == "ok":
+            result, error = PUSH_OK, ""
+        else:
+            error = str(resp.get("error") or "resource reconcile failed")
+            steps = resp.get("steps") or []
+            failed = [x for x in steps if x.get("status") == "failed"]
+            if secret is not None and failed and all(
+                    x.get("action") == "set-tls-key" for x in failed) and                     "TLS port disabled" in error:
+                result = PUSH_DEGRADED
+            else:
+                result = PUSH_FAILED
     if not _set_push_state(worker_id, agent_id, result, secret, generation, error):
-        # 旧 generation 的迟到结果：不覆盖台账，也不重复审计
         return result
     if result == PUSH_FAILED:
-        log.warning(f"credential push failed: worker={worker_id} agent={agent_id}: {error}")
+        log.warning("credential push failed: worker=%s agent=%s: %s", worker_id, agent_id, error)
     desired_hash = _secret_hash(secret) if secret else ""
     if audit_always or prev.get("result") != result or prev.get("secret_hash", "") != desired_hash:
         extra: dict[str, Any] = {"worker_id": worker_id, "agent_id": agent_id,
+                                 "operation_id": opid,
                                  "injected": bool(secret), "sub_count": len(sub_nqns),
-                                 "host_count": len(host_nqns)}
+                                 "host_count": 1}
         status = result
         if result == PUSH_NA:
-            status, extra["reason"] = "skipped", "backend not nvmet"
+            status, extra["reason"] = "skipped", "no nvmet host resource"
         if error:
             extra["error"] = error
         record("credential.push", status, **extra)
     return result
-
 
 def _push_state(worker_id: str, agent_id: str) -> dict:
     return pushes_repo.get(worker_id, agent_id) or {}
@@ -237,6 +246,8 @@ def _issue_credential(worker_id: str, backend: str) -> bool:
     now = now_iso()
     with tx() as conn:
         if credentials_repo.get(worker_id, conn) is not None:
+            return False
+        if credentials_repo.generation(worker_id, conn) is not None:
             return False
         secret = _generate_dhhc1()
         credentials_repo.upsert(worker_id, {
@@ -391,19 +402,7 @@ def reconcile_credentials_once() -> dict[str, int]:
             if prev.get("result") == PUSH_NA:
                 skipped += 1
                 continue
-            try:
-                host_nqns = [_host_nqn_for(_base_nqn_from_target(sub_nqns[0]), worker_id)]
-                status = agents.client(agents.get(agent_id)).credential_status(
-                    worker_id, sub_nqns, host_nqns)
-                keys = status.get("keys") or []
-                in_place = (
-                    bool(keys) and all(k.get("present") for k in keys)
-                    if secret else
-                    bool(keys) and not any(k.get("present") for k in keys)
-                )
-            except Exception:
-                in_place = False
-            if in_place:
+            if _credential_in_place(agent_id, worker_id, sub_nqns, secret):
                 skipped += 1
                 continue
         generation = _next_generation(worker_id)
