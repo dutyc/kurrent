@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import {
   getAgentLuns,
+  getAgentNvmeof,
   getAgents,
   getWorkers,
   getMasters,
@@ -13,6 +14,7 @@ import {
   clearMasterTag,
 } from '../api/client'
 import { useI18n } from '../i18n'
+import AgentNvmeof from './AgentNvmeof'
 import Button from '../components/Button'
 import Badge from '../components/Badge'
 import Input from '../components/Input'
@@ -38,6 +40,19 @@ function flattenTargets(targets) {
 
 function isCd(backing) {
   return /\.iso$/i.test(backing)
+}
+
+async function withNvmetCapabilities(agent) {
+  if (!agent || agent.capabilities?.backend) return agent
+  try {
+    const data = await getAgentNvmeof(agent.id)
+    if (data?.backend === 'nvmet') {
+      return { ...agent, capabilities: { ...(data.capabilities || {}), backend: 'nvmet' } }
+    }
+  } catch {
+    // Fall through: keep the agent without capabilities and stay on the legacy view.
+  }
+  return agent
 }
 
 // 母盘文件格式类型（按扩展名；blank 无法从元数据可靠判断，raw = 裸镜像）
@@ -85,18 +100,48 @@ export default function AgentLuns() {
     setLuns(Array.isArray(data) ? data : [])
   }, [id])
 
+  const refreshAgent = useCallback(async () => {
+    const [agents, mastersData] = await Promise.all([
+      getAgents(true).catch(() => null),
+      getMasters().catch(() => null),
+    ])
+    if (Array.isArray(agents)) {
+      const found = (agents.find((a) => a.id === id)) || null
+      const resolved = await withNvmetCapabilities(found)
+      setAgent((prev) => {
+        if (!resolved) return null
+        if (!resolved.capabilities && prev?.capabilities) {
+          return { ...resolved, capabilities: prev.capabilities }
+        }
+        return resolved
+      })
+    }
+    setMasters(
+      (mastersData?.agents || []).find((entry) => entry.agent === id)?.masters || []
+    )
+  }, [id])
+
   useEffect(() => {
     let cancelled = false
     async function load() {
       try {
-        const [agents, lunsData, workersData, mastersData] = await Promise.all([
-          getAgents(false).catch(() => []),
-          getAgentLuns(id),
+        const [agents, workersData, mastersData] = await Promise.all([
+          getAgents(true).catch(() => null),
           getWorkers().catch(() => []),
           getMasters().catch(() => null), // 聚合端点失败时母盘标签区块置空即可
         ])
+        let found = null
+        if (Array.isArray(agents)) {
+          found = await withNvmetCapabilities(agents.find((a) => a.id === id) || null)
+        }
         if (cancelled) return
-        setAgent((Array.isArray(agents) ? agents : []).find((a) => a.id === id) || null)
+        const nvmet = found && (found.capabilities?.backend === 'nvmet' || found.backend === 'nvmet')
+        let lunsData = []
+        if (found && !nvmet) {
+          lunsData = await getAgentLuns(id)
+        }
+        if (cancelled) return
+        setAgent(found)
         setLuns(Array.isArray(lunsData) ? lunsData : [])
         setWorkers(Array.isArray(workersData) ? workersData : [])
         setMasters(
@@ -340,6 +385,17 @@ export default function AgentLuns() {
         </div>
       </div>
 
+      {(agent.capabilities?.backend === 'nvmet' || agent.backend === 'nvmet') && (
+        <AgentNvmeof
+          agentId={id}
+          agent={agent}
+          masters={masters}
+          onRefresh={refreshAgent}
+        />
+      )}
+
+      {(agent.capabilities?.backend === 'nvmet' || agent.backend === 'nvmet') ? null : (
+      <>
       {/* 分类页：Target / 母盘编辑 */}
       <div className="agent-tabs">
         <button
@@ -725,6 +781,8 @@ export default function AgentLuns() {
             </div>
           )}
         </>
+      )}
+      </>
       )}
     </div>
   )

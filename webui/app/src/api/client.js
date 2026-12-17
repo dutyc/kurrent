@@ -294,6 +294,118 @@ export function scanAgentLuns(agentId) {
   return request(`/agents/${agentId}/luns/scan`, { method: 'POST' });
 }
 
+// ===== NVMe-oF storage node resources =====
+function nvmeofBase(agentId) {
+  return `/agents/${encodeURIComponent(agentId)}/nvmeof`;
+}
+function enc(value) {
+  return encodeURIComponent(value);
+}
+
+export function getAgentNvmeof(agentId) {
+  return request(nvmeofBase(agentId));
+}
+
+export function retryAgentNvmeof(agentId) {
+  return request(`${nvmeofBase(agentId)}/retry`, { method: 'POST' });
+}
+
+export function getAgentNvmeofOperations(agentId, filters = {}) {
+  return request(`${nvmeofBase(agentId)}/operations`, { params: filters });
+}
+
+export function createNvmeofVolume(agentId, data) {
+  return request(`${nvmeofBase(agentId)}/volumes`, { method: 'POST', body: data });
+}
+
+export function deleteNvmeofVolume(agentId, name) {
+  return request(`${nvmeofBase(agentId)}/volumes/${enc(name)}`, { method: 'DELETE' });
+}
+
+export function createNvmeofPort(agentId, data) {
+  return request(`${nvmeofBase(agentId)}/ports`, { method: 'POST', body: data });
+}
+
+export function deleteNvmeofPort(agentId, portId) {
+  return request(`${nvmeofBase(agentId)}/ports/${enc(portId)}`, { method: 'DELETE' });
+}
+
+export function createNvmeofSubsystem(agentId, nqn) {
+  return request(`${nvmeofBase(agentId)}/subsystems`, { method: 'POST', body: { nqn } });
+}
+
+export function deleteNvmeofSubsystem(agentId, nqn) {
+  return request(`${nvmeofBase(agentId)}/subsystems/${enc(nqn)}`, { method: 'DELETE' });
+}
+
+export function kickNvmeofSubsystem(agentId, nqn) {
+  return request(`${nvmeofBase(agentId)}/subsystems/${enc(nqn)}/kick`, { method: 'POST' });
+}
+
+export function createNvmeofNamespace(agentId, nqn, data) {
+  return request(`${nvmeofBase(agentId)}/subsystems/${enc(nqn)}/namespaces`, {
+    method: 'POST',
+    body: data,
+  });
+}
+
+export function deleteNvmeofNamespace(agentId, nqn, nsid) {
+  return request(`${nvmeofBase(agentId)}/subsystems/${enc(nqn)}/namespaces/${nsid}`, {
+    method: 'DELETE',
+  });
+}
+
+export function createNvmeofHost(agentId, data) {
+  return request(`${nvmeofBase(agentId)}/hosts`, { method: 'POST', body: data });
+}
+
+export function setNvmeofHostCredential(agentId, hostnqn, secret) {
+  return request(`${nvmeofBase(agentId)}/hosts/${enc(hostnqn)}/credential`, {
+    method: 'PUT',
+    body: { secret },
+  });
+}
+
+export function deleteNvmeofHost(agentId, hostnqn) {
+  return request(`${nvmeofBase(agentId)}/hosts/${enc(hostnqn)}`, { method: 'DELETE' });
+}
+
+export function grantNvmeofHost(agentId, nqn, hostnqn) {
+  return request(
+    `${nvmeofBase(agentId)}/subsystems/${enc(nqn)}/hosts/${enc(hostnqn)}`,
+    { method: 'PUT' }
+  );
+}
+
+export function revokeNvmeofHost(agentId, nqn, hostnqn) {
+  return request(
+    `${nvmeofBase(agentId)}/subsystems/${enc(nqn)}/hosts/${enc(hostnqn)}`,
+    { method: 'DELETE' }
+  );
+}
+
+export function attachNvmeofPort(agentId, portId, nqn) {
+  return request(
+    `${nvmeofBase(agentId)}/ports/${enc(portId)}/subsystems/${enc(nqn)}`,
+    { method: 'PUT' }
+  );
+}
+
+export function detachNvmeofPort(agentId, portId, nqn) {
+  return request(
+    `${nvmeofBase(agentId)}/ports/${enc(portId)}/subsystems/${enc(nqn)}`,
+    { method: 'DELETE' }
+  );
+}
+
+export function adoptNvmeofResource(agentId, data) {
+  return request(`${nvmeofBase(agentId)}/adopt`, { method: 'POST', body: data });
+}
+
+export function discardNvmeofResource(agentId, data) {
+  return request(`${nvmeofBase(agentId)}/discard`, { method: 'POST', body: data });
+}
+
 // ===== Masters =====
 export function getMasters() {
   // 聚合列出全部启用磁盘角色 Agent 上的母盘: { agents: [{ agent, storager_ip, masters: [{name,size,mtime,os?,os_version?}] }] }
@@ -494,6 +606,8 @@ export function batchBind(data) {
 
 // ===== Operations =====
 // order='desc' 取最新一页（新到旧），仅用于概览类查询；默认按写入顺序增量读取。
-export function getOperations(since = 0, limit = 50, mac = null, order = null) {
-  return request('/operations', { params: { since, limit, mac, order } });
+export function getOperations(since = 0, limit = 50, mac = null, order = null, filters = null) {
+  return request('/operations', {
+    params: { since, limit, mac, order, ...(filters || {}) },
+  });
 }

@@ -312,3 +312,258 @@
   line-height: 1.5;
   font-family: inherit;
 }
+
+/* ===== NVMe-oF node workspace ===== */
+.nvmeof-workspace {
+  position: relative;
+}
+
+.nvmeof-banner {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: baseline;
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  border: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.nvmeof-banner-warn {
+  background: var(--gray-25);
+  color: var(--gray-700);
+}
+
+.nvmeof-banner-error {
+  border-color: var(--red-300, #e0b4b4);
+  background: var(--red-50, #fdf3f3);
+  color: var(--gray-700);
+}
+
+.nvmeof-node-card {
+  margin-bottom: 24px;
+}
+
+.nvmeof-node-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px 24px;
+}
+
+.nvmeof-node-grid > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.nvmeof-k {
+  font-size: 10px;
+  letter-spacing: 1.4px;
+  text-transform: uppercase;
+  color: var(--gray-400);
+}
+
+.nvmeof-node-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 20px;
+}
+
+.nvmeof-card {
+  margin-bottom: 18px;
+}
+
+.nvmeof-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+
+.nvmeof-title {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.nvmeof-id {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--black);
+  word-break: break-all;
+}
+
+.nvmeof-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.nvmeof-worker-link {
+  font-size: 12px;
+  color: var(--gray-600);
+  text-decoration: underline;
+}
+
+.nvmeof-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.nvmeof-error {
+  margin: 6px 0;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  background: var(--gray-25);
+  font-size: 12px;
+  color: var(--gray-700);
+  word-break: break-word;
+}
+
+.nvmeof-subsection {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  margin-top: 12px;
+}
+
+.nvmeof-subhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 1.4px;
+  color: var(--gray-500);
+}
+
+.nvmeof-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.nvmeof-table th {
+  text-align: left;
+  font-weight: 600;
+  color: var(--gray-500);
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.nvmeof-table td {
+  padding: 8px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+  word-break: break-word;
+}
+
+.nvmeof-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.nvmeof-chip {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.nvmeof-ports-header,
+.nvmeof-ports-row {
+  grid-template-columns: 1.1fr 1fr 1.4fr 1.6fr 1.6fr 1.5fr;
+}
+
+.nvmeof-hosts-header,
+.nvmeof-hosts-row {
+  grid-template-columns: 1.7fr 1.2fr 1.2fr 1.7fr 1.6fr 1.5fr;
+}
+
+.nvmeof-volumes-header,
+.nvmeof-volumes-row {
+  grid-template-columns: 1.6fr 1.3fr 1.3fr 1.5fr 1.4fr;
+}
+
+.nvmeof-sessions-row {
+  grid-template-columns: 2fr 1fr 1fr;
+}
+
+.nvmeof-ops-filter {
+  margin-bottom: 18px;
+}
+
+.nvmeof-ops-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-bottom: 16px;
+}
+
+.nvmeof-op-entry {
+  margin-bottom: 10px;
+}
+
+.nvmeof-op-id {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--gray-500);
+  word-break: break-all;
+}
+
+.nvmeof-op-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--gray-600);
+}
+
+.nvmeof-op-details {
+  margin-top: 8px;
+  font-size: 12px;
+}
+
+.nvmeof-op-details summary {
+  cursor: pointer;
+  color: var(--gray-500);
+}
+
+.nvmeof-op-details pre {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  background: var(--gray-25);
+  font-size: 11px;
+  overflow-x: auto;
+}
+
+.nvmeof-modal-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+@media (max-width: 980px) {
+  .nvmeof-node-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .nvmeof-ops-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
