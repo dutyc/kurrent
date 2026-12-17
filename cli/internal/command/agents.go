@@ -92,6 +92,8 @@ func cmdAgents(args []string) {
 		agentsRemove(args[1:])
 	case "probe":
 		agentsProbe(args[1:])
+	case "nvmeof":
+		cmdAgentsNvmeof(args[1:])
 	default:
 		cli.UsageError(agentsGroupUsage, fmt.Errorf("unknown agents subcommand: %s", args[0]))
 	}
