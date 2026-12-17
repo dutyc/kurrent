@@ -15,6 +15,10 @@ def record(op: str, status: str, conn=None, **extra) -> dict:
     """追加一条操作记录；传入 conn 时并入调用方事务。"""
     actor = extra.pop("actor", None) or current_actor.get() or None
     mac = extra.pop("mac", None)
+    operation_id = extra.pop("operation_id", None)
+    agent_id = extra.pop("agent_id", None)
+    resource_kind = extra.pop("resource_kind", None)
+    resource_id = extra.pop("resource_id", None)
     entry = {
         "id": 0,
         "ts": _dt.datetime.now().astimezone().isoformat(),
@@ -25,10 +29,20 @@ def record(op: str, status: str, conn=None, **extra) -> dict:
         entry["actor"] = actor
     if mac is not None:
         entry["mac"] = mac
+    if operation_id:
+        entry["operation_id"] = operation_id
+    if agent_id:
+        entry["agent_id"] = agent_id
+    if resource_kind:
+        entry["resource_kind"] = resource_kind
+    if resource_id:
+        entry["resource_id"] = resource_id
     entry.update(extra)
     with tx(conn) as c:
         cursor = c.execute(
-            "INSERT INTO operations(ts, op, status, mac, actor, payload) VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO operations(ts, op, status, mac, actor, payload, "
+            "operation_id, agent_id, resource_kind, resource_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 entry["ts"],
                 op,
@@ -36,6 +50,10 @@ def record(op: str, status: str, conn=None, **extra) -> dict:
                 mac,
                 actor,
                 json.dumps(extra, ensure_ascii=False, sort_keys=True),
+                operation_id,
+                agent_id,
+                resource_kind,
+                resource_id,
             ),
         )
         entry["id"] = int(cursor.lastrowid)
@@ -50,21 +68,29 @@ def _entry(row) -> dict:
         entry["actor"] = row["actor"]
     if row["mac"] is not None:
         entry["mac"] = row["mac"]
+    for col in ("operation_id", "agent_id", "resource_kind", "resource_id"):
+        if row[col]:
+            entry[col] = row[col]
     payload = json.loads(row["payload"]) if row["payload"] else {}
     entry.update(payload)
     return entry
 
 
 def read(since: int = 0, limit: int = 1000, desc: bool = False,
-         mac: str | None = None, op: str | None = None, conn=None) -> dict:
+         mac: str | None = None, op: str | None = None, conn=None,
+         operation_id: str | None = None, agent_id: str | None = None,
+         resource_kind: str | None = None, resource_id: str | None = None,
+         actor: str | None = None, status: str | None = None) -> dict:
     where = ["id > ?"]
     args: list = [since]
-    if mac is not None:
-        where.append("mac = ?")
-        args.append(mac)
-    if op is not None:
-        where.append("op = ?")
-        args.append(op)
+    for col, value in (
+        ("mac", mac), ("op", op), ("operation_id", operation_id),
+        ("agent_id", agent_id), ("resource_kind", resource_kind),
+        ("resource_id", resource_id), ("actor", actor), ("status", status),
+    ):
+        if value is not None:
+            where.append(f"{col} = ?")
+            args.append(value)
     clause = " AND ".join(where)
     with tx(conn) as c:
         if desc:

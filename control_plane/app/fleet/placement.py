@@ -138,10 +138,14 @@ def _probe(
         names = {str(m.get("name", "")) for m in (payload or {}).get("masters", [])}
         if master not in names:
             return None, f"does not have master {master}"
-    try:
-        load = len(client.list_luns())
-    except Exception as exc:
-        return None, f"lun list unavailable: {exc}"
+    if caps.get("backend") == "nvmet":
+        from ..storage import storage_resources as resources_repo
+        load = len(resources_repo.list_resources(agent.id, "volume", include_deleted=False))
+    else:
+        try:
+            load = len(client.list_luns())
+        except Exception as exc:
+            return None, f"lun list unavailable: {exc}"
     return Candidate(agent=agent, caps=caps, load=load), ""
 
 

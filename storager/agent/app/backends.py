@@ -264,10 +264,11 @@ def create_backend() -> Backend:
         return LioBackend()
     if BACKEND == "nvmet":
         # 宿主原生 nvmet（C4）：经 nvmet-host 服务调 configfs；配置按需读取，不影响其他后端
-        from .nvmet import NvmetBackend, NvmetCredentialCache, NvmetHostClient
+        from .nvmet import NvmetHostClient
+        from .nvmeof import NvmetBackend, NvmeofExecutor
         host = NvmetHostClient(DEFAULT_NVMET_HOST_SOCKET, Path(DEFAULT_PKI_DIR))
-        cache = NvmetCredentialCache(host, DEFAULT_NVMET_CACHE_FILE)
-        return NvmetBackend(host, cache, DISK_DIR, NQN_BASE)
+        executor = NvmeofExecutor(host, DISK_DIR, DEFAULT_NVMET_CACHE_FILE)
+        return NvmetBackend(host, executor, DISK_DIR, NQN_BASE)
     raise RuntimeError(f"unknown backend: {BACKEND} (expect stgt|lio|nvmet)")
 
 

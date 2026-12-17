@@ -37,7 +37,9 @@ from .fleet import routes_agents as agents
 from .fleet import routes_credentials as credentials_routes
 from .fleet import routes_devices as devices
 from .fleet import routes_worker_disks as worker_disks
+from .fleet import routes_storage_resources as storage_resources_routes
 from .fleet import routes_workers as workers
+from .fleet import storage_resources as storage_resources_service
 from .pki import boot as boot_pki
 from .pki import keyvault as pki_keyvault
 from .pki import routes as certs
@@ -50,6 +52,7 @@ log = logging.getLogger("control-plane")
 async def lifespan(app: FastAPI):
     # 凭据对账线程：控制面→Agent 推送的幂等重放（间隔 ≤0 禁用，测试环境用）
     worker_credentials.start_credential_reconciler()
+    storage_resources_service.start_storage_reconciler()
     # CRL 定期重签：防止长跑超过 nextUpdate 后 nginx 拒绝全部客户端证书
     crl_stop = maintenance.start_crl_refresher()
     yield
@@ -81,6 +84,7 @@ app.include_router(agents.router)
 app.include_router(workers.router)
 app.include_router(worker_disks.router)
 app.include_router(credentials_routes.router)
+app.include_router(storage_resources_routes.router)
 app.include_router(operations.router)
 app.include_router(tokens.router)
 app.include_router(certs.router)

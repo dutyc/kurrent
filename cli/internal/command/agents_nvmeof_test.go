@@ -1,0 +1,137 @@
+package command
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestAgentsNvmeofShowAndLifecycle(t *testing.T) {
+	isolateCLI(t)
+	stub := newAPIStub(t, 200, `{"operation_id":"op-1","status":"ok","error":"","steps":[],"resource":{"kind":"volume","id":"data.img","state":"synced"}}`)
+	code, stdout, stderr := captureCLI(t, func() {
+		cmdAgentsNvmeof([]string{"volumes", "create", "a1b2c3d4e5f6", "--name", "data.img", "--size", "10G"})
+	})
+	if code != 0 {
+		t.Fatalf("code=%d stderr=%s", code, stderr)
+	}
+	calls := stub.Calls()
+	if len(calls) != 1 || calls[0].Method != "POST" || calls[0].Path != "/agents/a1b2c3d4e5f6/nvmeof/volumes" {
+		t.Fatalf("API calls = %+v", calls)
+	}
+	body := decodeBody(t, calls[0])
+	if body["name"] != "data.img" || body["size"] != "10G" || body["master"] != "" {
+		t.Fatalf("request body = %v", body)
+	}
+	if !strings.Contains(stdout, "operation op-1: ok") {
+		t.Fatalf("stdout = %q", stdout)
+	}
+}
+
+func TestAgentsNvmeofStatusFailureExitsOne(t *testing.T) {
+	isolateCLI(t)
+	newAPIStub(t, 200, `{"operation_id":"op-2","status":"failed","error":"node offline","steps":[]}`)
+	code, stdout, stderr := captureCLI(t, func() {
+		cmdAgentsNvmeof([]string{"retry", "a1b2c3d4e5f6"})
+	})
+	if code != 1 {
+		t.Fatalf("code=%d want 1 (stderr=%s)", code, stderr)
+	}
+	if !strings.Contains(stdout, "operation op-2: failed") || !strings.Contains(stderr, "node offline") {
+		t.Fatalf("stdout=%q stderr=%q", stdout, stderr)
+	}
+}
+
+func TestAgentsNvmeofHostSecretNeverOnCommandLine(t *testing.T) {
+	isolateCLI(t)
+	stub := newAPIStub(t, 201, `{"status":"ok","operation_id":"op-3"}`)
+	code, _, stderr := captureCLI(t, func() {
+		cmdAgentsNvmeof([]string{"hosts", "create", "a1b2c3d4e5f6",
+			"--hostnqn", "nqn.2026-07.com.test:host.client", "--secret", "DHHC-1:01:x"})
+	})
+	if code != 2 || !strings.Contains(stderr, "does not accept plaintext") {
+		t.Fatalf("code=%d stderr=%s", code, stderr)
+	}
+	if stub.HitCount() != 0 {
+		t.Fatalf("usage error triggered an API call: %+v", stub.Calls())
+	}
+}
+
+func TestAgentsNvmeofHostGenerateDoesNotEchoSecret(t *testing.T) {
+	isolateCLI(t)
+	stub := newAPIStub(t, 201, `{"status":"ok","operation_id":"op-4"}`)
+	code, stdout, stderr := captureCLI(t, func() {
+		cmdAgentsNvmeof([]string{"hosts", "create", "a1b2c3d4e5f6",
+			"--hostnqn", "nqn.2026-07.com.test:host.client", "--generate"})
+	})
+	if code != 0 {
+		t.Fatalf("code=%d stderr=%s", code, stderr)
+	}
+	calls := stub.Calls()
+	if len(calls) != 1 {
+		t.Fatalf("API calls = %+v", calls)
+	}
+	body := decodeBody(t, calls[0])
+	secret, _ := body["secret"].(string)
+	if !strings.HasPrefix(secret, "DHHC-1:01:") {
+		t.Fatalf("generated secret missing from request: %v", body)
+	}
+	if strings.Contains(stdout, secret) || strings.Contains(stderr, secret) {
+		t.Fatalf("secret echoed in output: stdout=%q stderr=%q", stdout, stderr)
+	}
+}
+
+func TestAgentsNvmeofAdoptHostRejectsGenerate(t *testing.T) {
+	isolateCLI(t)
+	stub := newAPIStub(t, 201, `{"status":"ok","operation_id":"op-adopt"}`)
+	code, _, stderr := captureCLI(t, func() {
+		cmdAgentsNvmeof([]string{"adopt", "a1b2c3d4e5f6", "host",
+			"nqn.2026-07.com.test:host.client", "--generate"})
+	})
+	if code != 2 {
+		t.Fatalf("code=%d want 2 (stderr=%s)", code, stderr)
+	}
+	if stub.HitCount() != 0 {
+		t.Fatalf("adopt --generate triggered an API call: %+v", stub.Calls())
+	}
+}
+
+func TestAgentsNvmeofHelpLeavesResolve(t *testing.T) {
+	for _, topic := range [][]string{
+		{"agents", "nvmeof", "show"},
+		{"agents", "nvmeof", "volumes", "create"},
+		{"agents", "nvmeof", "hosts", "set-credential"},
+		{"agents", "nvmeof", "operations"},
+	} {
+		code, stdout, stderr := captureCLI(t, func() { helpCommand(topic) })
+		if code != 0 || !strings.Contains(stdout, "Usage:") || stderr != "" {
+			t.Fatalf("%v: code=%d stdout=%q stderr=%q", topic, code, stdout, stderr)
+		}
+	}
+	isolateCLI(t)
+	code, stdout, stderr := captureCLI(t, func() {
+		cmdAgentsNvmeof([]string{"volumes", "help", "create"})
+	})
+	if code != 0 || !strings.Contains(stdout, "Usage:") || stderr != "" {
+		t.Fatalf("group help leaf: code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+}
+
+func TestAgentsNvmeofUsageValidationHasNoSideEffects(t *testing.T) {
+	cases := [][]string{
+		{"volumes", "create", "a1b2c3d4e5f6", "--name", "data.img"},
+		{"volumes", "create", "a1b2c3d4e5f6", "--name", "data.img", "--size", "1G", "--master", "m"},
+		{"ports", "create", "a1b2c3d4e5f6", "--port-id", "2", "--trsvcid", "4431", "--adrfam", "bad"},
+		{"ports", "create", "a1b2c3d4e5f6", "--port-id", "2", "--trsvcid", "4431", "--adrfam", "ipv4", "--traddr", "::1"},
+	}
+	for _, args := range cases {
+		isolateCLI(t)
+		stub := newAPIStub(t, 201, `{"status":"ok","operation_id":"op"}`)
+		code, _, stderr := captureCLI(t, func() { cmdAgentsNvmeof(args) })
+		if code != 2 || stderr == "" {
+			t.Fatalf("%v: code=%d stderr=%q", args, code, stderr)
+		}
+		if stub.HitCount() != 0 {
+			t.Fatalf("%v triggered API call: %+v", args, stub.Calls())
+		}
+	}
+}

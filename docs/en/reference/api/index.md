@@ -39,7 +39,7 @@ It does not configure storage backends directly or host boot static files: `menu
 | [Device Pool](./devices.md) | Device ledger, binding, revocation and attestation baselines |
 | [Workers](./workers.md) | Worker identity, queries, rebinding and batch operations |
 | [System Disks and Credentials](./disks.md) | Disk creation, default disk, deletion and NVMe-oF credentials |
-| [Agents and Storage](./agents.md) | Agent ledger, master tags, LUNs and the master image list |
+| [Agents and Storage](./agents.md) | Agent ledger, master tags, NVMe-oF resources, compatibility-backend LUNs and the master image list |
 | [Identity and PKI](./identity.md) | Tokens, one-command join, sessions and certificate revocation |
 | [Operations and Verification](./operations.md) | Operation log and the typical call sequence |
 
@@ -100,7 +100,28 @@ It does not configure storage backends directly or host boot static files: `menu
 | `POST` | `/enroll/renew` | Renew component certificates (`component` principal only, see [Identity and PKI](./identity.md)) |
 | `GET` | `/crl/nodes.crl` | Public read-only nodes CRL (unauthenticated, GET/HEAD only, for revoked-component startup self-check; see [Identity and PKI](./identity.md)) |
 | `DELETE` | `/agents/{agent_id}` | Remove an Agent’s registry entry (incl. master-tag cleanup, see [Agents and storage](./agents.md)) |
-| `GET` | `/agents/{agent_id}/luns` | List targets/LUNs on a given Agent (NVMe-oF primary path and iSCSI compatibility backends, see [Agents and Storage](./agents.md)) |
+| `GET` | `/agents/{agent_id}/luns` | List targets/LUNs on a given Agent (iSCSI compatibility backends, see [Agents and Storage](./agents.md)) |
+| `GET` | `/agents/{agent_id}/nvmeof` | Read node NVMe-oF capabilities, sync state, desired and actual resources, and sessions (see [Agents and Storage](./agents.md)) |
+| `POST` | `/agents/{agent_id}/nvmeof/retry` | Trigger resource reconciliation for the node immediately (see [Agents and Storage](./agents.md)) |
+| `POST` | `/agents/{agent_id}/nvmeof/adopt` | Adopt unmanaged node objects into operator desired state (see [Agents and Storage](./agents.md)) |
+| `POST` | `/agents/{agent_id}/nvmeof/discard` | Delete unmanaged node objects (see [Agents and Storage](./agents.md)) |
+| `GET` | `/agents/{agent_id}/nvmeof/operations` | Read node resource operation records and filters (see [Agents and Storage](./agents.md)) |
+| `POST` | `/agents/{agent_id}/nvmeof/volumes` | Create an NVMe-oF volume (see [Agents and Storage](./agents.md)) |
+| `DELETE` | `/agents/{agent_id}/nvmeof/volumes/{name}` | Delete an NVMe-oF volume (see [Agents and Storage](./agents.md)) |
+| `POST` | `/agents/{agent_id}/nvmeof/ports` | Create an NVMe-oF port (see [Agents and Storage](./agents.md)) |
+| `DELETE` | `/agents/{agent_id}/nvmeof/ports/{port_id}` | Delete an NVMe-oF port (see [Agents and Storage](./agents.md)) |
+| `POST` | `/agents/{agent_id}/nvmeof/subsystems` | Create a subsystem (see [Agents and Storage](./agents.md)) |
+| `DELETE` | `/agents/{agent_id}/nvmeof/subsystems/{nqn}` | Delete a subsystem (see [Agents and Storage](./agents.md)) |
+| `POST` | `/agents/{agent_id}/nvmeof/subsystems/{nqn}/namespaces` | Create a namespace (see [Agents and Storage](./agents.md)) |
+| `DELETE` | `/agents/{agent_id}/nvmeof/subsystems/{nqn}/namespaces/{nsid}` | Delete a namespace (see [Agents and Storage](./agents.md)) |
+| `POST` | `/agents/{agent_id}/nvmeof/hosts` | Create a host and DHHC-1 credential (see [Agents and Storage](./agents.md)) |
+| `PUT` | `/agents/{agent_id}/nvmeof/hosts/{hostnqn}/credential` | Rotate a local host credential (see [Agents and Storage](./agents.md)) |
+| `DELETE` | `/agents/{agent_id}/nvmeof/hosts/{hostnqn}` | Delete a host (see [Agents and Storage](./agents.md)) |
+| `PUT` | `/agents/{agent_id}/nvmeof/subsystems/{nqn}/hosts/{hostnqn}` | Grant a host access to a subsystem (see [Agents and Storage](./agents.md)) |
+| `DELETE` | `/agents/{agent_id}/nvmeof/subsystems/{nqn}/hosts/{hostnqn}` | Revoke a host grant (see [Agents and Storage](./agents.md)) |
+| `PUT` | `/agents/{agent_id}/nvmeof/ports/{port_id}/subsystems/{nqn}` | Attach a subsystem to a port (see [Agents and Storage](./agents.md)) |
+| `DELETE` | `/agents/{agent_id}/nvmeof/ports/{port_id}/subsystems/{nqn}` | Detach a subsystem from a port (see [Agents and Storage](./agents.md)) |
+| `POST` | `/agents/{agent_id}/nvmeof/subsystems/{nqn}/kick` | Drop existing controller connections of a subsystem (see [Agents and Storage](./agents.md)) |
 | `GET` | `/masters` | Aggregate master image inventory from all storage nodes (merged with registered tags, for clone selection, see [Agents and Storage](./agents.md)) |
 | `PUT` | `/agents/{agent_id}/masters/{master_name}/tag` | Register a master tag (os / os_version annotations, see [Agents and storage](./agents.md)) |
 | `DELETE` | `/agents/{agent_id}/masters/{master_name}/tag` | Clear a master tag (see [Agents and storage](./agents.md)) |

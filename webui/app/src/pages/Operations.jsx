@@ -1,9 +1,11 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { getOperations } from '../api/client'
 import { useI18n } from '../i18n'
 import Button from '../components/Button'
 import Badge from '../components/Badge'
 import EmptyState from '../components/EmptyState'
+import Input from '../components/Input'
+import Select from '../components/Select'
 import './Operations.css'
 
 export default function Operations() {
@@ -14,16 +16,25 @@ export default function Operations() {
   const [hasMore, setHasMore] = useState(true)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
+  const [filters, setFilters] = useState({
+    agent_id: '', resource_kind: '', resource_id: '', actor: '', status: '', op: '',
+  })
+  const [appliedFilters, setAppliedFilters] = useState({
+    agent_id: '', resource_kind: '', resource_id: '', actor: '', status: '', op: '',
+  })
+  const loadSeq = useRef(0)
 
-  // 分类：带 worker_id 归 worker；带 agent 归 agent；其余归 other
+  // 分类：带 worker_id 归 worker；带 agent/agent_id 归 agent；其余归 other
   const catOf = (op) =>
-    op.worker_id ? 'worker' : op.agent ? 'agent' : 'other'
+    op.worker_id ? 'worker' : (op.agent || op.agent_id) ? 'agent' : 'other'
 
-  const load = useCallback(async (since = 0, append = false) => {
+  const load = useCallback(async (since = 0, append = false, activeFilters = {}) => {
+    const seq = ++loadSeq.current
     setLoading(true)
     setError(null)
     try {
-      const data = await getOperations(since, 50)
+      const data = await getOperations(since, 50, null, null, activeFilters)
+      if (seq !== loadSeq.current) return
       const newEntries = data.entries || []
       const reversed = [...newEntries].reverse()
       if (append) {
@@ -35,18 +46,19 @@ export default function Operations() {
       setCursor(nextCursor)
       setHasMore(newEntries.length === 50)
     } catch (e) {
-      setError(e.message)
+      if (seq === loadSeq.current) setError(e.message)
     } finally {
-      setLoading(false)
+      if (seq === loadSeq.current) setLoading(false)
     }
   }, [])
 
   useEffect(() => {
-    load(0)
-  }, [load])
+    load(0, false, {})
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   const loadMore = () => {
-    if (cursor > 0) load(cursor, true)
+    if (cursor > 0) load(cursor, true, appliedFilters)
   }
 
   const renderValue = (val) => {
@@ -80,6 +92,47 @@ export default function Operations() {
       <h2 className="page-title">{t('operations.title')}</h2>
 
       {error && <p className="page-error">{error}</p>}
+
+      <div className="ops-filters">
+        <Input label={t('operations.filterAgent')} name="ops_agent"
+          value={filters.agent_id}
+          onChange={(e) => setFilters((p) => ({ ...p, agent_id: e.target.value }))} />
+        <Select label={t('operations.filterResourceKind')} name="ops_kind"
+          value={filters.resource_kind}
+          onChange={(e) => setFilters((p) => ({ ...p, resource_kind: e.target.value }))}
+          options={[
+            { value: '', label: t('operations.filterAll') },
+            ...['volume', 'port', 'subsystem', 'namespace', 'host', 'grant', 'port_link']
+              .map((k) => ({ value: k, label: k })),
+          ]} />
+        <Input label={t('operations.filterResourceId')} name="ops_resource"
+          value={filters.resource_id}
+          onChange={(e) => setFilters((p) => ({ ...p, resource_id: e.target.value }))} />
+        <Input label={t('operations.filterActor')} name="ops_actor"
+          value={filters.actor}
+          onChange={(e) => setFilters((p) => ({ ...p, actor: e.target.value }))} />
+        <Select label={t('operations.filterStatus')} name="ops_status"
+          value={filters.status}
+          onChange={(e) => setFilters((p) => ({ ...p, status: e.target.value }))}
+          options={[
+            { value: '', label: t('operations.filterAll') },
+            ...['pending', 'ok', 'partial', 'failed', 'skipped']
+              .map((v) => ({ value: v, label: v })),
+          ]} />
+        <Input label={t('operations.filterOp')} name="ops_op"
+          value={filters.op}
+          onChange={(e) => setFilters((p) => ({ ...p, op: e.target.value }))} />
+        <Button onClick={() => {
+          setAppliedFilters(filters)
+          load(0, false, filters)
+        }}>{t('operations.applyFilters')}</Button>
+        <Button variant="ghost" onClick={() => {
+          const empty = { agent_id: '', resource_kind: '', resource_id: '', actor: '', status: '', op: '' }
+          setFilters(empty)
+          setAppliedFilters(empty)
+          load(0, false, empty)
+        }}>{t('operations.clearFilters')}</Button>
+      </div>
 
       {loading && entries.length === 0 ? (
         <p className="page-loading">{t('common.loading')}</p>

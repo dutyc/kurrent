@@ -81,10 +81,56 @@ def get_worker_disks_status(worker_id: str):
     for agent_id in {d.get("agent") for d in disks if d.get("agent")}:
         try:
             agent = agents.get(agent_id)
-            targets = agents.client(agent).disk_status()
+            client = agents.client(agent)
+            backend = str((client.capabilities() or {}).get("backend", ""))
         except KeyError:
             agent_errors[agent_id] = f"agent not registered: {agent_id}"
             continue
+        except AgentAPIError as exc:
+            agent_errors[agent_id] = exc.detail
+            continue
+        except Exception as exc:
+            agent_errors[agent_id] = str(exc)
+            continue
+        if backend == "nvmet":
+            from . import storage_resources as storage_svc
+            try:
+                view = storage_svc.topology_view(agent_id)
+            except Exception as exc:
+                agent_errors[agent_id] = str(exc)
+                continue
+            node = view.get("node") or {}
+            if not node.get("reachable"):
+                agent_errors[agent_id] = node.get("last_error") or f"agent unreachable: {agent_id}"
+                continue
+            volumes = {v["id"]: v.get("actual") or {}
+                       for v in view["resources"].get("volumes", [])}
+            for s in view["resources"].get("subsystems", []):
+                actual = s.get("actual") or {}
+                nqn = s["id"]
+                namespaces = actual.get("namespaces") or []
+                luns = []
+                for ns in namespaces:
+                    backing = ns.get("device_path") or ""
+                    vol = volumes.get(ns.get("volume") or "") or {}
+                    luns.append({"nsid": ns.get("nsid"), "backing": backing,
+                                 "size": vol.get("size"),
+                                 "physical_bytes": vol.get("allocated_bytes")})
+                controllers = actual.get("controllers") or []
+                if isinstance(controllers, list):
+                    controllers = [c.get("id") if isinstance(c, dict) else str(c)
+                                   for c in controllers]
+                status_by_nqn[nqn] = {
+                    "nqn": nqn,
+                    "exported": bool(actual.get("ports")),
+                    "hosts": [h.get("hostnqn") if isinstance(h, dict) else str(h)
+                              for h in actual.get("hosts", [])],
+                    "controllers": controllers,
+                    "luns": luns,
+                }
+            continue
+        try:
+            targets = client.disk_status()
         except AgentAPIError as exc:
             agent_errors[agent_id] = exc.detail
             continue

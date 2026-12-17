@@ -483,18 +483,20 @@ key — DHHC-1 is NVMe-oF-specific. The manual endpoints in this section are the
 **explicit rotation / revocation** (revocation deletes the entry, so a later disk creation won't
 resurrect it).
 
-After a credential write, the Control Plane **pushes the desired state to the Agent(s) hosting
-the Worker’s system disks** (audited as `credential.push`, never logging the key itself). The push
-body carries the plaintext key plus the **`tls_psk` derived from it** (besides registering hosts,
-the Agent relays `PUT /subsystems/{nqn}/tls` to the host service to inject the PSK into the kernel's
-global `.nvme` keyring; revocation removes it). The
-Agent relays to the storage node’s nvmet host service to register hosts (the subsystem NQN is
-the disk NQN — the NQN is the authoritative disk identifier and the IQN is derived from it
-(`iqn.` + nqn[4:]); IQNs are never used as subsystem NQNs (NVMe Base Spec §7.9 requires the
-`nqn.` prefix). The **Host NQN is worker-derived**: `nqn.<…>:host.<worker_id>` (base = the disk
-NQN prefix, i.e. the node's `spec.agent.nqnBase`) and is injected via `/boot-vars` to override
-the firmware's built-in default (the firmware derives it from the SMBIOS UUID by default; without
-the override authentication always fails).
+After a credential write, the Control Plane updates the system host resources with
+`credential_source=worker:<id>` on each Agent hosting the Worker’s disks and applies a full
+snapshot through the storage resource coordinator (audited as `credential.push`, never logging
+the key itself). The snapshot carries the host key and the **`tls_psk` derived from it**; the
+Agent and nvmet-host register the host, grant, and inject the PSK into the kernel's global
+`.nvme` keyring. Revocation sends the system host as a tombstone and kicks connections of the
+Worker's subsystems.
+
+System-disk resource composition uses the disk NQN as the subsystem NQN (the NQN is the
+authoritative disk identifier and the IQN is derived from it; IQNs are never used as subsystem
+NQNs because NVMe Base Spec §7.9 requires the `nqn.` prefix). The **Host NQN is worker-derived**:
+`nqn.<…>:host.<worker_id>` (base = the disk NQN prefix, i.e. the node's `spec.agent.nqnBase`) and
+is injected via `/boot-vars` to override the firmware's built-in default (the firmware derives it
+from the SMBIOS UUID by default; without the override authentication always fails).
 
 **Push reconciliation**: the per-Agent outcome of every push is
 recorded in the `credential_pushes` table in `state/kurrent.db` (key = `worker_id/agent_id`, storing the audit hash of the
@@ -503,21 +505,20 @@ thread (default interval 60s, `KURRENT_CP_CREDENTIAL_RECONCILE_INTERVAL` seconds
 compares desired state against the records: pairs whose key hash matches and whose **per-pair
 application is confirmed** are skipped, everything else is replayed idempotently — closing three
 silent gaps: failed pushes without retry, crash windows (ledger changed, nothing pushed) and
-undelivered revocations. `ok` does not mean HTTP 200: the Agent must report `tls_expected`
-(number of subsystems × hosts) and `tls_applied`, and they must match; an old Agent that does not
-report application results, a partial application, or a target-count mismatch is recorded as
-`failed` (fail-closed, never mistaking "sent" for "applied"). When the Agent reports
-`tls_unavailable` (host TLS port not ready, 409) for every target the outcome is `degraded` —
-the authentication key is written but the transport-encryption PSK is not, so boot still fails;
-reconciliation keeps retrying and flips to `ok` once the port is ready.
+undelivered revocations. `ok` means the resource snapshot converged with no failed steps. When only the `set-tls-key`
+step fails because the target TLS port is not ready, the outcome is `degraded` — the
+authentication key is written but the transport-encryption PSK is not, so boot still fails;
+reconciliation keeps retrying and flips to `ok` once the port is ready. All other failures are
+recorded as `failed`.
 
-Even when the ledger says `ok` and the hash matches, reconciliation re-checks the host's kernel
-`.nvme` keyring through the Agent's credential-status query: for a set desired state every
-(subsystem, host) PSK must be present, and for a revocation every one must be absent; otherwise it
-re-pushes — a host reboot clears the keyring, so "the last push succeeded" is not trusted on its
-own. Each push carries a monotonic `generation`: the Agent rejects stale values and the ledger
-rejects stale write-backs (out-of-order or concurrent replays cannot overwrite a newer key with an
-older one); after revocation the entry is deleted but the generation tombstone is kept. Deleting a
+Even when the ledger says `ok` and the hash matches, reconciliation re-checks the actual topology
+through the Agent for the host's `dhchap_configured`, grants, and `tls_psk_present`: for a set
+desired state every pair must be present, and for a revocation every one must be absent; otherwise
+it re-pushes — a host reboot clears the keyring, so "the last push succeeded" is not trusted on its
+own. Each push carries a monotonic `generation`: the control plane rejects stale pushes inside the
+per-node lock against the latest generation (out-of-order or concurrent replays cannot overwrite
+a newer key with an older one, and advance the desired revision), and the ledger rejects stale
+write-backs; after revocation the entry is deleted but the generation tombstone is kept. Deleting a
 subsystem also removes all PSKs under it in the host service, and service startup garbage-collects
 keys whose subsystem no longer exists.
 

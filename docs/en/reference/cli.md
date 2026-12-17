@@ -63,6 +63,7 @@ kurrent [--credentials PATH] [--server URL] [--token T] <group> <verb> [args]
 | | `components` / `revoke-component` | Storage-node component certificates: listing and revocation |
 | `credentials` | `install` / `show` / `remove` | Management credential user snapshot |
 | `agents` | `list` / `get` / `add` / `edit` / `remove` / `probe` | Storage Agent ledger and capability probing |
+| | `nvmeof` subcommand group | Storage-node NVMe-oF resource and operation record management |
 | `workers` | `list` / `get` | Worker ledger (read-only) |
 | | `credential show` / `set` / `revoke` | View, rotate, and revoke NVMe-oF authentication keys |
 | `ops` | `list` | Operation audit log |
@@ -178,6 +179,38 @@ kurrent workers credential revoke storage-worker-01
 ```
 
 `--generate` creates a 32-byte key in place without printing plaintext; an existing key is passed via `--secret-file` (mode 0600) or `--secret-stdin`, never as plaintext `--secret` on the command line. `set` reports per-Agent delivery status; the reconciliation thread retries failed deliveries. After revocation, the device's next boot is refused and established data-plane connections are dropped.
+
+## Storage-Node NVMe-oF Resources
+
+`kurrent agents nvmeof` manages volumes, ports, subsystems, namespaces, hosts, grants, and port links on nvmet nodes, and reads desired and actual state plus operation records. System-owned resources are read-only; recovery uses `retry` and `kick`.
+
+```bash
+kurrent agents nvmeof show <agent-id> [-o table|json]
+kurrent agents nvmeof retry <agent-id>
+kurrent agents nvmeof volumes create <agent-id> --name NAME (--size SIZE | --master MASTER)
+kurrent agents nvmeof volumes delete <agent-id> <name>
+kurrent agents nvmeof ports create <agent-id> --port-id ID --trsvcid PORT [--traddr ADDR] [--adrfam ipv4|ipv6]
+kurrent agents nvmeof ports delete <agent-id> <port-id>
+kurrent agents nvmeof subsystems create <agent-id> <nqn>
+kurrent agents nvmeof subsystems delete <agent-id> <nqn>
+kurrent agents nvmeof subsystems kick <agent-id> <nqn>
+kurrent agents nvmeof namespaces create <agent-id> <nqn> --nsid N --volume VOLUME
+kurrent agents nvmeof namespaces delete <agent-id> <nqn> <nsid>
+kurrent agents nvmeof hosts create <agent-id> --hostnqn NQN [--credential-source local|worker:ID] (--secret-file FILE | --secret-stdin | --generate)
+kurrent agents nvmeof hosts set-credential <agent-id> <hostnqn> (--secret-file FILE | --secret-stdin | --generate)
+kurrent agents nvmeof hosts delete <agent-id> <hostnqn>
+kurrent agents nvmeof grants add <agent-id> <nqn> <hostnqn>
+kurrent agents nvmeof grants remove <agent-id> <nqn> <hostnqn>
+kurrent agents nvmeof port-links add <agent-id> <port-id> <nqn>
+kurrent agents nvmeof port-links remove <agent-id> <port-id> <nqn>
+kurrent agents nvmeof adopt <agent-id> <kind> <id> [--credential-source local|worker:ID] [--secret-file FILE | --secret-stdin]
+kurrent agents nvmeof discard <agent-id> <kind> <id>
+kurrent agents nvmeof operations <agent-id> [--operation-id ID] [--resource-kind KIND] [--resource-id ID]
+                                [--actor ACTOR] [--status STATUS] [--op OP] [--since N] [--limit N]
+                                [--order asc|desc] [-o table|json]
+```
+
+Host secrets are never accepted as command-line plaintext; use `--secret-file`, `--secret-stdin`, or `--generate`. Write commands print `operation_id`, convergence status, and failure reasons; `failed` or `partial` exits with code 1 while desired state is retained for control-plane reconciliation; `skipped` succeeds without changes. Unmanaged node objects appear as `foreign` and can be adopted or discarded.
 
 ## Devices
 

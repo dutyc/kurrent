@@ -6,6 +6,7 @@ const VARIANT_MAP = {
   healthy: 'badge-ok',
   error: 'badge-error',
   degraded: 'badge-warn',
+  warn: 'badge-warn',
   installing: 'badge-warn',
   partial: 'badge-warn',
   started: 'badge-warn',

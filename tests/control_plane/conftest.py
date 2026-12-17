@@ -187,7 +187,12 @@ def mock_agent_client(monkeypatch):
     """
     from control_plane.app.fleet.registry import registry as agents
 
+    nvme_fake = FakeNvmetAgentClient()
     fake = SimpleNamespace(
+        nvme=nvme_fake,
+        nvmeof_state=nvme_fake.nvmeof_state,
+        nvmeof_apply=nvme_fake.nvmeof_apply,
+        nvmeof_action=nvme_fake.nvmeof_action,
         healthz=lambda: {"status": "ok"},
         capabilities=lambda: {"base_nqn": "nqn.2026-07.com.test", "cd": False, "backend": "stgt"},
         create_disk=lambda iqn, filename, **kw: {"iqn": iqn, "backing": f"/srv/iscsi/{filename}"},
@@ -205,5 +210,167 @@ def mock_agent_client(monkeypatch):
             "present_all": bool(sub_nqns and host_nqns),
         },
     )
+    monkeypatch.setattr(agents, "client", lambda agent: fake)
+    return fake
+
+
+class FakeNvmetAgentClient:
+    """运维资源协议的内存 nvmet Agent：按期望快照收敛并返回 observed 状态。"""
+
+    def __init__(self, agent_id: str = "a1b2c3d4e5f6"):
+        self.agent_id = agent_id
+        self.snapshot: dict = {}
+        self.accepted_revision = 0
+        self.applied_revision = 0
+        self.kicks: list[str] = []
+        self.fail_error: tuple[int, str] | None = None
+        self.apply_steps: list[dict] = []
+        self.apply_error: str = ""
+        self.psk_present: bool = True
+        self.steps: list[dict] = []
+        self.apply_count = 0
+        self.default_port = {"port_id": "1", "trsvcid": "4421", "traddr": "0.0.0.0",
+                             "adrfam": "ipv4", "tsas": "tls1.3"}
+
+    def healthz(self, **kw):
+        return {"status": "ok", "backend": "nvmet", "backend_ready": True}
+
+    def capabilities(self):
+        return {"backend": "nvmet", "cd": False, "base_nqn": "nqn.2026-07.com.test",
+                "port": dict(self.default_port)}
+
+    def list_masters(self):
+        return {"masters": [{"name": name} for name in FAKE_MASTERS]}
+
+    def _observed(self):
+        snap = self.snapshot or {}
+        def active(key):
+            return [x for x in snap.get(key, []) if not x.get("deleted")]
+        links = active("port_links")
+        grants = active("grants")
+        namespaces = active("namespaces")
+        ports = {self.default_port["port_id"]: {
+            **self.default_port, "protected": True,
+            "ready": True,
+            "subsystems": sorted({l["nqn"] for l in links
+                                  if l["port_id"] == self.default_port["port_id"]}),
+        }}
+        for p in active("ports"):
+            ports[p["port_id"]] = {
+                "port_id": p["port_id"], "trsvcid": p.get("trsvcid", ""),
+                "traddr": p.get("traddr", ""), "adrfam": p.get("adrfam", "ipv4"),
+                "tsas": "tls1.3", "ready": True, "protected": False,
+                "subsystems": sorted({l["nqn"] for l in links if l["port_id"] == p["port_id"]}),
+            }
+        subs = []
+        for s in active("subsystems"):
+            nqn = s["nqn"]
+            subs.append({
+                "nqn": nqn,
+                "allow_any_host": False,
+                "namespaces": [{
+                    "nsid": n["nsid"], "enable": True,
+                    "device_path": f"/srv/nvmet-disks/{n['volume']}",
+                    "volume": n["volume"],
+                } for n in namespaces if n["nqn"] == nqn],
+                "ports": sorted({l["port_id"] for l in links if l["nqn"] == nqn}),
+                "hosts": [{
+                    "hostnqn": g["hostnqn"], "dhchap_configured": True,
+                    "tls_psk_present": self.psk_present,
+                } for g in grants if g["nqn"] == nqn],
+                "controllers": [{"id": "ctrl-1"}] if any(
+                    g["nqn"] == nqn for g in grants) else [],
+            })
+        return {
+            "observed_at": "2026-12-16T00:00:00+00:00",
+            "boot_id": "test-boot",
+            "capabilities": self.capabilities(),
+            "ports": list(ports.values()),
+            "subsystems": subs,
+            "hosts": [{"hostnqn": h["hostnqn"], "dhchap_configured": True,
+                       "allowed_subsystems": sorted(
+                           g["nqn"] for g in grants if g["hostnqn"] == h["hostnqn"])}
+                      for h in active("hosts")],
+            "volumes": [{"name": v["name"], "size": 1024, "allocated_bytes": 4096,
+                           "master": False} for v in active("volumes")],
+            "executor": {
+                "desired_revision": self.accepted_revision,
+                "applied_revision": self.applied_revision,
+                "cache_loaded": bool(self.snapshot),
+                "last_sync_at": "2026-12-16T00:00:00+00:00",
+                "last_error": "",
+                "last_result": {"status": "ok", "steps": self.steps},
+            },
+        }
+
+    def nvmeof_state(self):
+        from control_plane.app.fleet.client import AgentAPIError
+        if self.fail_error is not None and self.fail_error[0] in (0, 503):
+            code, detail = self.fail_error
+            raise AgentAPIError(self.agent_id, code, detail)
+        return self._observed()
+
+    def _merge_foreign(self, old: dict, new: dict) -> dict:
+        """与真实 Agent 一致：未在期望快照中出现、也无墓碑的对象保留为 foreign。"""
+        keys = {
+            "ports": lambda x: x.get("port_id"),
+            "volumes": lambda x: x.get("name"),
+            "subsystems": lambda x: x.get("nqn"),
+            "namespaces": lambda x: (x.get("nqn"), x.get("nsid")),
+            "hosts": lambda x: x.get("hostnqn"),
+            "grants": lambda x: (x.get("nqn"), x.get("hostnqn")),
+            "port_links": lambda x: (x.get("port_id"), x.get("nqn")),
+        }
+        merged = dict(new)
+        for key, fn in keys.items():
+            cur = list(new.get(key, []))
+            seen = {fn(x) for x in cur}
+            for item in old.get(key, []):
+                if fn(item) not in seen:
+                    cur.append(dict(item))
+            merged[key] = cur
+        return merged
+
+    def nvmeof_apply(self, snap):
+        from control_plane.app.fleet.client import AgentAPIError
+        if self.fail_error is not None:
+            code, detail = self.fail_error
+            raise AgentAPIError(self.agent_id, code, detail)
+        rev = int(snap.get("revision") or 0)
+        if rev < self.accepted_revision:
+            raise AgentAPIError(self.agent_id, 409,
+                                f"stale revision {rev}; accepted {self.accepted_revision}")
+        snap = self._merge_foreign(self.snapshot or {}, snap)
+        self.snapshot = snap
+        self.accepted_revision = rev
+        self.apply_count += 1
+        if self.apply_steps or self.apply_error:
+            self.steps = list(self.apply_steps)
+            return {"status": "partial", "error": self.apply_error,
+                    "steps": list(self.apply_steps), "revision": rev,
+                    "operation_id": snap.get("operation_id", ""),
+                    "state": self._observed()}
+        self.applied_revision = rev
+        self.steps = []
+        return {"status": "ok", "error": "", "steps": [], "revision": rev,
+                "operation_id": snap.get("operation_id", ""), "state": self._observed()}
+
+    def nvmeof_action(self, action, **kw):
+        from control_plane.app.fleet.client import AgentAPIError
+        if self.fail_error is not None:
+            code, detail = self.fail_error
+            raise AgentAPIError(self.agent_id, code, detail)
+        if action != "kick":
+            raise AgentAPIError(self.agent_id, 400, f"unsupported action: {action}")
+        nqn = kw.get("subsystem") or ""
+        self.kicks.append(nqn)
+        return {"status": "ok", "action": "kick", "subsystem": nqn}
+
+
+@pytest.fixture()
+def nvmet_agent_client(monkeypatch):
+    """nvmet 资源协议 fake Agent；可在用例里改 fail_error 模拟不可达/失败。"""
+    from control_plane.app.fleet.registry import registry as agents
+    fake = FakeNvmetAgentClient()
     monkeypatch.setattr(agents, "client", lambda agent: fake)
     return fake

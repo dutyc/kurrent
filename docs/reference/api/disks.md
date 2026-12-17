@@ -483,17 +483,17 @@ NVMe-oF 连接认证密钥库（按 Worker 跟盘）：密钥按 `worker_id` 索
 
 **签发时机：建盘即签发**——在 nvmet 后端节点上创建系统盘时（建盘流程第 7 步，单盘与批量相同），控制面为尚无密钥的 Worker 就地生成 DHHC-1 密钥并推送（审计 `credential.issue`）：子系统与它配套的认证密钥同时就位，批量建盘 N 台即 N 份密钥一次到位，无需逐台手工设置。已有密钥的 Worker 建盘**不轮换**（按 Worker 跟盘，多盘共用一把）。非 nvmet 后端（stgt / lio）不签发——DHHC-1 是 NVMe-oF 专属。因此本节的手工端点用途收窄为**显式轮换 / 吊销**（吊销即明确「不用认证」，其条目被删，不会被后续建盘复活）。
 
-凭据写入后控制面会**推送期望状态给持有该 Worker 系统盘的 Agent**（审计 `credential.push`，不记密钥本体）。推送体含明文密钥与**由它派生的 `tls_psk`**：Agent 除登记 hosts 外，还转调宿主服务 `PUT /subsystems/{nqn}/tls` 把 PSK 注入内核全局 `.nvme` keyring；吊销时一并摘除。
+凭据写入后控制面更新该 Worker 在各 Agent 上 `credential_source=worker:<id>` 的 system host 资源，经存储资源协调器整份下发快照（审计 `credential.push`，不记密钥本体）。快照中的 host 携带密钥与**派生的 `tls_psk`**，Agent 与 nvmet-host 完成 host 登记、grant 与内核 `.nvme` keyring 注入；吊销时 system host 以 tombstone 下发并踢断该 Worker 的 subsystem 连接。
 
-Agent 转调存储节点 nvmet 宿主服务登记 hosts（子系统 NQN = 盘 NQN——盘标识权威 = NQN，IQN 由 NQN 派生（`iqn.` + nqn[4:]），不作子系统 NQN 使用；NVMe Base Spec §7.9 要求 `nqn.` 前缀）。**Host NQN = worker 派生** `nqn.<…>:host.<worker_id>`，base 取盘 NQN 前缀 = 节点侧 `spec.agent.nqnBase`，由 `/boot-vars` 注入固件覆盖其内置默认值（固件默认按 SMBIOS UUID 派生，不覆盖必认证失败）。
+系统盘资源组合使用盘 NQN 作为 subsystem NQN（盘标识权威 = NQN，IQN 由 NQN 派生，不作子系统 NQN 使用；NVMe Base Spec §7.9 要求 `nqn.` 前缀）。**Host NQN = worker 派生** `nqn.<…>:host.<worker_id>`，base 取盘 NQN 前缀 = 节点侧 `spec.agent.nqnBase`，由 `/boot-vars` 注入固件覆盖其内置默认值（固件默认按 SMBIOS UUID 派生，不覆盖必认证失败）。
 
 **推送对账**：每次推送的逐 Agent 结果记录在 `state/kurrent.db 的 credential_pushes 表`（键 = `worker_id/agent_id`；含所推密钥的审计哈希与单调 `generation`，不含明文）。控制面对账线程周期（默认 60s，`KURRENT_CP_CREDENTIAL_RECONCILE_INTERVAL` 秒，0 = 禁用）比对「期望 × 记录」：密钥哈希一致且**逐对应用已确认**才跳过，否则幂等重放——覆盖推送失败未重试、进程崩溃缝隙（台账已改未推送）与吊销未送达三类静默缺口。
 
-`ok` 不代表 HTTP 200：Agent 必须回报 `tls_expected`（子系统数 × host 数）与 `tls_applied`，二者相等才算送达。旧 Agent 不回报应用结果、只部分应用或目标数不一致一律记 `failed`（fail-closed，不会把「已下发」误当「已生效」）。Agent 回报中 `tls_unavailable`（目标端 TLS 端口未就绪，409）覆盖全部目标时记 `degraded`——认证密钥已写、传输加密 PSK 未生效，仍不能引导；对账持续重推，端口就绪后自动转 `ok`。
+`ok` 以资源快照收敛成功且无失败步骤为准。仅 `set-tls-key` 步骤因目标端 TLS 端口未就绪失败时记 `degraded`——认证密钥已写、传输加密 PSK 未生效，仍不能引导；对账持续重推，端口就绪后自动转 `ok`。其余失败记 `failed`。
 
-台账为 `ok` 且哈希一致时，对账仍经 Agent 的凭据状态查询回查宿主内核 `.nvme` keyring：设置态要求每个（子系统, host）对的 PSK 都在位，吊销态要求全部不在位，否则重推——宿主机重启会清空 keyring，不能只信「上次推送成功」的台账。
+台账为 `ok` 且哈希一致时，对账仍通过 Agent 实际拓扑回查 host 的 `dhchap_configured`、各 subsystem 的 grant 与 `tls_psk_present`：设置态要求逐对在位，吊销态要求全部不在位，否则重推——宿主机重启会清空 keyring，不能只信「上次推送成功」的台账。
 
-每次推送分配单调 `generation`：Agent 拒绝迟到的旧值，台账也拒绝旧 generation 的回写（乱序/并发重放不会用旧密钥覆盖新密钥）；吊销删除条目后 generation 墓碑保留。删除子系统时宿主服务同步摘除该子系统名下全部 PSK，服务启动时清理 subsystem 已不存在的孤儿 key。
+每次推送分配单调 `generation`：控制面在节点锁内按最新 generation 拒绝迟到的旧推送（乱序/并发重放不会用旧密钥覆盖新密钥，并使期望 revision 前进），台账也拒绝旧 generation 的回写；吊销删除条目后 generation 墓碑保留。删除子系统时宿主服务同步摘除该子系统名下全部 PSK，服务启动时清理 subsystem 已不存在的孤儿 key。
 
 无密钥且无推送历史的对**不推送**、不记台账、不记审计（避免 Agent 离线时出现「同步失败」的虚假故障）——nvmet 建盘已自动签发，实际只剩非 nvmet 后端的盘（DHHC-1 不适用，推送只会得 `n/a`）；一旦有过推送记录，之后的吊销即使未送达也持续重放。Agent 登记被删（登记删除语义）→ 记录剪除，重新登记后自动重推。对账重放仅在状态或密钥变化时记审计（去噪）；用户动作触发的推送照常每次记录。
 

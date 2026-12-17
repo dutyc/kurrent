@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 from . import disks, security
 from .backends import backend
@@ -62,6 +62,83 @@ class CdReq(BaseModel):
     iqn: Optional[str] = None
 
 
+class NvmeofPortSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    port_id: str
+    trsvcid: str
+    traddr: str = "0.0.0.0"
+    adrfam: str = "ipv4"
+    trtype: str = "tcp"
+    tsas: str = "tls1.3"
+    deleted: bool = False
+
+
+class NvmeofVolumeSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str
+    size: str = ""
+    master: str = ""
+    deleted: bool = False
+
+
+class NvmeofSubsystemSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    nqn: str
+    deleted: bool = False
+
+
+class NvmeofNamespaceSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    nqn: str
+    nsid: int
+    volume: str
+    deleted: bool = False
+
+
+class NvmeofHostSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    hostnqn: str
+    secret: str = ""
+    tls_psk: str = ""
+    generation: int = 0
+    deleted: bool = False
+
+
+class NvmeofGrantSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    nqn: str
+    hostnqn: str
+    deleted: bool = False
+
+
+class NvmeofPortLinkSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    port_id: str
+    nqn: str
+    deleted: bool = False
+
+
+class NvmeofDesiredReq(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    revision: int
+    operation_id: str = ""
+    ports: list[NvmeofPortSpec] = Field(default_factory=list)
+    volumes: list[NvmeofVolumeSpec] = Field(default_factory=list)
+    subsystems: list[NvmeofSubsystemSpec] = Field(default_factory=list)
+    namespaces: list[NvmeofNamespaceSpec] = Field(default_factory=list)
+    hosts: list[NvmeofHostSpec] = Field(default_factory=list)
+    grants: list[NvmeofGrantSpec] = Field(default_factory=list)
+    port_links: list[NvmeofPortLinkSpec] = Field(default_factory=list)
+
+
+class NvmeofActionReq(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: str
+    operation_id: str = ""
+    subsystem: Optional[str] = None
+    payload: dict = Field(default_factory=dict)
+
+
 class CredentialPushReq(BaseModel):
     """NVMe-oF 凭据推送（控制面驱动，仅 nvmet 后端）：
     secret=null 吊销该 worker；sub_nqns = 该 worker 在本节点的盘子系统 NQN，host_nqns = 绑定设备派生 NQN。
@@ -91,7 +168,8 @@ _backend_probe_cache: dict = {"ts": 0.0, "value": None}
 
 def _backend_probe() -> Optional[dict]:
     """宿主服务就绪度（nvmet 后端）：可达且 configfs 就绪才算 ready；其他后端无独立探针（None）。"""
-    from .nvmet import NvmetBackend, NvmetHostError
+    from .nvmeof import NvmetBackend
+    from .nvmet import NvmetHostError
     if not isinstance(backend, NvmetBackend):
         return None
     with _backend_probe_lock:
@@ -109,6 +187,19 @@ def _backend_probe() -> Optional[dict]:
     return value
 
 
+def _require_nvmet_resource_backend():
+    from .nvmeof import NvmetBackend
+    if not isinstance(backend, NvmetBackend):
+        raise HTTPException(400, "NVMe-oF resource API requires backend=nvmet")
+    return backend
+
+
+def _reject_legacy_nvmet():
+    from .nvmeof import NvmetBackend
+    if isinstance(backend, NvmetBackend):
+        raise HTTPException(409, "nvmet backend uses /nvmeof resource API, not legacy LUN/credential endpoints")
+
+
 @router.get("/healthz")                          # 唯一不保护的接口，给健康检查/探活
 def healthz():
     """进程存活（status 恒 ok）+（nvmet 后端）数据面就绪度。
@@ -122,45 +213,27 @@ def healthz():
         resp["backend_ready"] = probe["ready"]
         if probe["detail"]:
             resp["backend_detail"] = probe["detail"]
+        from .nvmeof import NvmetBackend
+        if isinstance(backend, NvmetBackend):
+            resp["executor"] = backend.executor.metadata()
     return resp
 
 
 @router.post("/credential", dependencies=[Depends(verify_client_cert)])
 def push_credential(req: CredentialPushReq, request: Request):
-    """NVMe-oF 凭据推送（控制面驱动，仅 nvmet 后端）：更新缓存 + 转调宿主服务同步 hosts 矩阵。
-    secret=null 吊销该 worker 全部绑定设备认证；审计不记密钥本体。"""
-    from .nvmet import NvmetBackend, NvmetHostError
-    if not isinstance(backend, NvmetBackend):
-        raise HTTPException(400, "credential push requires backend=nvmet")
-    req_dict = {"worker_id": req.worker_id, "secret": bool(req.secret),
-                "sub_nqns": req.sub_nqns, "host_nqns": req.host_nqns,
-                "tls": bool(req.tls_psk)}
-    with logged("credential", req_dict, request.client.host):
-        sub_nqns = [disks.safe_nqn(x, "sub_nqns") for x in req.sub_nqns]
-        host_nqns = [disks.safe_nqn(x, "host_nqns") for x in req.host_nqns]
-        try:
-            return backend.cache.apply(req.worker_id, req.secret, sub_nqns,
-                                       host_nqns, req.tls_psk, req.generation)
-        except NvmetHostError as exc:
-            raise HTTPException(503, f"nvmet host error: {exc.detail}") from exc
+    _reject_legacy_nvmet()
+    raise HTTPException(400, "credential push requires backend=nvmet")
 
 
 @router.post("/credential/status", dependencies=[Depends(verify_client_cert)])
 def credential_status(req: CredentialStatusReq):
-    """只读查询目标端 key 在位状态；不写缓存、不改变宿主状态。"""
-    from .nvmet import NvmetBackend, NvmetHostError
-    if not isinstance(backend, NvmetBackend):
-        raise HTTPException(400, "credential status requires backend=nvmet")
-    try:
-        sub_nqns = [disks.safe_nqn(x, "sub_nqns") for x in req.sub_nqns]
-        host_nqns = [disks.safe_nqn(x, "host_nqns") for x in req.host_nqns]
-        return backend.cache.credential_status(req.worker_id, sub_nqns, host_nqns)
-    except NvmetHostError as exc:
-        raise HTTPException(503, f"nvmet host error: {exc.detail}") from exc
+    _reject_legacy_nvmet()
+    raise HTTPException(400, "credential status requires backend=nvmet")
 
 
 @router.post("/lun/disk", dependencies=[Depends(verify_client_cert)])
 def create_disk(req: DiskReq, request: Request):
+    _reject_legacy_nvmet()
     req_dict = {"iqn": req.iqn, "master": req.master, "size": req.size, "filename": req.filename}
     with logged("disk", req_dict, request.client.host):
         disks.check_iqn(req.iqn)
@@ -189,6 +262,7 @@ def create_disk(req: DiskReq, request: Request):
 
 @router.post("/lun/cd", dependencies=[Depends(verify_client_cert)])
 def create_cd(req: CdReq, request: Request):
+    _reject_legacy_nvmet()
     req_dict = {"iso": req.iso, "iqn": req.iqn}
     with logged("cd", req_dict, request.client.host):
         iso_name = disks.safe_name(req.iso, "iso")
@@ -203,6 +277,7 @@ def create_cd(req: CdReq, request: Request):
 
 @router.post("/lun/scan", dependencies=[Depends(verify_client_cert)])
 def scan(request: Request):
+    _reject_legacy_nvmet()
     try:
         result = backend.scan()
         oplog.record("scan", {}, "ok", request.client.host,
@@ -215,6 +290,7 @@ def scan(request: Request):
 
 @router.delete("/lun", dependencies=[Depends(verify_client_cert)])
 def delete(iqn: str, request: Request, delete_file: bool = False):
+    _reject_legacy_nvmet()
     req_dict = {"iqn": iqn, "delete_file": delete_file}
     with logged("delete", req_dict, request.client.host):
         iqn = disks.safe_identifier(iqn)
@@ -244,16 +320,17 @@ def delete(iqn: str, request: Request, delete_file: bool = False):
 
 @router.get("/lun", dependencies=[Depends(verify_client_cert)])
 def list_luns():
+    _reject_legacy_nvmet()
     return backend.list_targets()
 
 
 @router.get("/lun/status", dependencies=[Depends(verify_client_cert)])
 def list_lun_status():
-    """逐盘运行时状态（导出在线/凭据在位/活跃会话/盘占用），仅 nvmet 后端。"""
-    from .nvmet import NvmetBackend
-    if not isinstance(backend, NvmetBackend):
-        raise HTTPException(400, "lun status requires backend=nvmet")
-    return {"targets": backend.target_statuses()}
+    """nvmet 的逐盘状态由 /nvmeof/state 返回；iSCSI 兼容后端无此状态接口。"""
+    from .nvmeof import NvmetBackend
+    if isinstance(backend, NvmetBackend):
+        raise HTTPException(409, "nvmet backend uses /nvmeof/state, not /lun/status")
+    raise HTTPException(400, "lun status is not supported for iSCSI backends")
 
 
 @router.get("/masters", dependencies=[Depends(verify_client_cert)])
@@ -283,3 +360,51 @@ def capabilities():
 @router.get("/logs", dependencies=[Depends(verify_client_cert)])
 def get_logs(since: int = 0, limit: int = 1000):
     return oplog.read(since, limit)
+
+
+# ============================ NVMe-oF 节点资源 API ============================
+
+@router.get("/nvmeof/state", dependencies=[Depends(verify_client_cert)])
+def nvmeof_state():
+    b = _require_nvmet_resource_backend()
+    return b.state()
+
+
+@router.put("/nvmeof/desired", dependencies=[Depends(verify_client_cert)])
+def nvmeof_apply(req: NvmeofDesiredReq, request: Request):
+    b = _require_nvmet_resource_backend()
+    from .nvmet import NvmetHostError
+    req_dict = {
+        "revision": req.revision, "operation_id": req.operation_id,
+        "counts": {
+            "ports": len(req.ports), "volumes": len(req.volumes),
+            "subsystems": len(req.subsystems), "namespaces": len(req.namespaces),
+            "hosts": len(req.hosts), "grants": len(req.grants),
+            "port_links": len(req.port_links),
+        },
+    }
+    with logged("nvmeof_apply", req_dict, request.client.host):
+        try:
+            return b.apply(req.model_dump())
+        except HTTPException:
+            raise
+        except NvmetHostError as exc:
+            raise HTTPException(503, f"nvmet host error: {exc.detail}") from exc
+
+
+@router.post("/nvmeof/actions", dependencies=[Depends(verify_client_cert)])
+def nvmeof_action(req: NvmeofActionReq, request: Request):
+    b = _require_nvmet_resource_backend()
+    from .nvmet import NvmetHostError
+    payload = dict(req.payload)
+    if req.subsystem:
+        payload.setdefault("subsystem", req.subsystem)
+    req_dict = {"action": req.action, "operation_id": req.operation_id,
+                "subsystem": payload.get("subsystem")}
+    with logged("nvmeof_action", req_dict, request.client.host):
+        try:
+            return b.action(req.action, payload, req.operation_id)
+        except HTTPException:
+            raise
+        except NvmetHostError as exc:
+            raise HTTPException(503, f"nvmet host error: {exc.detail}") from exc

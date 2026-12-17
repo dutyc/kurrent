@@ -17,7 +17,8 @@ from ..core.utils import NQN_BASE_RE, add_worker_disk, build_disk_filename, buil
 from .placement import PlacementError, resolve as resolve_placement
 from ..auth.principal import PrincipalRouter
 
-from .credentials import _issue_credential, _push_credentials
+from .credentials import _host_nqn_for, _issue_credential, _push_credentials
+from . import storage_resources as storage_svc
 from .worker_state import MENU_ITEMS, _batch_default_decision, _delete_target, _enrich_worker, _match_disk, _remove_disk_from_record
 
 log = logging.getLogger("control-plane")
@@ -59,6 +60,60 @@ def _discard_created_disk(client, iqn: str, worker_id: str, agent_id: str) -> No
         record("agent.discard_disk", "ok", worker_id=worker_id,
                agent=agent_id, iqn=iqn)
 
+
+
+
+def _nvmet_disk_resources(worker_id: str, agent, caps: dict[str, Any], *,
+                          disk_nqn: str, disk_filename: str, req) -> dict[str, Any]:
+    """nvmet 系统盘通过节点资源能力声明 volume/subsystem/namespace/host/grant/port_link。"""
+    base_nqn = _validated_base_nqn(agent, caps)
+    hostnqn = _host_nqn_for(base_nqn, worker_id)
+    port_id = str((caps.get("port") or {}).get("port_id") or "")
+    try:
+        result = storage_svc.provision_system_disk(
+            agent.id, worker_id, nqn=disk_nqn, volume_name=disk_filename,
+            master=req.name if req.type == "master" else "",
+            size=req.size if req.type != "master" else "",
+            hostnqn=hostnqn, port_id=port_id,
+        )
+    except storage_svc.StorageError as exc:
+        record("agent.create_disk", "failed", worker_id=worker_id, agent=agent.id,
+               iqn=nqn_to_iqn(disk_nqn), error=exc.detail)
+        raise HTTPException(exc.status_code, {"agent": agent.id, "error": exc.detail}) from None
+    if result.get("status") != "ok":
+        detail = result.get("error") or "nvmet resource provisioning failed"
+        try:
+            storage_svc.remove_system_disk_by_nqn(
+                agent.id, disk_nqn, delete_file=True, volume_name=disk_filename)
+        except Exception:
+            pass
+        record("agent.create_disk", "failed", worker_id=worker_id, agent=agent.id,
+               iqn=nqn_to_iqn(disk_nqn), error=detail)
+        raise HTTPException(502, {"agent": agent.id, "error": detail})
+    return {"backing": disk_filename, "hostnqn": hostnqn, "backend": "nvmet"}
+
+
+def _discard_disk_resources(client, disk_result: dict[str, Any], disk_nqn: str,
+                            iqn: str, worker_id: str, agent_id: str) -> None:
+    if disk_result.get("backend") == "nvmet":
+        try:
+            res = storage_svc.remove_system_disk_by_nqn(
+                agent_id, disk_nqn, delete_file=True,
+                volume_name=str(disk_result.get("backing") or ""))
+            if res.get("status") in ("ok", "skipped"):
+                record("agent.discard_disk", "ok", worker_id=worker_id,
+                       agent=agent_id, iqn=iqn)
+            else:
+                detail = res.get("error") or f"delete resources failed: {res.get('status')}"
+                log.warning("failed to discard nvmet disk resources %s: %s", iqn, detail)
+                record("agent.discard_disk", "failed", worker_id=worker_id,
+                       agent=agent_id, iqn=iqn, error=detail)
+        except Exception as exc:
+            log.warning("failed to discard nvmet disk resources %s: %s", iqn, exc)
+            record("agent.discard_disk", "failed", worker_id=worker_id,
+                   agent=agent_id, iqn=iqn, error=str(exc))
+        return
+    _discard_created_disk(client, iqn, worker_id, agent_id)
 
 @router.post("/workers/{worker_id}/luns/disk", status_code=201)
 def create_worker_disk(worker_id: str, req: CreateWorkerDiskRequest, request: Request):
@@ -119,16 +174,24 @@ def _create_worker_disk_locked(worker_id: str, os_name: str, os_version: str,
         disk_iqn = nqn_to_iqn(disk_nqn)
         disk_filename = build_disk_filename(worker_id, os_name, os_tag)
         disk_client = agents.client(disk_agent)
-        if req.type == "master":
-            disk_result = disk_client.create_disk(disk_iqn, disk_filename, master=req.name)
+        backend = disk_caps.get("backend", "")
+        if backend == "nvmet":
+            disk_result = _nvmet_disk_resources(
+                worker_id, disk_agent, disk_caps, disk_nqn=disk_nqn,
+                disk_filename=disk_filename, req=req)
         else:
-            disk_result = disk_client.create_disk(disk_iqn, disk_filename, size=req.size)
+            if req.type == "master":
+                disk_result = disk_client.create_disk(disk_iqn, disk_filename, master=req.name)
+            else:
+                disk_result = disk_client.create_disk(disk_iqn, disk_filename, size=req.size)
         disk_record = {
             "agent": disk_agent.id,
             "nqn": disk_nqn,                              # NVMe-oF 数据面标识（权威）
             "iqn": nqn_to_iqn(disk_nqn),                  # iSCSI 数据面标识（由 NQN 派生）
             "filename": disk_filename,
             "backing": disk_result.get("backing"),
+            "backend": backend,
+            "hostnqn": disk_result.get("hostnqn", ""),
             "os": os_name,                                # 系统备注（人类理解用）
             "os_version": os_version,                     # 版本备注（'' = 无版本）
             "os_tag": os_tag,                             # 盘级随机标识（数据面唯一键）
@@ -152,7 +215,7 @@ def _create_worker_disk_locked(worker_id: str, os_name: str, os_version: str,
                 workers_repo.upsert(worker_id, current, conn)
                 record("workers.disk.write", "ok", worker_id=worker_id, iqn=disk_record["iqn"])
         except HTTPException:
-            _discard_created_disk(disk_client, disk_iqn, worker_id, disk_agent.id)
+            _discard_disk_resources(disk_client, disk_result, disk_nqn, disk_iqn, worker_id, disk_agent.id)
             raise
 
         record("worker.disk.create", "succeeded", worker_id=worker_id, client=client_ip)
@@ -293,16 +356,24 @@ def batch_create_worker_disks(req: BatchCreateWorkerDiskRequest, request: Reques
                 disk_iqn = nqn_to_iqn(disk_nqn)
                 disk_filename = build_disk_filename(worker_id, os_name, os_tag)
                 disk_client = agents.client(disk_agent)
-                if req.type == "master":
-                    disk_result = disk_client.create_disk(disk_iqn, disk_filename, master=req.name)
+                backend = disk_caps.get("backend", "")
+                if backend == "nvmet":
+                    disk_result = _nvmet_disk_resources(
+                        worker_id, disk_agent, disk_caps, disk_nqn=disk_nqn,
+                        disk_filename=disk_filename, req=req)
                 else:
-                    disk_result = disk_client.create_disk(disk_iqn, disk_filename, size=req.size)
+                    if req.type == "master":
+                        disk_result = disk_client.create_disk(disk_iqn, disk_filename, master=req.name)
+                    else:
+                        disk_result = disk_client.create_disk(disk_iqn, disk_filename, size=req.size)
                 disk_record = {
                     "agent": disk_agent.id,
                     "nqn": disk_nqn,                              # NVMe-oF 数据面标识（权威）
                     "iqn": nqn_to_iqn(disk_nqn),                  # iSCSI 数据面标识（由 NQN 派生）
                     "filename": disk_filename,
                     "backing": disk_result.get("backing"),
+                    "backend": backend,
+                    "hostnqn": disk_result.get("hostnqn", ""),
                     "os": os_name,                                # 系统备注（人类理解用）
                     "os_version": os_version,                     # 版本备注（'' = 无版本）
                     "os_tag": os_tag,                             # 盘级随机标识（数据面唯一键）
@@ -333,7 +404,7 @@ def batch_create_worker_disks(req: BatchCreateWorkerDiskRequest, request: Reques
                             changes=f"default_disk:{os_tag}",
                         )
                 except HTTPException:
-                    _discard_created_disk(disk_client, disk_iqn, worker_id, disk_agent.id)
+                    _discard_disk_resources(disk_client, disk_result, disk_nqn, disk_iqn, worker_id, disk_agent.id)
                     raise
                 backend = disk_caps.get("backend", "")
             except Exception as exc:

@@ -63,6 +63,7 @@ kurrent [--credentials PATH] [--server URL] [--token T] <group> <verb> [args]
 | | `components` / `revoke-component` | 存储节点组件证书：列出与吊销 |
 | `credentials` | `install` / `show` / `remove` | 管理凭据用户级快照 |
 | `agents` | `list` / `get` / `add` / `edit` / `remove` / `probe` | 存储 Agent 台账与能力探测 |
+| | `nvmeof` 子命令组 | 存储节点 NVMe-oF 资源与操作记录管理 |
 | `workers` | `list` / `get` | Worker 台账（只读） |
 | | `credential show` / `set` / `revoke` | NVMe-oF 认证密钥的查看、轮换、吊销 |
 | `ops` | `list` | 操作审计日志 |
@@ -190,6 +191,38 @@ kurrent workers credential revoke storage-worker-01
 ```
 
 `--generate` 就地生成 32 字节密钥，不打印明文；已有密钥用 `--secret-file`（须 0600）或 `--secret-stdin` 传入，不接受命令行明文 `--secret`。`set` 输出逐 Agent 推送状态；未送达项由对账线程自动重试。吊销后设备下次引导被拒绝，既有数据面连接被踢断。
+
+## 存储节点 NVMe-oF 资源
+
+`kurrent agents nvmeof` 管理 nvmet 节点的卷、端口、subsystem、namespace、host、grant 与端口绑定，并读取期望与实际状态和操作记录。system 拥有的资源只读，恢复使用 `retry` 与 `kick`。
+
+```bash
+kurrent agents nvmeof show <agent-id> [-o table|json]
+kurrent agents nvmeof retry <agent-id>
+kurrent agents nvmeof volumes create <agent-id> --name NAME (--size SIZE | --master MASTER)
+kurrent agents nvmeof volumes delete <agent-id> <name>
+kurrent agents nvmeof ports create <agent-id> --port-id ID --trsvcid PORT [--traddr ADDR] [--adrfam ipv4|ipv6]
+kurrent agents nvmeof ports delete <agent-id> <port-id>
+kurrent agents nvmeof subsystems create <agent-id> <nqn>
+kurrent agents nvmeof subsystems delete <agent-id> <nqn>
+kurrent agents nvmeof subsystems kick <agent-id> <nqn>
+kurrent agents nvmeof namespaces create <agent-id> <nqn> --nsid N --volume VOLUME
+kurrent agents nvmeof namespaces delete <agent-id> <nqn> <nsid>
+kurrent agents nvmeof hosts create <agent-id> --hostnqn NQN [--credential-source local|worker:ID] (--secret-file FILE | --secret-stdin | --generate)
+kurrent agents nvmeof hosts set-credential <agent-id> <hostnqn> (--secret-file FILE | --secret-stdin | --generate)
+kurrent agents nvmeof hosts delete <agent-id> <hostnqn>
+kurrent agents nvmeof grants add <agent-id> <nqn> <hostnqn>
+kurrent agents nvmeof grants remove <agent-id> <nqn> <hostnqn>
+kurrent agents nvmeof port-links add <agent-id> <port-id> <nqn>
+kurrent agents nvmeof port-links remove <agent-id> <port-id> <nqn>
+kurrent agents nvmeof adopt <agent-id> <kind> <id> [--credential-source local|worker:ID] [--secret-file FILE | --secret-stdin]
+kurrent agents nvmeof discard <agent-id> <kind> <id>
+kurrent agents nvmeof operations <agent-id> [--operation-id ID] [--resource-kind KIND] [--resource-id ID]
+                                [--actor ACTOR] [--status STATUS] [--op OP] [--since N] [--limit N]
+                                [--order asc|desc] [-o table|json]
+```
+
+host 密钥不接受命令行明文，使用 `--secret-file`、`--secret-stdin` 或 `--generate`。写命令输出 `operation_id`、收敛状态与失败原因；状态为 `failed` 或 `partial` 时退出码为 1，期望状态保留并由控制面对账重试；`skipped` 视为无变更成功。节点上的未托管对象显示为 `foreign`，可 `adopt` 或 `discard`。
 
 ## 设备台账
 

@@ -82,7 +82,55 @@ CREATE INDEX IF NOT EXISTS idx_operations_op ON operations(op, id);
 
 """
 
-_MIGRATIONS: dict[int, str] = {1: _SCHEMA_V1}
+_SCHEMA_V2 = """
+CREATE TABLE IF NOT EXISTS storage_resources (
+  agent_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  resource_id TEXT NOT NULL,
+  spec TEXT NOT NULL DEFAULT '{}',
+  owner_kind TEXT NOT NULL DEFAULT 'operator',
+  owner_ref TEXT NOT NULL DEFAULT '',
+  generation INTEGER NOT NULL DEFAULT 1,
+  deleted INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (agent_id, kind, resource_id)
+);
+CREATE INDEX IF NOT EXISTS idx_storage_resources_agent
+  ON storage_resources(agent_id, kind);
+
+CREATE TABLE IF NOT EXISTS storage_node_state (
+  agent_id TEXT PRIMARY KEY,
+  desired_revision INTEGER NOT NULL DEFAULT 0,
+  observed_revision INTEGER NOT NULL DEFAULT 0,
+  observed TEXT NOT NULL DEFAULT '{}',
+  observed_at TEXT NOT NULL DEFAULT '',
+  last_sync_at TEXT NOT NULL DEFAULT '',
+  next_retry_at TEXT NOT NULL DEFAULT '',
+  retry_count INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT NOT NULL DEFAULT '',
+  last_operation_id TEXT NOT NULL DEFAULT '',
+  reachable INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS storage_host_credentials (
+  agent_id TEXT NOT NULL,
+  hostnqn TEXT NOT NULL,
+  secret TEXT NOT NULL,
+  secret_hash TEXT NOT NULL,
+  generation INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (agent_id, hostnqn)
+);
+ALTER TABLE operations ADD COLUMN operation_id TEXT;
+ALTER TABLE operations ADD COLUMN agent_id TEXT;
+ALTER TABLE operations ADD COLUMN resource_kind TEXT;
+ALTER TABLE operations ADD COLUMN resource_id TEXT;
+"""
+
+_MIGRATIONS: dict[int, str] = {1: _SCHEMA_V1, 2: _SCHEMA_V2}
 
 
 def db_path() -> Path:

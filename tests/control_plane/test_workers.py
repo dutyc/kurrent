@@ -630,6 +630,24 @@ class TestWorkerDiskOps:
         assert d["controllers"] == ["host"]
         assert d["size"] == 100 and d["physical_bytes"] == 4096
 
+    def test_worker_disk_status_nvmet(self, client, auth_headers, nvmet_agent_client):
+        res = client.post("/agents", json={
+            "id": "a1b2c3d4e5f6", "base_url": "http://a1b2c3d4e5f6:8000",
+            "role": {"disk": True, "cd": False}}, headers=auth_headers)
+        assert res.status_code == 201, res.text
+        client.post("/workers", json={"worker_id": "worker-01"}, headers=auth_headers)
+        disk = client.post("/workers/worker-01/luns/disk", json={
+            "type": "empty", "os": "ubuntu", "size": "40G",
+        }, headers=auth_headers).json()["disks"][0]
+        res = client.get("/workers/worker-01/disks/status", headers=auth_headers)
+        assert res.status_code == 200, res.text
+        d = res.json()["disks"][0]
+        assert d["os_tag"] == disk["os_tag"]
+        assert d["exported"] is True
+        assert d["controllers"] == ["ctrl-1"]
+        assert d["hosts"] == [disk["hostnqn"]]
+        assert d["size"] == 1024 and d["physical_bytes"] == 4096
+
     def _two_disks(self, client, auth_headers):
         client.post("/workers", json={"worker_id": "worker-01"}, headers=auth_headers)
         first = client.post("/workers/worker-01/luns/disk", json={
@@ -881,3 +899,36 @@ def test_discard_failure_is_recorded(client, auth_headers, monkeypatch):
     text = operations_text()
     assert "agent.discard_disk" in text
     assert "agent offline" in text
+
+
+def test_worker_disk_status_nvmet_without_port_link_not_exported(
+        client, auth_headers, nvmet_agent_client):
+    res = client.post("/agents", json={
+        "id": "a1b2c3d4e5f6", "base_url": "http://a1b2c3d4e5f6:8000",
+        "role": {"disk": True, "cd": False}}, headers=auth_headers)
+    assert res.status_code == 201, res.text
+    client.post("/workers", json={"worker_id": "worker-01"}, headers=auth_headers)
+    disk = client.post("/workers/worker-01/luns/disk", json={
+        "type": "empty", "os": "ubuntu", "size": "40G",
+    }, headers=auth_headers).json()["disks"][0]
+    nvmet_agent_client.snapshot["port_links"] = []
+    body = client.get("/workers/worker-01/disks/status", headers=auth_headers).json()
+    d = body["disks"][0]
+    assert d["os_tag"] == disk["os_tag"]
+    assert d["exported"] is False
+
+
+def test_worker_actual_disk_requires_volume_match(client, auth_headers, nvmet_agent_client):
+    res = client.post("/agents", json={
+        "id": "a1b2c3d4e5f6", "base_url": "http://a1b2c3d4e5f6:8000",
+        "role": {"disk": True, "cd": False}}, headers=auth_headers)
+    assert res.status_code == 201, res.text
+    client.post("/workers", json={"worker_id": "worker-01"}, headers=auth_headers)
+    disk = client.post("/workers/worker-01/luns/disk", json={
+        "type": "empty", "os": "ubuntu", "size": "40G",
+    }, headers=auth_headers).json()["disks"][0]
+    for ns in nvmet_agent_client.snapshot["namespaces"]:
+        if ns["nqn"] == disk["nqn"]:
+            ns["volume"] = "other.img"
+    actual = client.get("/workers/worker-01/status", headers=auth_headers).json()["actual"]["disks"][0]
+    assert actual["exists"] is False

@@ -333,13 +333,201 @@ curl -s -X DELETE "$BASE_URL/agents/a1b2c3d4e5f6" \
 | `401` | Missing or wrong token |
 | `404` | Agent does not exist |
 
-## Agent LUN/Target Management (NVMe-oF primary path)
+## NVMe-oF Resource Management (nvmet primary path)
+
+### Description
+
+The control plane models the NVMe-oF export objects of the nvmet backend as constrained first-class resources: `volume`, `port`, `subsystem`, `namespace`, `host`, `grant`, and `port_link`. Desired state is stored in the SQLite table `storage_resources`, converged to the node `nvmet-host` through a full Agent snapshot, and compared with the observed topology read back from the node. System-disk provisioning composes system-owned resources on the same resource path, sharing convergence, reconciliation, and operation audit with manually managed resources.
+
+Write endpoints require an admin principal; read endpoints allow authenticated principals. Every resource is identified by `(agent_id, kind, resource_id)`:
+
+| kind | resource_id |
+|---|---|
+| `volume` | Volume name (image filename) |
+| `port` | `port_id` |
+| `subsystem` | `nqn` |
+| `namespace` | `nqn/nsid` |
+| `host` | `hostnqn` |
+| `grant` | `nqn/hostnqn` |
+| `port_link` | `port_id/nqn` |
+
+Ownership is expressed by `owner_kind` and `owner`:
+
+- `operator`: resources managed by operators through these endpoints; create, update, and delete are allowed.
+- `system:<worker_id>` (displayed as `system`): volumes, subsystems, namespaces, hosts, grants, and port links created by the system-disk workflow; configuration is read-only and changes follow the Worker and system-disk workflow.
+- `foreign`: objects present on the node without a desired record in the control plane; they can be adopted into operator management with `adopt` or removed by writing a delete tombstone with `discard`.
+
+The default data-plane port (`capabilities.port.port_id`, port `4421`) is a built-in protected port displayed as `system`; these endpoints cannot modify or delete it.
+
+Resource states (`state`):
+
+| State | Meaning |
+|---|---|
+| `synced` | Desired and actual state match |
+| `pending` | Desired state recorded, not yet confirmed by the node |
+| `error` | The latest convergence attempt failed; `error` gives the reason |
+| `deleting` | Delete tombstone written, waiting for the node to confirm absence |
+| `stale` | Node unreachable; `actual` holds the latest observation |
+| `credential_missing` | Host credential is unissued, revoked, or missing locally |
+| `foreign` | Present on the node with no desired record |
+
+Deletion honors reference constraints and returns `409` while referenced: a volume cannot be referenced by a namespace; a subsystem cannot be referenced by a namespace, grant, or port link; a port cannot be referenced by a port link; a host cannot be referenced by a grant. Deletion converges in dependency order and removes an object only after all references are cleared.
+
+Each write operation generates an `operation_id`, records `pending` first, and records final `ok` / `partial` / `failed` after convergence. Operation records contain redacted before/after summaries, trigger source, and per-step results, and can be queried through the node `operations` endpoint or filtered from `/operations`. Write requests trigger one synchronous convergence attempt; when the node is offline or convergence fails, the response returns `status=failed` or `partial` with `error`, desired state is retained, and background reconciliation retries with backoff. DHHC-1 secrets and TLS PSKs are write-only; responses, operation records, and logs never echo them.
+
+### GET /agents/{agent_id}/nvmeof
+
+Reads node capabilities, synchronization state, desired and actual resources, and sessions.
+
+#### Example Success Response
+
+```json
+{
+  "agent_id": "a1b2c3d4e5f6",
+  "backend": "nvmet",
+  "node": {
+    "desired_revision": 3,
+    "observed_revision": 3,
+    "reachable": true,
+    "stale": false,
+    "synced": true,
+    "last_error": "",
+    "last_operation_id": "op-2026-12-16T10:00:00-0001",
+    "executor": {"applied_revision": 3, "last_result": {"status": "ok", "steps": []}}
+  },
+  "resources": {
+    "volumes": [
+      {
+        "kind": "volume", "id": "data-01.img",
+        "spec": {"name": "data-01.img", "size": "10G", "master": ""},
+        "owner": "operator", "owner_kind": "operator", "owner_ref": "",
+        "generation": 1, "deleted": false, "state": "synced",
+        "error": "", "desired": true, "foreign": false,
+        "actual": {"name": "data-01.img", "size": 10737418240}
+      }
+    ],
+    "ports": [], "subsystems": [], "namespaces": [],
+    "hosts": [], "grants": [], "port_links": []
+  },
+  "sessions": [
+    {"subsystem": "nqn.2026-07.com.kurrent:data-01", "controller": "c1"}
+  ]
+}
+```
+
+Resource fields: `kind`, `id`, `spec` (the host `secret` is never returned), `owner`, `owner_kind`, `owner_ref`, `generation`, `deleted`, `state`, `error`, `actual` (observed state), `desired`, `foreign`; protected ports carry `protected: true`, and hosts carry `credential_source` plus `credential_generation` when issued.
+
+### Resource Write Endpoints and Request Bodies
+
+Successful writes return a common envelope:
+
+```json
+{
+  "operation_id": "op-2026-12-16T10:00:00-0001",
+  "status": "ok",
+  "error": "",
+  "steps": [],
+  "resource": {"kind": "subsystem", "id": "nqn.2026-07.com.kurrent:data-01", "state": "synced"}
+}
+```
+
+Delete responses omit `resource` and return `resource_id`; on failure `status` is `failed` or `partial` and `error` gives the reason. A missing Agent returns `404 agent not found`; invalid parameters return `400`; an existing resource, protected port, or reference conflict returns `409`.
+
+| Method and Path | Request Body | Description |
+|---|---|---|
+| `POST /agents/{agent_id}/nvmeof/volumes` | `{name, size?, master?}`, either `size` or `master` | Create a volume; `master` clones a master image and `size` creates an empty sparse disk; the volume name must not contain `_tpl_` |
+| `DELETE /agents/{agent_id}/nvmeof/volumes/{name}` | — | Delete a volume; returns 409 while referenced by a namespace |
+| `POST /agents/{agent_id}/nvmeof/ports` | `{port_id, trsvcid, traddr?, adrfam?}` | Create a TLS 1.3 port; `adrfam` is `ipv4` or `ipv6`, `traddr` defaults to `0.0.0.0` or `::` |
+| `DELETE /agents/{agent_id}/nvmeof/ports/{port_id}` | — | Delete a port; returns 409 for the default port or while referenced by a port link |
+| `POST /agents/{agent_id}/nvmeof/subsystems` | `{nqn}` | Create a subsystem with strict host ACL and no implicit port attachment |
+| `DELETE /agents/{agent_id}/nvmeof/subsystems/{nqn}` | — | Delete a subsystem; returns 409 while namespaces, grants, or port links exist |
+| `POST /agents/{agent_id}/nvmeof/subsystems/{nqn}/namespaces` | `{nsid, volume}` | Create a namespace; `nsid` is a positive integer and `volume` must exist |
+| `DELETE /agents/{agent_id}/nvmeof/subsystems/{nqn}/namespaces/{nsid}` | — | Delete a namespace |
+| `POST /agents/{agent_id}/nvmeof/hosts` | `{hostnqn, secret, credential_source?}` | Create a host; `secret` is a write-only DHHC-1 key; `credential_source` is `local` or `worker:<id>` |
+| `PUT /agents/{agent_id}/nvmeof/hosts/{hostnqn}/credential` | `{secret}` | Rotate a local host credential and the derived TLS PSK; worker-owned hosts return 409 |
+| `DELETE /agents/{agent_id}/nvmeof/hosts/{hostnqn}` | — | Delete a host; returns 409 while referenced by a grant |
+| `PUT /agents/{agent_id}/nvmeof/subsystems/{nqn}/hosts/{hostnqn}` | — | Grant a host access to a subsystem |
+| `DELETE /agents/{agent_id}/nvmeof/subsystems/{nqn}/hosts/{hostnqn}` | — | Revoke a grant |
+| `PUT /agents/{agent_id}/nvmeof/ports/{port_id}/subsystems/{nqn}` | — | Attach a subsystem to a port |
+| `DELETE /agents/{agent_id}/nvmeof/ports/{port_id}/subsystems/{nqn}` | — | Detach a subsystem from a port |
+
+#### curl Examples
+
+```bash
+# Create an empty volume
+curl -s -X POST "$BASE_URL/agents/a1b2c3d4e5f6/nvmeof/volumes" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "data-01.img", "size": "10G"}'
+
+# Create a subsystem and namespace
+curl -s -X POST "$BASE_URL/agents/a1b2c3d4e5f6/nvmeof/subsystems" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"nqn": "nqn.2026-07.com.kurrent:data-01"}'
+curl -s -X POST "$BASE_URL/agents/a1b2c3d4e5f6/nvmeof/subsystems/nqn.2026-07.com.kurrent:data-01/namespaces" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"nsid": 1, "volume": "data-01.img"}'
+
+# Create a host (read the secret from a file to keep it out of shell history)
+curl -s -X POST "$BASE_URL/agents/a1b2c3d4e5f6/nvmeof/hosts" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "{\"hostnqn\": \"nqn.2026-07.com.example:client-01\", \"secret\": \"$(cat /secure/dhhc1.key)\"}"
+
+# Grant access and attach the port
+curl -s -X PUT "$BASE_URL/agents/a1b2c3d4e5f6/nvmeof/subsystems/nqn.2026-07.com.kurrent:data-01/hosts/nqn.2026-07.com.example:client-01" \
+  -H "Authorization: Bearer $TOKEN"
+curl -s -X PUT "$BASE_URL/agents/a1b2c3d4e5f6/nvmeof/ports/3/subsystems/nqn.2026-07.com.kurrent:data-01" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+### Recovery Actions
+
+| Method and Path | Description |
+|---|---|
+| `POST /agents/{agent_id}/nvmeof/retry` | Run one reconciliation immediately, ignoring the background backoff interval |
+| `POST /agents/{agent_id}/nvmeof/subsystems/{nqn}/kick` | Drop existing controller connections of a subsystem to trigger a host reconnect |
+
+Recovery actions are available to admin principals and apply to both operator and system resources. `kick` returns `{operation_id, status, result}`; failures pass through the Agent error and are audited.
+
+### Adopting and Discarding Unmanaged Node Objects
+
+| Method and Path | Request Body | Description |
+|---|---|---|
+| `POST /agents/{agent_id}/nvmeof/adopt` | `{kind, id, secret?, credential_source?}` | Adopt a foreign object into operator desired state; adopting a host with `local` credentials requires a DHHC-1 `secret`; returns 201 |
+| `POST /agents/{agent_id}/nvmeof/discard` | `{kind, id}` | Write a delete tombstone for a foreign object without adopting it and converge deletion; managed objects return 409 |
+
+### GET /agents/{agent_id}/nvmeof/operations
+
+Reads operation records for a node, with the same filter fields as `/operations`.
+
+#### Query Parameters
+
+| Parameter | Required | Default | Description |
+|---|---:|---|---|
+| `since` | No | `0` | Only return records with `id > since` |
+| `limit` | No | `200` | Maximum number of records, minimum 0 |
+| `order` | No | `desc` | `asc` returns write order; `desc` returns the latest page |
+| `operation_id` | No | — | Filter by operation ID to correlate one change across resources |
+| `resource_kind` | No | — | Filter by resource kind |
+| `resource_id` | No | — | Filter by resource identifier |
+| `actor` | No | — | Filter by principal |
+| `status` | No | — | Filter by status (`pending` / `ok` / `partial` / `failed` / `skipped`) |
+| `op` | No | — | Filter by operation name (e.g. `storage.resource.create.namespace`) |
+
+The response has the form `{"next_cursor": 12, "entries": [...]}`; each entry includes `operation_id`, `agent_id`, `resource_kind`, `resource_id`, `actor`, `status`, `op`, `trigger`, `steps`, `error`, plus redacted `change` or `credential_generation` / `revision`.
+
+---
+
+## Agent LUN/Target Management (iSCSI compatibility backends)
 
 ### Description
 
 The Control Plane can directly manage targets/LUNs on any Agent. Requests are forwarded by the Control Plane to the Agent over mTLS (the Control Plane’s component client certificate, bound to the internal CA), so callers only need Control Plane credentials and never need to contact the Agent directly.
 
-The data-plane backend is selected by the node declaration `spec.agent.backend`: `nvmet` (default, primary path) identifies targets by **disk NQN**; `stgt` / `lio` are iSCSI compatibility backends and identify targets by IQN. To serve both, these endpoints keep `iqn` as the request key: on the nvmet backend the Agent converts it back to an NQN (same-suffix prefix transform), and list responses also return `nqn` (nvmet) or `iqn` (stgt/lio).
+These endpoints serve only the `stgt` / `lio` iSCSI compatibility backends, which identify targets by IQN. The `nvmet` primary path uses the NVMe-oF resource management endpoints above; calling these endpoints on an nvmet node returns `409 nvmet backend uses /nvmeof resource API, not legacy LUN/credential endpoints` from the Agent.
 
 Differences from Worker lifecycle endpoints (`POST /workers`, `DELETE /workers/{worker_id}`):
 
@@ -354,7 +542,7 @@ All endpoints require management-plane authentication (see [Authentication](./au
 
 ### GET /agents/{agent_id}/luns
 
-Lists all targets/LUNs on the specified Agent. On the nvmet backend the target identifier is the NQN (`nqn`; the `iqn` key is kept for the historical interface contract and equals `nqn`); stgt includes a `tid` field, and LIO is the parsed output of `targetcli`. The Control Plane passes it through unchanged.
+Lists all targets/LUNs on the specified Agent. stgt entries include a `tid` field, and LIO entries are the parsed output of `targetcli`; the Control Plane passes them through unchanged.
 
 #### Path Parameters
 
@@ -369,24 +557,7 @@ curl -s "$BASE_URL/agents/a1b2c3d4e5f6/luns" \
   -H "Authorization: Bearer $TOKEN"
 ```
 
-#### Example Success Response (nvmet)
-
-```json
-[
-  {
-    "nqn": "nqn.2026-07.com.kurrent:worker-01.ubuntu.0d26b6f33a89",
-    "iqn": "nqn.2026-07.com.kurrent:worker-01.ubuntu.0d26b6f33a89",
-    "luns": [
-      {
-        "lun": 1,
-        "backing": "/home/iscsi_img/worker-01.ubuntu.0d26b6f33a89.img"
-      }
-    ]
-  }
-]
-```
-
-Entries from stgt/lio backends have no `nqn`:
+#### Example Success Response
 
 ```json
 [
@@ -405,7 +576,7 @@ Entries from stgt/lio backends have no `nqn`:
 
 ### POST /agents/{agent_id}/luns/disk
 
-Creates a disk LUN on the specified Agent. Pass `master` to clone from a master image (prefers btrfs / ZFS(≥2.2) reflink for instant cloning), or pass `size` to create an empty sparse disk. If the Agent is not configured with `role.disk`, it returns `400 agent ... not configured for disk role`; if the Agent is disabled (drain), it returns `409 agent ... disabled: not accepting new LUNs`; on the nvmet data plane, a master in 512-byte-sector GPT layout is rejected with `400` (including 4K rebuild guidance; see the `gpt` field in the `GET /masters` response).
+Creates a disk LUN on the specified Agent. Pass `master` to clone from a master image (prefers btrfs / ZFS(≥2.2) reflink for instant cloning), or pass `size` to create an empty sparse disk. Available only on `stgt` / `lio` backends; `nvmet` returns `409` because system disks and volumes are managed by the Worker API and the NVMe-oF resource endpoints. If the Agent is not configured with `role.disk`, it returns `400 agent ... not configured for disk role`; if the Agent is disabled (drain), it returns `409 agent ... disabled: not accepting new LUNs`.
 
 #### Path Parameters
 
@@ -417,7 +588,7 @@ Creates a disk LUN on the specified Agent. Pass `master` to clone from a master 
 
 | Field | Required | Description |
 |---|---:|---|
-| `iqn` | Yes | iSCSI form of the target identifier (disk IQN, derived from the disk NQN). Must be prefixed with the Agent’s derived IQN base (`nqn_to_iqn(spec.agent.nqnBase)`); the nvmet backend converts it back to an NQN. |
+| `iqn` | Yes | Target IQN, which must be prefixed with the Agent’s derived IQN base (`nqn_to_iqn(spec.agent.nqnBase)`). |
 | `filename` | No | Backing filename. If omitted, the Agent auto-generates one from the IQN. |
 | `master` | Conditionally required | Master image filename (located in `DISK_DIR`). Mutually exclusive with `size`. |
 | `size` | Conditionally required | Empty disk size, e.g., `40G`. Mutually exclusive with `master`. |
@@ -456,7 +627,7 @@ curl -s -X POST "$BASE_URL/agents/a1b2c3d4e5f6/luns/disk" \
 
 ### POST /agents/{agent_id}/luns/cd
 
-Creates a CD (ISO virtual drive) LUN on the specified Agent. Only Agents with `role.cd` set to true support this; the nvmet backend does not support CD (`400 nvmet backend does not support cd`); an Agent not configured for the CD role returns `400 agent ... not configured for cd role`. A disabled (drained) Agent returns `409 agent ... disabled: not accepting new LUNs`.
+Creates a CD (ISO virtual drive) LUN on the specified Agent. Available only on `stgt` / `lio` backends; `nvmet` returns `409`. Only Agents with `role.cd` set to true support this; an Agent not configured for the CD role returns `400 agent ... not configured for cd role`. A disabled (drained) Agent returns `409 agent ... disabled: not accepting new LUNs`.
 
 #### Request Body Fields
 
@@ -521,7 +692,7 @@ When ignoring a missing target:
 
 ### POST /agents/{agent_id}/luns/scan
 
-Triggers the Agent to scan its image directory and rebuild targets for missing `.img` files (file-is-truth); master images (`*_tpl_*`) are managed by the master scanner and skipped. nvmet subsystems persist in configfs and usually skip everything; stgt returns what was recreated. `stgt` also creates CD targets for `.iso` files, while `nvmet` / `lio` skip ISOs.
+Triggers the Agent to scan its image directory and rebuild targets for missing `.img` files; master images (`*_tpl_*`) are managed by the master scanner and skipped. Available only on `stgt` / `lio` backends; `nvmet` returns `409` because its export objects converge purely from the desired-state snapshot. `stgt` also creates CD targets for `.iso` files, while `lio` skips ISOs.
 
 #### curl
 
