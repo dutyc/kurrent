@@ -349,3 +349,62 @@ def test_revocation_kick_failure_is_retried(client, auth_headers, mock_agent_cli
     assert nqn in mock_agent_client.nvme.kicks
     body = client.get("/workers/worker-01/credential", headers=auth_headers).json()
     assert body["push"]["result"] == "ok"
+
+
+def test_operator_host_owned_by_worker_receives_credential(
+        client, auth_headers, mock_agent_client):
+    """无系统盘时，引用 worker:<id> 的 operator host 所在 Agent 也是凭据目标。"""
+    mock_agent_client.capabilities = lambda: dict(NVMET_CAPS)
+    assert client.post("/agents", json=AGENT_BODY, headers=auth_headers).status_code == 201
+    client.post("/workers", json={"worker_id": "worker-01"}, headers=auth_headers)
+    initial = make_secret()
+    res = client.put("/workers/worker-01/credential", json={"secret": initial},
+                     headers=auth_headers)
+    assert res.status_code == 200, res.text
+    host_nqn = f"{NVMET_CAPS['base_nqn']}:host.operator-01"
+    res = client.post("/agents/a1b2c3d4e5f6/nvmeof/hosts", json={
+        "hostnqn": host_nqn, "secret": initial,
+        "credential_source": "worker:worker-01",
+    }, headers=auth_headers)
+    assert res.status_code == 201, res.text
+    new_secret = make_secret(b"z" * 32)
+    res = client.put("/workers/worker-01/credential", json={"secret": new_secret},
+                     headers=auth_headers)
+    assert res.status_code == 200, res.text
+    assert res.json()["push"]["result"] == "ok"
+    host = next(h for h in mock_agent_client.nvme.snapshot["hosts"]
+                if h["hostnqn"] == host_nqn)
+    assert host["secret"] == new_secret
+
+
+def test_reconcile_delivers_revocation_without_push_history(
+        client, auth_headers, mock_agent_client):
+    """推送记录被剪除但存在 generation 墓碑：吊销仍须重放，不能被 no-op 判定跳过。"""
+    _setup_agent_and_disk(client, auth_headers, mock_agent_client)
+    client.put("/workers/worker-01/credential", json={"secret": make_secret()},
+               headers=auth_headers)
+    mock_agent_client.nvme.fail_error = (0, "agent down")
+    assert client.delete("/workers/worker-01/credential",
+                         headers=auth_headers).status_code == 200
+    from control_plane.app.storage import pushes as pushes_repo
+    from control_plane.app.storage.tx import tx
+    with tx() as conn:
+        pushes_repo.delete_pair("worker-01", "a1b2c3d4e5f6", conn)
+    mock_agent_client.nvme.fail_error = None
+    summary = reconcile_credentials_once()
+    assert summary == {"targets": 1, "pushed": 1, "skipped": 0, "failed": 0}
+    host = next(h for h in mock_agent_client.nvme.snapshot["hosts"]
+                if h["hostnqn"].endswith(":host.worker-01"))
+    assert host["deleted"] is True
+
+
+def test_deleted_operator_host_tombstone_is_not_credential_target(client):
+    """已删除 host 墓碑不再让旧 Agent 永远成为 worker 凭据目标。"""
+    from control_plane.app.fleet import storage_resources as svc
+    from control_plane.app.storage import storage_resources as repo
+
+    host_nqn = f"{NVMET_CAPS['base_nqn']}:host.deleted"
+    repo.upsert_resource("a1b2c3d4e5f6", "host", host_nqn, {
+        "hostnqn": host_nqn, "credential_source": "worker:worker-01",
+    }, deleted=True)
+    assert svc.worker_credential_agents("worker-01") == []

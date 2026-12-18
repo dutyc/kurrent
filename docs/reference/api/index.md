@@ -143,6 +143,7 @@ title: "API 参考"
 | `GET` | `/workers` | 列出 Worker（见[Worker](./workers.md)） |
 | `GET` | `/workers/{worker_id}` | 查询单个 Worker（见[Worker](./workers.md)） |
 | `GET` | `/workers/{worker_id}/status` | 查询 Worker 台账与实时状态（见[Worker](./workers.md)） |
+| `GET` | `/workers/{worker_id}/boot-diagnostic` | Worker 引导变量脱敏诊断投影（见[Worker](./workers.md)） |
 | `DELETE` | `/workers/{worker_id}` | 删除 Worker（见[Worker](./workers.md)） |
 | `POST` | `/workers/delete/batch` | 批量删除 Worker（逐项独立，成功/失败汇总，见[Worker](./workers.md)） |
 | `PUT` | `/workers/{worker_id}/credential` | 设置/轮换 NVMe-oF 认证密钥（DHHC-1 自检；nvmet 建盘已自动签发，见[系统盘](./disks.md)） |

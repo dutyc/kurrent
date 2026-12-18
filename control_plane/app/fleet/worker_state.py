@@ -14,6 +14,7 @@ from .client import AgentAPIError
 from .registry import registry as agents
 from ..boot.dnsmasq import DnsmasqHosts
 from ..core.config import settings
+from ..core.models import MENU_ITEMS
 from ..core.utils import find_disk_by_tag, worker_disks
 from ..storage import devices as devices_repo, storage_resources as resources_repo
 from . import storage_resources as storage_svc
@@ -21,8 +22,6 @@ from . import storage_resources as storage_svc
 dnsmasq = DnsmasqHosts(settings.dnsmasq_hosts_file)
 
 
-# menu.ipxe 主菜单中可手工选择的 item ID；boot-os 由默认盘推导，不在校验集合内
-MENU_ITEMS = {"config", "shell", "reboot", "exit"}
 
 
 def _delete_target(target_record: dict[str, Any], *, delete_file: bool, ignore_missing: bool) -> None:

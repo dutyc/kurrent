@@ -270,6 +270,9 @@ def test_boot_vars_denies_boot_when_port_not_ready(
     assert "no per-worker boot vars found" in res.text
     assert "nbft-tls-port" not in res.text
     assert "nbft-secret" not in res.text
+    ops = [json.loads(line) for line in operations_text().splitlines()]
+    assert any(e["op"] == "boot_vars.encryption" and e["status"] == "denied"
+               and e.get("reason") == "port_not_ready" for e in ops)
 
 
 def test_boot_vars_denies_boot_without_credential(
@@ -341,10 +344,8 @@ def test_boot_vars_capability_failure_is_not_stgt(
 
     assert res.status_code == 200
     body = res.json()
-    assert body["disk_nqn"]  # 公共字段仍投影
-    assert "iscsi_sep" not in body
-    assert "nbft_tls_psk" not in body
-    assert "nbft_tls_port" not in body
+    assert body == {}  # fail-closed：后端未知时不投影任何引导变量与凭据
+    assert "nbft_secret" not in res.text
 
     warnings = [r.getMessage() for r in caplog.records if "capabilities query failed" in r.getMessage()]
     assert len(warnings) == 1
@@ -363,7 +364,7 @@ def test_boot_vars_invalid_backend_is_not_stgt(
         res = signed_boot_vars(MAC_A, "worker-01", format_="json")
 
     assert res.status_code == 200
-    assert "iscsi_sep" not in res.json()
+    assert res.json() == {}
     assert any("invalid storage backend" in r.getMessage() for r in caplog.records)
 
 
@@ -808,3 +809,61 @@ def test_boot_vars_rejects_invalid_data_port(
     assert res.status_code == 200
     assert "no per-worker boot vars found" in res.text
     assert "nbft-tls-port" not in res.text
+
+
+def test_boot_diagnostic_redacts_secrets_and_requires_auth(
+    client, auth_headers, register_claimed_device, mock_agent_client, signed_boot_vars,
+    monkeypatch,
+):
+    """诊断投影与 /boot-vars 同判定但只返回布尔与占位符，绝不返回 DHHC/TLS-PSK 明文。"""
+    secret = _setup_worker_with_disk(
+        client, auth_headers, register_claimed_device, mock_agent_client,
+        backend="nvmet",
+        port={"port_id": "2", "trtype": "tcp", "trsvcid": "4421", "tsas": "tls1.3", "ready": True},
+    )
+    res = client.get("/workers/worker-01/boot-diagnostic", headers=auth_headers)
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["available"] is True
+    assert body["nbft_secret_configured"] is True
+    assert body["nbft_tls_psk_configured"] is True
+    assert body["nbft_tls_port"] == "4421"
+    assert body["denial_reason"] is None
+    assert "set nbft-secret <redacted>" in body["ipxe"]
+    assert "set nbft-tls-psk <redacted>" in body["ipxe"]
+    assert secret not in res.text
+    assert _derive_tls_psk(secret) not in res.text
+    # 浏览器匿名请求同样不可能直接读取诊断投影（关闭开发模式后无凭据 → 401）
+    with monkeypatch.context() as m:
+        m.setenv("KURRENT_CP_INSECURE", "")
+        assert client.get("/workers/worker-01/boot-diagnostic").status_code == 401
+    # 吊销后诊断如实反映拒绝原因且仍不含密钥
+    client.delete("/workers/worker-01/credential", headers=auth_headers)
+    body = client.get("/workers/worker-01/boot-diagnostic",
+                      headers=auth_headers).json()
+    assert body["available"] is False
+    assert body["denial_reason"] == "no_credential"
+    assert "nbft_tls_psk" not in body
+
+
+def test_boot_diagnostic_reports_agent_unavailable(
+    client, auth_headers, register_claimed_device, mock_agent_client, monkeypatch,
+):
+    """storager_ip 查询失败按 agent_unavailable 拒绝并写入诊断，不伪装成投影为空。"""
+    _setup_worker_with_disk(
+        client, auth_headers, register_claimed_device, mock_agent_client,
+        backend="nvmet",
+        port={"port_id": "2", "trtype": "tcp", "trsvcid": "4421", "tsas": "tls1.3", "ready": True},
+    )
+    from control_plane.app.fleet.registry import registry as agents
+
+    def fail(_agent_id):
+        raise RuntimeError("agent lookup failed")
+
+    monkeypatch.setattr(agents, "storager_ip_for", fail)
+    res = client.get("/workers/worker-01/boot-diagnostic", headers=auth_headers)
+    assert res.status_code == 200
+    body = res.json()
+    assert body["available"] is False
+    assert body["denial_reason"] == "agent_unavailable"
+    assert "nbft_tls_psk" not in body

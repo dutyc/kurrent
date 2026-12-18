@@ -1,11 +1,11 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useParams, Link, useNavigate } from 'react-router-dom'
 import {
   getWorker,
   getWorkerStatus,
   getWorkerDiskStatus,
   deleteWorker,
-  bootVars,
+  getWorkerBootDiagnostic,
   createWorkerDisk,
   deleteWorkerDisk,
   setWorkerDefaultBoot,
@@ -55,6 +55,10 @@ export default function WorkerDetail() {
   const { t } = useI18n()
   const { id } = useParams()
   const navigate = useNavigate()
+  // 异步刷新只允许写入当前路由的 id 与最新一次刷新结果
+  const idRef = useRef(id)
+  idRef.current = id
+  const reloadSeqRef = useRef(0)
   const [worker, setWorker] = useState(null)
   const [status, setStatus] = useState(null)
   const [bootVarsCode, setBootVarsCode] = useState('')
@@ -136,6 +140,7 @@ export default function WorkerDetail() {
   })()
 
   const buildBootVarsCode = (bv, worker) => {
+    if (bv && typeof bv.ipxe === 'string') return bv.ipxe
     if (bv && Object.keys(bv).length > 0) {
       const lines = ['#!ipxe', `# boot vars for ${(worker && worker.hostname) || id}`]
       if (bv.disk_nqn) lines.push(`set disk-nqn ${bv.disk_nqn}`)
@@ -157,18 +162,27 @@ export default function WorkerDetail() {
 
   useEffect(() => {
     let cancelled = false
+    setLoading(true)
+    setError(null)
+    setWorker(null)
+    setStatus(null)
+    setCred(null)
+    setBootVarsJson(null)
+    setBootVarsCode('')
+    setDiskStatus(null)
     async function load() {
       try {
         const [w, s, bv, cred] = await Promise.all([
           getWorker(id),
           getWorkerStatus(id).catch(() => null),
-          bootVars({ hostname: id, format: 'json' }).catch(() => null),
+          getWorkerBootDiagnostic(id).catch(() => null),
           getWorkerCredential(id).catch(() => null),
         ])
         if (cancelled) return
         setWorker(w)
         setStatus(s)
         setCred(cred)
+        setError(null)
         setBootForm({
           disk: w.default_disk || '',
           menu_default: w.boot?.menu_default || w.boot?.['menu-default'] || '',
@@ -261,9 +275,17 @@ export default function WorkerDetail() {
 
   // 删除单个系统盘后刷新台账与默认启动表单（default_disk / menu_default 可能被联动清除）
   const reloadWorkerAndBoot = async () => {
-    const w = await getWorker(id)
-    const bv = await bootVars({ hostname: id, format: 'json' }).catch(() => null)
+    const targetId = id
+    const seq = reloadSeqRef.current + 1
+    reloadSeqRef.current = seq
+    const [w, bv, nextCred] = await Promise.all([
+      getWorker(targetId),
+      getWorkerBootDiagnostic(targetId).catch(() => null),
+      getWorkerCredential(targetId).catch(() => null),
+    ])
+    if (idRef.current !== targetId || reloadSeqRef.current !== seq) return
     setWorker(w)
+    setCred(nextCred)
     setBootForm({
       disk: w.default_disk || '',
       menu_default: w.boot?.menu_default || w.boot?.['menu-default'] || '',
@@ -301,9 +323,7 @@ export default function WorkerDetail() {
     }
     try {
       await createWorkerDisk(id, body)
-      const w = await getWorker(id)
-      setWorker(w)
-      setBootForm((prev) => ({ ...prev, disk: w.default_disk || prev.disk }))
+      await reloadWorkerAndBoot()
       setDiskModalOpen(false) // 创建成功关闭弹窗，表单不占用页面空间
     } catch (err) {
       setDiskCreateError(err.message)
@@ -332,17 +352,7 @@ export default function WorkerDetail() {
     }
     try {
       await setWorkerDefaultBoot(id, body)
-      const w = await getWorker(id)
-      const bv = await bootVars({ hostname: id, format: 'json' }).catch(() => null)
-      setWorker(w)
-      setBootForm({
-        disk: w.default_disk || '',
-        menu_default: w.boot?.menu_default || w.boot?.['menu-default'] || '',
-        menu_timeout: w.boot?.menu_timeout ?? w.boot?.['menu-timeout'] ?? '',
-        clear_timeout: false,
-      })
-      setBootVarsCode(buildBootVarsCode(bv, w))
-      setBootVarsJson(bv)
+      await reloadWorkerAndBoot()
     } catch (err) {
       setBootSaveError(err.message)
     } finally {
@@ -371,10 +381,16 @@ export default function WorkerDetail() {
     setCredError(null)
     try {
       await setWorkerCredential(id, generateDHHC1())
-      setCred(await getWorkerCredential(id).catch(() => null))
-      setBootVarsJson(await bootVars({ hostname: id, format: 'json' }).catch(() => null))
     } catch (err) {
       setCredError(err.message)
+      setCredBusy(false)
+      return
+    }
+    try {
+      await reloadWorkerAndBoot()
+    } catch {
+      // 写操作已成功；刷新失败只把凭据显示置为不可用，不误报为设置失败
+      setCred(null)
     } finally {
       setCredBusy(false)
     }
@@ -385,10 +401,15 @@ export default function WorkerDetail() {
     setCredError(null)
     try {
       await revokeWorkerCredential(id)
-      setCred(await getWorkerCredential(id).catch(() => null))
-      setBootVarsJson(await bootVars({ hostname: id, format: 'json' }).catch(() => null))
     } catch (err) {
       setCredError(err.message)
+      setCredBusy(false)
+      return
+    }
+    try {
+      await reloadWorkerAndBoot()
+    } catch {
+      setCred(null)
     } finally {
       setCredBusy(false)
     }

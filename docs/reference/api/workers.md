@@ -37,8 +37,8 @@ Worker 是计算身份。Worker 的创建、查询、状态、删除、换绑与
 
 | 字段 | 必填 | 说明 |
 |---|---:|---|
-| `menu_default` | 否 | iPXE 主菜单默认项（菜单超时后自动选中启动），合法值见[系统盘](./disks.md)合法值表；不区分大小写，如 `config`、`reboot`、`exit` |
-| `menu_timeout` | 否 | iPXE 菜单超时，单位毫秒，如 `5000`；传 `0` 表示菜单无限等待、永不自动选择 |
+| `menu_default` | 否 | iPXE 主菜单默认项（菜单超时后自动选中启动），合法值见[系统盘](./disks.md)合法值表；不区分大小写，如 `config`、`reboot`、`exit`；非法值返回 `422` |
+| `menu_timeout` | 否 | iPXE 菜单超时，单位毫秒，如 `5000`；传 `0` 表示菜单无限等待、永不自动选择；负数返回 `422` |
 
 不传 `boot` 时：
 
@@ -364,6 +364,30 @@ curl -s "$BASE_URL/workers/worker-01/status" \
 ```
 
 ---
+
+## GET /workers/{worker_id}/boot-diagnostic
+
+### 说明
+
+返回指定 Worker 的**脱敏引导变量诊断投影**（需管理面认证）。判定与固件实际调用的 `/boot-vars` 完全一致，但 DHHC-1 认证密钥与派生 TLS-PSK 只返回存在标志与 `<redacted>` 占位符，绝不下发明文；`ipxe` 为对应的脱敏脚本。
+
+**响应字段**：与 `/boot-vars` JSON 相同的非敏感字段（`menu_default`、`menu_timeout`、`disk_nqn`、`storager_ip`、`hostnqn` 等），另含：
+
+| 字段 | 说明 |
+|---|---|
+| `available` | 该 Worker 当前是否可下发引导变量（`false` 时 `denial_reason` 给出原因） |
+| `denial_reason` | 拒绝原因（如 `no_credential`、`port_not_ready`、`backend_unavailable`、`system_resources_unavailable`）；无拒绝为 `null` |
+| `nbft_secret_configured` | 认证密钥是否已注入（布尔） |
+| `nbft_tls_psk_configured` | TLS-PSK 是否已注入（布尔） |
+| `nbft_tls_port` | 数据面 TLS 端口（可用时） |
+| `ipxe` | 脱敏 iPXE 脚本（密钥值显示为 `<redacted>`） |
+
+### 示例
+
+```bash
+curl -s "$BASE_URL/workers/worker-01/boot-diagnostic" \
+  -H "Authorization: Bearer $TOKEN"
+```
 
 ## GET /workers/{worker_id}/disks/status
 

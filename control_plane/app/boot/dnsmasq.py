@@ -1,10 +1,24 @@
+import functools
 import os
 import re
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
 MAC_RE = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
 IGNORE = "ignore"
+
+# 多路由模块各自实例化 DnsmasqHosts；模块级可重入锁覆盖读改写全过程，
+# 防止并发读改写丢更新或读到半写文件（_write_lines 原地截断以保持 bind mount inode）。
+_HOSTS_LOCK = threading.RLock()
+
+
+def _locked(fn):
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        with _HOSTS_LOCK:
+            return fn(*args, **kwargs)
+    return wrapper
 
 
 @dataclass(frozen=True)
@@ -21,15 +35,18 @@ class DnsmasqHosts:
     def __init__(self, hosts_file: Path):
         self.hosts_file = hosts_file
 
+    @_locked
     def list_bindings(self) -> list[HostBinding]:
         return [_parse_binding(line) for line in self._read_lines() if _parse_binding(line) is not None]
 
+    @_locked
     def find_mac(self, hostname: str) -> str | None:
         for binding in self.list_bindings():
             if binding.hostname == hostname:
                 return binding.mac
         return None
 
+    @_locked
     def ensure_free(self, mac: str, hostname: str) -> None:
         mac = normalize_mac(mac)
         for binding in self.list_bindings():
@@ -38,6 +55,7 @@ class DnsmasqHosts:
             if binding.hostname == hostname:
                 raise ValueError(f"hostname already bound in dnsmasq: {hostname}")
 
+    @_locked
     def add_binding(self, mac: str, hostname: str, tag: str | None = None) -> None:
         mac = normalize_mac(mac)
         self.ensure_free(mac, hostname)
@@ -47,6 +65,7 @@ class DnsmasqHosts:
         lines.append(_format_binding(mac, hostname, tag))
         self._write_lines(lines)
 
+    @_locked
     def block(self, mac: str) -> None:
         """吊销设备在 DHCP 层不再拿租约：移除该 MAC 的绑定，写入 `MAC,ignore`。"""
         mac = normalize_mac(mac)
@@ -56,6 +75,7 @@ class DnsmasqHosts:
         lines.append(f"{mac},{IGNORE}")
         self._write_lines(lines)
 
+    @_locked
     def unblock(self, mac: str) -> bool:
         """解除 DHCP 封禁（设备清除/重新登记时）；只移除 `MAC,ignore`，不碰真实绑定。"""
         mac = normalize_mac(mac)
@@ -66,6 +86,7 @@ class DnsmasqHosts:
             self._write_lines(kept)
         return removed
 
+    @_locked
     def remove_hostname(self, hostname: str) -> bool:
         lines = self._read_lines()
         kept: list[str] = []
@@ -80,6 +101,7 @@ class DnsmasqHosts:
             self._write_lines(kept)
         return removed
 
+    @_locked
     def set_binding(self, mac: str, hostname: str, tag: str | None = None) -> str | None:
         """设置 hostname → mac 绑定（单次写入的幂等 upsert）：已有该 hostname 绑定则替换，
         缺失则新增；同时清除该 mac 的历史 ignore 行。mac 已被其他 hostname 占用时抛
@@ -105,6 +127,7 @@ class DnsmasqHosts:
         self._write_lines(new_lines)
         return old_mac
 
+    @_locked
     def rebuild_from(self, devices: dict[str, dict], workers: dict[str, dict]) -> None:
         """按设备与 Worker 台账全量重写投影：已吊销设备写 ignore，已绑定设备写 hostname 绑定，
         其余不产生行。启动时调用，dhcp-hosts.conf 丢失或漂移可由台账自愈。"""
@@ -123,12 +146,14 @@ class DnsmasqHosts:
             lines.append(_format_binding(mac, hostname, tag))
         self._write_lines(lines)
 
+    @_locked
     def _read_lines(self) -> list[str]:
         self.hosts_file.parent.mkdir(parents=True, exist_ok=True)
         if not self.hosts_file.exists():
             return []
         return self.hosts_file.read_text(encoding="utf-8").splitlines()
 
+    @_locked
     def _write_lines(self, lines: list[str]) -> None:
         text = "\n".join(lines).rstrip() + "\n" if lines else ""
         # 直接截断写原文件，保持 inode 不变（不用 rename 原子替换）：

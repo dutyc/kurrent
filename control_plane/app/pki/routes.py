@@ -122,7 +122,8 @@ def revoke_user_cert(cn: str, request: Request, reason: str = "unspecified",
                serial=serial or "", error="no active certificate")
         raise HTTPException(status_code=404, detail=f"no active certificate{target} for {cn}")
     if serial is not None:
-        kicked = sum(sessions.revoke_by_cert_fp(e["fingerprint"]) for e in revoked)
+        kicked = sum(sessions.revoke_by_cert_fp(
+            e.get("fingerprint_sha1") or e.get("fingerprint") or "") for e in revoked)
     else:
         kicked = sessions.revoke_user(cn)
     try:

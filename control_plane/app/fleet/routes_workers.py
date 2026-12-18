@@ -52,6 +52,17 @@ def get_worker(worker_id: str):
     return _enrich_worker(worker_id, record_)
 
 
+@router.get("/workers/{worker_id}/boot-diagnostic")
+def get_worker_boot_diagnostic(worker_id: str):
+    """引导变量诊断投影：与固件实际下发同一判定，但密钥只返回存在标志与占位符。"""
+    worker_id = canonical_id(worker_id)
+    record_ = workers_repo.get(worker_id)
+    if not record_:
+        raise HTTPException(404, f"worker not found: {worker_id}")
+    from ..boot.routes import worker_boot_diagnostic
+    return worker_boot_diagnostic(worker_id, record_)
+
+
 @router.get("/workers/{worker_id}/status")
 def get_worker_status(worker_id: str):
     worker_id = canonical_id(worker_id)

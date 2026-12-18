@@ -26,6 +26,7 @@ def _cert_registry_entry(cert, issuer: str = "") -> dict:
         "cn": _subject_cn(cert),
         "serial": int(cert.serial_number),
         "fingerprint": cert.fingerprint(hashes.SHA256()).hex(),
+        "fingerprint_sha1": cert.fingerprint(hashes.SHA1()).hex(),
         "issuer": issuer,
         "created_at": cert.not_valid_before_utc.isoformat(),
         "expires_at": cert.not_valid_after_utc.isoformat(),
@@ -72,9 +73,13 @@ def _sync_user_registry(pki_dir: Path) -> dict:
         if entry is None:
             registry[key] = _cert_registry_entry(cert, issuer)
             changed = True
-        elif not entry.get("issuer") and issuer:
-            entry["issuer"] = issuer
-            changed = True
+        else:
+            if not entry.get("issuer") and issuer:
+                entry["issuer"] = issuer
+                changed = True
+            if not entry.get("fingerprint_sha1"):
+                entry["fingerprint_sha1"] = cert.fingerprint(hashes.SHA1()).hex()
+                changed = True
     if changed:
         _save_user_registry(pki_dir, registry)
     return registry
@@ -159,9 +164,55 @@ def revoke_user_cert(pki_dir: Path, cn: str, reason: str = "unspecified",
         return [
             {"serial": format(int(e["serial"]), "x"),
              "fingerprint": str(e.get("fingerprint") or ""),
+             "fingerprint_sha1": str(e.get("fingerprint_sha1") or ""),
              "reason": reason}
             for e in revoked
         ]
+
+
+_AUDIT_FP_CACHE: dict[tuple[str, str, str], str] = {}
+
+
+def _registry_fingerprint(registry: dict, serial_norm: str, sha1: str) -> str:
+    for key, entry in registry.items():
+        if not isinstance(entry, dict):
+            continue
+        if serial_norm and str(key) == serial_norm:
+            return str(entry.get("fingerprint") or "")
+        if sha1 and str(entry.get("fingerprint_sha1") or "").lower() == sha1:
+            return str(entry.get("fingerprint") or "")
+    return ""
+
+
+def user_cert_fingerprint_sha256(pki_dir: Path, *, serial: str = "",
+                                 fingerprint_sha1: str = "") -> str:
+    """按序列号或 nginx 注入的 SHA-1 指纹反查登记表中的 SHA-256 指纹（审计用）。"""
+    serial_norm = (serial or "").strip().lower().removeprefix("0x")
+    if serial_norm:
+        try:
+            serial_norm = format(int(serial_norm, 16), "x")
+        except ValueError:
+            serial_norm = ""
+    sha1 = (fingerprint_sha1 or "").strip().lower()
+    if not serial_norm and not sha1:
+        return ""
+    cache_key = (str(pki_dir), serial_norm, sha1)
+    cached = _AUDIT_FP_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+    with _CRL_LOCK:
+        registry = _load_user_registry(pki_dir)
+        mapped = _registry_fingerprint(registry, serial_norm, sha1)
+        if not mapped and sha1 and not serial_norm:
+            # 旧登记条目可能缺 SHA-1，按证书文件回填一次
+            registry = _sync_user_registry(pki_dir)
+            mapped = _registry_fingerprint(registry, serial_norm, sha1)
+        if not mapped:
+            mapped = _registry_fingerprint(_sync_component_registry(pki_dir),
+                                           serial_norm, sha1)
+    if mapped:
+        _AUDIT_FP_CACHE[cache_key] = mapped
+    return mapped
 
 
 def _component_registry_path(pki_dir: Path) -> Path:

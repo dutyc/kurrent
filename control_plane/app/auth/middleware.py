@@ -26,6 +26,27 @@ PUBLIC_PATHS = {"/healthz", "/boot/phase", "/boot-vars", "/devices/report",
 COMPONENT_CLASSES = {"component", "control"}
 
 
+def _audit_fingerprint_sha256(ident, serial: str, fingerprint: str) -> str:
+    """审计字段只写证书 SHA-256；nginx 提供的 SHA-1 通过证书登记表换算。"""
+    fp = (fingerprint or "").strip().lower()
+    if ident is not None and ident.method in {"cert", "session"}:
+        serial_for = ident.serial or serial
+        sha1 = fp if len(fp) == 40 else ""
+    elif ident is None:
+        # 组件 mTLS 与认证失败路径没有 Identity，仍按 nginx 注入的证书头换算
+        serial_for = serial
+        sha1 = fp if len(fp) == 40 else ""
+    else:
+        serial_for, sha1 = "", ""
+    if serial_for or sha1:
+        from ..core.config import settings
+        mapped = pki.user_cert_fingerprint_sha256(
+            settings.pki_dir, serial=serial_for, fingerprint_sha1=sha1)
+        if mapped:
+            return mapped
+    return fp if len(fp) == 64 else ""
+
+
 def install(app) -> None:
     @app.exception_handler(StarletteHTTPException)
     async def _record_detail(request, exc: HTTPException):
@@ -102,9 +123,10 @@ def install(app) -> None:
             or ("credential" if path.startswith("/enroll") else (
                 "authz" if status == 403 else "authn"))
         )
+        fingerprint_sha256 = _audit_fingerprint_sha256(ident, serial, fingerprint)
         emit_fields = dict(
             principal_class=cls, principal=principal, issuer=issuer,
-            serial=serial, fingerprint_sha256=fingerprint,
+            serial=serial, fingerprint_sha256=fingerprint_sha256,
             route=f"{request.method} {path}", decision=decision, reason=reason,
             request_id=request_id, client_ip=client_ip,
         )

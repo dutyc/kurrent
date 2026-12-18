@@ -8,11 +8,12 @@ set -u
 CRL=/etc/nginx/pki/clients.crl
 TLS_MANAGEMENT=/etc/nginx/pki/tls-management.conf
 TLS_BOOT=/etc/nginx/pki/tls-boot.conf
+HTTP_REDIRECT=/etc/nginx/pki/http-redirect.conf
 TRIGGER=/run/kurrent/nginx.reload
 ACK=/run/kurrent/nginx.ack
 
 state_sig() {
-  sha256sum "$CRL" "$TLS_MANAGEMENT" "$TLS_BOOT" 2>/dev/null | cut -d' ' -f1 | tr '\n' ' '
+  sha256sum "$CRL" "$TLS_MANAGEMENT" "$TLS_BOOT" "$HTTP_REDIRECT" 2>/dev/null | cut -d' ' -f1 | tr '\n' ' '
 }
 
 last_sig="$(state_sig)"

@@ -298,10 +298,16 @@ def test_revoke_single_serial_keeps_other_active(client):
     first, second = first_res.json(), second_res.json()
     assert first_res.status_code == 201 and second_res.status_code == 201
 
+    first_cert = x509.load_pem_x509_certificate(first["certificate"].encode())
+    second_cert = x509.load_pem_x509_certificate(second["certificate"].encode())
+    # nginx 透传与浏览器会话登记的是 SHA-1 指纹（$ssl_client_fingerprint）
+    first_sha1 = first_cert.fingerprint(hashes.SHA1()).hex()
+    second_sha1 = second_cert.fingerprint(hashes.SHA1()).hex()
+    assert first_sha1 != first["fingerprint"]
     jti, _, _ = sessions.create("henry-certs", ["viewer"], ttl_seconds=600,
-                                cert_fp=first["fingerprint"])
+                                cert_fp=first_sha1)
     other, _, _ = sessions.create("henry-certs", ["viewer"], ttl_seconds=600,
-                                  cert_fp=second["fingerprint"])
+                                  cert_fp=second_sha1)
 
     res = client.delete("/pki/users/henry-certs", params={"serial": first["serial"]})
     assert res.status_code == 200, res.text

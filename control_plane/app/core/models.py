@@ -1,11 +1,24 @@
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+
+MENU_ITEMS = {"config", "shell", "reboot", "exit"}
 
 
 class BootSpec(BaseModel):
     menu_default: str | None = None
-    menu_timeout: int | None = None
+    menu_timeout: int | None = Field(default=None, ge=0)
+
+    @field_validator("menu_default")
+    @classmethod
+    def _validate_menu_default(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip().lower()
+        if normalized not in MENU_ITEMS:
+            raise ValueError(f"menu_default must be one of {sorted(MENU_ITEMS)}")
+        return normalized
 
 
 class CreateWorkerRequest(BaseModel):

@@ -44,7 +44,7 @@ def client():
     audit_store.initialize()
     auth_users.ensure_admin(settings.admin_cn)
     settings.dnsmasq_hosts_file.unlink(missing_ok=True)
-    trust_mod._nonce_store.clear()
+    trust_mod._nonce_consumed.clear()
     ratelimit.reset()
     with TestClient(app) as c:
         yield c

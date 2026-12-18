@@ -78,7 +78,7 @@ curl --cert client.crt --key client.key https://<host>/api/cp/boot-assets
 | `disk_nqn` | 默认启动盘（同选盘规则）的完整盘 NQN（盘记录 `nqn`，数据面唯一标识，控制面权威值）——固件原样拼进 `sanboot nvme://<ip>:<数据面端口>/${disk-nqn}`，不再用 hostname/os/os-tag 重拼；盘记录缺 `nqn` 或 Worker 无系统盘时不返回 |
 | `base_iqn` | `kurrent.db 的 workers 表` 中该 Worker 默认启动盘（`default_disk` 对应的盘，未设时取第一块）的 `iqn` 去掉最后一个 `:` 后的前缀——盘标识权威 = NQN，IQN 由盘 NQN 派生；Worker 无系统盘时**不返回**（iPXE 沿用 `boot.ipxe.cfg` 静态默认值） |
 | `storager_ip` | 默认启动盘（同上选盘规则）的 `agent` -> `kurrent.db 的 agents 表` 中该 Agent 的 `storager_ip`（数据面地址，供 NVMe-oF 引导使用）；无系统盘时不返回 |
-| `iscsi_sep` | iSCSI root **连接符**（`${storager-ip}` 与 `${base-iqn}` 之间的分隔字段）。**仅 stgt / LIO 后端返回**：stgt 后端为 `:::1:`（lun 占位 1），LIO 后端为 `::::`（空占位）；后端类型**实时查询 Agent `/capabilities` 的 `backend` 字段**（节点自报，能力即真相），未登记 / 查询失败 / 取值非法时后端视为未知并记录 warning，不返回该字段（不按 stgt 回退）；**不由 `kurrent.db 的 agents 表` 的 `tags` 推导**（tags 只作人工标签，否则标签与实况漂移时会按过期值拼出错连接符）；**nvmet 后端不下发**；无系统盘时不返回。当前引导脚本不消费该字段，保留给 iSCSI 兼容后端的 API 客户端 |
+| `iscsi_sep` | iSCSI root **连接符**（`${storager-ip}` 与 `${base-iqn}` 之间的分隔字段）。**仅 stgt / LIO 后端返回**：stgt 后端为 `:::1:`（lun 占位 1），LIO 后端为 `::::`（空占位）；后端类型**实时查询 Agent `/capabilities` 的 `backend` 字段**（节点自报，能力即真相），未登记 / 查询失败 / 取值非法时后端视为未知并记录 warning，整个引导变量不下发（fail-closed，不按 stgt 回退）；**不由 `kurrent.db 的 agents 表` 的 `tags` 推导**（tags 只作人工标签，否则标签与实况漂移时会按过期值拼出错连接符）；**nvmet 后端不下发**；无系统盘时不返回。当前引导脚本不消费该字段，保留给 iSCSI 兼容后端的 API 客户端 |
 | `nbft_secret` | 该 Worker 的 NVMe-oF 认证密钥（DHHC-1，`state/kurrent.db 的 credentials 表` 按 worker_id 索引，见[系统盘](./disks.md)）；**已绑定 Worker、密钥库有条目且 TPM 证明通过时注入**，无密钥 / 未绑定 / 未证明 / 请求被拒时不返回。固件侧消费：menu 拼 `nvme://...?secret=${nbft-secret}`（nvmet 后端下无密钥即 `/boot-vars` 整体不下发，menu 因缺变量而拒绝引导） |
 | `nbft_tls_psk` | NVMe/TCP TLS 的预共享密钥：**认证密钥的纯函数**（`HMAC-SHA256(raw_key, b"kurrent-nvme-tls-psk-v1")` → 64 hex，见[系统盘](./disks.md)，无独立存储字段——轮换/吊销认证密钥即原子轮换/吊销 PSK）。**须同时满足「已绑定且有密钥」「TPM 证明通过」「后端为 nvmet」「该 Agent 上报的数据面端口就绪」才下发**，任一不满足即整个引导变量不下发（拒绝引导并记审计）——加密是默认行为，无明文回退。固件用它在该端口完成自身握手，并随 NBCT 表交给 initramfs，由其在同一端口以 `--tls` 重连 |
 | `nbft_tls_port` | 数据面端口（固件段与内核段共用；实时取 Agent `/capabilities.port.trsvcid`——能力即真相，同 `iscsi_sep`/`backend` 的实时判定口径）；与 `nbft_tls_psk` 同条件下发。menu 在 sanboot URI 上拼 `&tls_psk=${nbft-tls-psk}&tls_trsvcid=${nbft-tls-port}` |
@@ -86,7 +86,7 @@ curl --cert client.crt --key client.key https://<host>/api/cp/boot-assets
 | `os` | 默认启动盘（`default_disk` 对应的盘，未设时取第一块）的 os 名（盘记录权威）——菜单只保留一个通用 OS 项（`boot-os`），本变量仅用于菜单标签展示；数据面路径由 `disk_nqn` 决定。Worker 无系统盘时不返回（reboot 循环等待建盘） |
 | `os_version` | 默认启动盘的版本备注（盘记录 `os_version`，`''` = 无版本）——空值不下发，menu.ipxe 的 `os-label` 拼接自适应（有版本显示 `os version`）。Worker 无系统盘时不返回 |
 | `menu_default` | 推导链：`boot.menu_default`（显式覆盖，优先）> `kurrent.db 的 workers 表` 的 `default_disk`（首块盘自动设为默认；多盘用[设置默认盘](./disks.md)指定，os_tag 引用具体盘）> `reboot`（未配置时循环重启等待）。设了 `boot.menu_default`（`config` / `shell` / `reboot` / `exit`）即覆盖默认盘，自动选中该项；未设时回到 `default_disk` 的 `boot-os`（唯一 OS 项）；都未配置时为 `reboot` |
-| `menu_timeout` | 已配置默认启动时：`boot.menu_timeout` > `spec.boot.menuTimeoutMs`（默认 5000）；处于 `reboot` 循环时：固定用 `spec.boot.autoBootTimeoutMs`（默认 1）。单位均为毫秒 |
+| `menu_timeout` | 已配置默认启动时：`boot.menu_timeout` > `spec.boot.menuTimeoutMs`（默认 5000）；处于 `reboot` 循环时：固定用 `spec.boot.autoBootTimeoutMs`（默认 1）。单位均为毫秒；`boot.menu_timeout=0` 是显式合法值，不被全局默认覆盖 |
 
 查找 Worker 的规则（**绑定权威优先**）：
 
@@ -413,7 +413,7 @@ curl -X PUT "$BASE_URL/settings/enforcement" \
 
 ### GET /devices/challenge
 
-挑战端点（**不鉴权**）：为 `/boot-vars` 证明链路签发一次性 nonce（短 TTL、绑定 MAC、防重放，nonce 本身无秘密）。
+挑战端点（**不鉴权**）：为 `/boot-vars` 证明链路签发一次性 nonce（短 TTL、绑定 MAC、防重放，nonce 本身无秘密）。nonce 为无状态 HMAC 签名值（32 字节：4 字节时间戳 + 12 字节随机 + 16 字节截断 HMAC 标签，标签绑定 MAC），控制面只维护有界的已消费登记到 nonce 自然过期；并发挑战不会驱逐设备已持有的 nonce。
 
 设备不存在、未登记 AK 或已吊销 → **404**（无法走证明链路，且不给吊销设备签发 nonce）。
 
@@ -440,7 +440,7 @@ set nonce 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 2. 固件用 TPM AK 对 PCR 0/2/4/7（SHA-256）做 quote，`extraData` 原样填入 `${nonce}` 字符串的 ASCII 字节（64 个 hex 字符），不做 hex 解码或其他编码变换。输出 `quote`（TPMS_ATTEST 原始字节 hex，不含 TPM2B 长度前缀）与 `quote_sig`（AK 私钥对 quote 字节的签名 hex）。PCR 读取与 quote 在同一次 TPM 调用内完成。
 3. `GET /boot-vars?mac=&hostname=&nonce=&quote=&quote_sig=` → 校验 quote 结构（magic `0xFF544347`、type `TPM_ST_ATTEST_QUOTE`、PCR 选择固定为 0/2/4/7 且仅 SHA-256）、AK 签名、`extraData == nonce`、nonce 未被消费，最后比对 PCR 摘要与平台基线。全部通过才下发凭据（注入四条件第 4 条，见本节）；任何一步失败 → 空脚本（拒绝下发，审计 `boot_vars.credential` 与 `device.attest`，reason 见本节）。
 
-quote 校验先于 nonce 消费：格式或签名错误不会消耗本次 nonce，设备可修正后重试；nonce 被消费后重放返回 `nonce_invalid`。
+quote 校验先于 nonce 消费：格式或签名错误不会消耗本次 nonce，设备可修正后重试；nonce 被消费后重放返回 `nonce_invalid`；超过 60 秒 TTL 的 nonce 同样返回 `nonce_invalid`。
 
 ### 平台密钥注册（/boot/phase、/devices/enroll-report）
 

@@ -126,3 +126,32 @@ def test_deprecation_warning_only_after_due_date(monkeypatch):
     _set_crypto(monkeypatch, {"signatures": {"deprecate": [
         {"algorithm": "sha256", "at": "2030-01-01"}]}})
     assert crypto_profile.deprecation_warnings(dt.date(2026, 12, 6)) == []
+
+
+def test_render_http_redirect_snippet_allows_san_hosts_and_custom_port():
+    text = crypto_profile.render_http_redirect_snippet(
+        "IP:127.0.0.1,DNS:Example.COM,DNS:*.apps.example.com", 8443)
+    assert 'if ($host = "127.0.0.1") { return 301 https://$host:8443$request_uri; }' in text
+    assert 'if ($host = "example.com") { return 301 https://$host:8443$request_uri; }' in text
+    assert r'"^[^.]+\.apps\.example\.com$"' in text
+    assert text.rstrip().endswith("return 444;")
+    assert "evil.example" not in text
+
+
+def test_render_http_redirect_snippet_default_port_and_ipv6():
+    text = crypto_profile.render_http_redirect_snippet("IP:2001:db8::1", 443)
+    assert r'if ($host ~* "^\[?2001:db8::1\]?$") { return 301 https://[2001:db8::1]$request_uri; }' in text
+    assert ":443" not in text
+
+
+def test_write_http_redirect_snippet_uses_declared_san_and_env(tmp_path, monkeypatch):
+    from control_plane.app.core import config
+
+    monkeypatch.setenv("KURRENT_HTTPS_PORT", "9443")
+    monkeypatch.setattr(config.CONFIG.spec.server_cert, "san", "IP:127.0.0.1,DNS:portal.internal")
+    path = crypto_profile.write_http_redirect_snippet(tmp_path)
+    assert path == tmp_path / "nginx" / "http-redirect.conf"
+    text = path.read_text(encoding="utf-8")
+    assert "https://$host:9443$request_uri" in text
+    assert 'if ($host = "portal.internal")' in text
+    assert path.stat().st_mode & 0o777 == 0o644

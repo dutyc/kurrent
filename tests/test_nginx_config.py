@@ -310,3 +310,24 @@ def test_dnsmasq_tftp_root_only_has_first_stage_files():
     assert "- ./tftp:/var/tftp:ro" not in dnsmasq
     assert "- ./tftp/snponly.efi:/var/tftp/snponly.efi:ro" in dnsmasq
     assert "- ./tftp/boot.ipxe:/var/tftp/boot.ipxe:ro" in dnsmasq
+
+
+def test_management_proxy_preserves_external_host_port_for_origin_check():
+    """自定义 HTTPS 端口下 Origin/(Host) 校验必须看到浏览器发出的 host:port。"""
+    text = CONF.read_text(encoding="utf-8")
+    block = _location_blocks(text)["/api/cp/"]
+    assert "proxy_set_header Host $http_host;" in block
+    assert "proxy_set_header Host $host;" not in block
+
+
+def test_http_redirect_uses_rendered_san_and_port_snippet():
+    """80 端口重定向不硬编码 443、不反射任意 Host：规则来自控制面渲染片段。"""
+    text = CONF.read_text(encoding="utf-8")
+    server80 = _server_block(text, "80")
+    assert "include /etc/nginx/pki/http-redirect.conf;" in server80
+    assert "return 301 https://$host$request_uri;" not in server80
+    dockerfile = NGINX_DOCKERFILE.read_text(encoding="utf-8")
+    assert "http-redirect.conf" in dockerfile
+    watcher = (ROOT / "webui" / "deploy" / "nginx" / "kurrent-watch.sh").read_text(
+        encoding="utf-8")
+    assert "http-redirect.conf" in watcher

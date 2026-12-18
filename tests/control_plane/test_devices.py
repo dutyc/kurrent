@@ -593,3 +593,36 @@ def test_projection_rebuilds_from_ledger(client, auth_headers, worker, claimed_m
     hosts = settings.dnsmasq_hosts_file.read_text(encoding="utf-8")
     assert f"{MAC_A},set:full,worker-01" in hosts
     assert f"{MAC_B},ignore" in hosts
+
+
+def test_bind_force_rebind_evicting_target_device_fences_target_worker(
+        client, auth_headers, worker, claimed_manual_device):
+    """force 换绑把目标 Worker 原设备挤出时必须围栏目标 Worker 凭据。"""
+    from control_plane.app.fleet.credentials import _generate_dhhc1
+
+    claimed_manual_device(MAC_A)
+    claimed_manual_device(MAC_B)
+    worker("worker-01")
+    worker("worker-02")
+    assert client.post(f"/devices/{MAC_A}/bind", params={"worker_id": "worker-01"},
+                       headers=auth_headers).status_code == 200
+    assert client.post(f"/devices/{MAC_B}/bind", params={"worker_id": "worker-02"},
+                       headers=auth_headers).status_code == 200
+    res = client.put("/workers/worker-02/credential", json={"secret": _generate_dhhc1()},
+                     headers=auth_headers)
+    assert res.status_code == 200, res.text
+    # MAC_A → worker-02 强制换绑：MAC_B 回池（从 worker-02 挤出）
+    res = client.post(f"/devices/{MAC_A}/bind",
+                      params={"worker_id": "worker-02", "force": "true"},
+                      headers=auth_headers)
+    assert res.status_code == 200, res.text
+    assert res.json()["bound_worker_id"] == "worker-02"
+    pooled = client.get(f"/devices/{MAC_B}", headers=auth_headers).json()
+    assert pooled["state"] == "pooled"
+    assert client.get("/workers/worker-02/credential",
+                      headers=auth_headers).json()["exists"] is False
+    from db_helpers import operations_text
+    ops = [json.loads(line) for line in operations_text().splitlines()]
+    assert any(e["op"] == "device.fence" and e["status"] == "ok"
+               and e.get("worker_id") == "worker-02"
+               and e.get("reason") == "target_device_evicted" for e in ops)

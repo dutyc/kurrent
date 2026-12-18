@@ -139,6 +139,7 @@ It does not configure storage backends directly or host boot static files: `menu
 | `GET` | `/workers` | List Workers (see [Workers](./workers.md)) |
 | `GET` | `/workers/{worker_id}` | Query a single Worker (see [Workers](./workers.md)) |
 | `GET` | `/workers/{worker_id}/status` | Query Worker inventory and real-time status (see [Workers](./workers.md)) |
+| `GET` | `/workers/{worker_id}/boot-diagnostic` | Redacted boot-variable diagnostic projection for a Worker (see [Workers](./workers.md)) |
 | `DELETE` | `/workers/{worker_id}` | Delete a Worker (see [Workers](./workers.md)) |
 | `POST` | `/workers/delete/batch` | Batch delete Workers (each item processed independently, with success/failure summary, see [Workers](./workers.md)) |
 | `PUT` | `/workers/{worker_id}/credential` | Set/rotate the NVMe-oF authentication key (DHHC-1 validation; nvmet disk creation already issues one, see [System disks](./disks.md)) |

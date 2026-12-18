@@ -105,7 +105,8 @@ def test_rotation_partial_failure_rolls_back_delivered(client, auth_headers, moc
 
     import control_plane.app.fleet.credentials as mod
     from control_plane.app.fleet import storage_resources as storage_svc
-    monkeypatch.setattr(mod, "_sync_targets", lambda record_, registered=None: targets)
+    monkeypatch.setattr(mod, "_sync_targets",
+                        lambda record_, registered=None, worker_id=None: targets)
     monkeypatch.setattr(storage_svc, "sync_worker_credential_agent", fake_sync)
     summary = rotate_due_credentials()
     assert summary == {"rotated": 0, "failed": 1, "skipped": 0}
@@ -145,3 +146,21 @@ def test_rotation_boundary_at_default_period(client, auth_headers, mock_agent_cl
     assert rotate_due_credentials() == {"rotated": 0, "failed": 0, "skipped": 0}
     _backdate("worker-01", 24.5)
     assert rotate_due_credentials() == {"rotated": 1, "failed": 0, "skipped": 0}
+
+
+def test_rotation_skips_non_nvmet_push_na(client, auth_headers, mock_agent_client):
+    """目标 Agent 返回 PUSH_NA（无匹配 nvmet host）不能算已送达：跳过轮换、密钥不变。"""
+    mock_agent_client.capabilities = lambda: {
+        "base_nqn": "nqn.2026-07.com.test", "cd": False, "backend": "stgt",
+    }
+    assert client.post("/agents", json=AGENT_BODY, headers=auth_headers).status_code == 201
+    client.post("/workers", json={"worker_id": "worker-01"}, headers=auth_headers)
+    assert client.post("/workers/worker-01/luns/disk", json={
+        "type": "master", "os": "ubuntu", "name": "ubuntu-24.04-master",
+    }, headers=auth_headers).status_code == 201
+    old = make_secret()
+    assert client.put("/workers/worker-01/credential", json={"secret": old},
+                      headers=auth_headers).status_code == 200
+    _backdate("worker-01", 2400)
+    assert rotate_due_credentials() == {"rotated": 0, "failed": 0, "skipped": 1}
+    assert _entry()["secret"] == old
