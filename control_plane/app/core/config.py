@@ -145,6 +145,13 @@ class Settings:
         if name == "insecure":
             # 开发模式开关（唯一放行口；生产严禁）：KURRENT_CP_INSECURE=1 显式开启
             return os.getenv("KURRENT_CP_INSECURE", "") == "1"
+        if name == "https_port":
+            # 管理面 HTTPS 外部端口（compose 映射到容器 443；443 时 URL 省略端口）
+            try:
+                port = int(os.getenv("KURRENT_HTTPS_PORT", "443"))
+            except ValueError:
+                return 443
+            return port if 1 <= port <= 65535 else 443
         if name == "boot_https_port":
             # Secure Boot 引导端点端口（nginx 4443）；仅用于资产状态展示。
             try:

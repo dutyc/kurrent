@@ -57,15 +57,20 @@ PUSH_FAILED = "failed"
 PUSH_NA = "n/a"
 
 
-def _credential_targets(record_: dict) -> dict[str, list[str]]:
+def _credential_targets(record_: dict, worker_id: str | None = None) -> dict[str, list[str]]:
     """worker 的推送目标：agent_id → 该 Agent 上本 worker 的盘 NQN 列表。
 
     NVMe-oF 子系统标识 = NQN（盘记录权威字段）；缺 nqn（存量盘）跳过该盘，不派生
-    （不兼容遗留）：该盘不支持 NVMe-oF 凭据/引导。"""
+    （不兼容遗留）：该盘不支持 NVMe-oF 凭据/引导。除盘所在 Agent 外，引用了
+    worker:<id> 的 operator host 所在 Agent 也属于目标（无盘也要吊销/轮换）。"""
     groups: dict[str, list[str]] = {}
     for disk in worker_disks(record_):
         if disk.get("nqn"):
             groups.setdefault(disk["agent"], []).append(disk["nqn"])
+    if worker_id:
+        from . import storage_resources as storage_svc
+        for agent_id in storage_svc.worker_credential_agents(worker_id):
+            groups.setdefault(agent_id, [])
     return groups
 
 
@@ -73,7 +78,8 @@ def _registered_agent_ids() -> set[str]:
     return {agent.id for agent in agents.load()}
 
 
-def _sync_targets(record_: dict, registered: set[str] | None = None) -> dict[str, list[str]]:
+def _sync_targets(record_: dict, registered: set[str] | None = None,
+                  worker_id: str | None = None) -> dict[str, list[str]]:
     """有同步语义的推送目标：`_credential_targets` ∩ 已登记 Agent。
 
     未登记的 Agent（登记被删 / 尚未 enroll）无从投递——对账据此剪除记录，投影也须据此
@@ -81,7 +87,7 @@ def _sync_targets(record_: dict, registered: set[str] | None = None) -> dict[str
     批量调用（对账）可传入预取的 registered 以避免逐 worker 重读登记表。"""
     if registered is None:
         registered = _registered_agent_ids()
-    return {agent_id: nqns for agent_id, nqns in _credential_targets(record_).items()
+    return {agent_id: nqns for agent_id, nqns in _credential_targets(record_, worker_id).items()
             if agent_id in registered}
 
 
@@ -127,41 +133,60 @@ def _set_push_state(worker_id: str, agent_id: str, result: str,
 
 def _credential_in_place(agent_id: str, worker_id: str, sub_nqns: list[str],
                          secret: str | None) -> bool:
-    """回查节点实际拓扑：认证配置与各子系统 PSK/授权在位状态是否与期望一致。"""
-    if not sub_nqns:
-        return False
-    base = _base_nqn_from_target(sub_nqns[0])
-    if not base:
-        return False
-    hostnqn = _host_nqn_for(base, worker_id)
+    """回查节点实际拓扑：认证配置与各子系统 PSK/授权状态是否与期望一致。
+
+    覆盖盘所在 Agent 与引用 worker:<id> 的 operator host（无盘时也能判断吊销/轮换）。"""
+    from . import storage_resources as storage_svc
     try:
         agent = agents.get(agent_id)
         state = agents.client(agent).nvmeof_state()
     except Exception:
         return False
+    try:
+        rows = [r for r in storage_svc.repo.list_resources(agent_id) if not r["deleted"]]
+    except Exception:
+        rows = []
+    hostnqns: set[str] = set()
+    base = _base_nqn_from_target(sub_nqns[0]) if sub_nqns else None
+    derived_host = _host_nqn_for(base, worker_id) if base else None
+    if derived_host:
+        hostnqns.add(derived_host)
+    for row in rows:
+        if row["kind"] == "host" and \
+                row["spec"].get("credential_source") == f"worker:{worker_id}":
+            hostnqns.add(row["resource_id"])
+    if not hostnqns:
+        return False
+    required_pairs: set[tuple[str, str]] = set()
+    for nqn in sub_nqns:
+        if derived_host:
+            required_pairs.add((nqn, derived_host))
+    for row in rows:
+        if row["kind"] == "grant" and row["spec"].get("hostnqn") in hostnqns:
+            required_pairs.add((row["spec"].get("nqn"), row["spec"].get("hostnqn")))
     hosts = {h.get("hostnqn"): h for h in state.get("hosts", []) if isinstance(h, dict)}
     subs = {s.get("nqn"): s for s in state.get("subsystems", []) if isinstance(s, dict)}
     if secret:
-        if not hosts.get(hostnqn, {}).get("dhchap_configured"):
+        if any(not hosts.get(hn, {}).get("dhchap_configured") for hn in hostnqns):
             return False
-        for nqn in sub_nqns:
+        for nqn, hn in required_pairs:
             sub = subs.get(nqn)
             if not sub:
                 return False
             entry = next((h for h in sub.get("hosts", [])
-                          if (h.get("hostnqn") if isinstance(h, dict) else h) == hostnqn),
+                          if (h.get("hostnqn") if isinstance(h, dict) else h) == hn),
                          None)
-            if not entry:
+            if entry is None:
                 return False
             if isinstance(entry, dict) and not entry.get("tls_psk_present"):
                 return False
         return True
-    if hosts.get(hostnqn, {}).get("dhchap_configured"):
+    if any(hosts.get(hn, {}).get("dhchap_configured") for hn in hostnqns):
         return False
-    for nqn in sub_nqns:
-        for h in subs.get(nqn, {}).get("hosts", []):
+    for sub in state.get("subsystems", []):
+        for h in sub.get("hosts", []):
             hn = h.get("hostnqn") if isinstance(h, dict) else h
-            if hn == hostnqn:
+            if hn in hostnqns:
                 return False
     return True
 
@@ -225,13 +250,17 @@ def _push_state(worker_id: str, agent_id: str) -> dict:
     return pushes_repo.get(worker_id, agent_id) or {}
 
 
-def _no_sync_needed(prev: dict, secret: str | None) -> bool:
-    """无密钥且该对从无推送历史 → 无需同步。
+def _no_sync_needed(prev: dict, secret: str | None,
+                    worker_id: str | None = None) -> bool:
+    """无密钥且该 Worker 从未进入凭据生命周期 → 无需同步。
 
-    nvmet 建盘已自动签发密钥，此处无密钥只剩两类：盘在非 nvmet 后端（DHHC-1 不适用，
-    推送只会得 n/a），或密钥已被显式吊销（有历史记录，不走本判定）。这两类都不该产生
-    新推送记录，否则 agent 离线时会显示「同步失败 / 待同步」的虚假故障。"""
-    return not prev and not secret
+    从未签发过凭据的 Worker（非 nvmet 盘）不产生推送记录，避免离线时显示虚假故障；
+    签发/吊销/轮换过则存在 generation 墓碑，即使推送记录被剪除也必须重放吊销。"""
+    if prev or secret:
+        return False
+    if worker_id:
+        return credentials_repo.generation(worker_id) is None
+    return True
 
 
 def _issue_credential(worker_id: str, backend: str) -> bool:
@@ -271,8 +300,9 @@ def _push_credentials(worker_id: str, secret: object = _UNSET) -> None:
     record_ = workers_repo.get(worker_id)
     if not record_:
         return
-    pending = [(agent_id, sub_nqns) for agent_id, sub_nqns in _sync_targets(record_).items()
-               if not _no_sync_needed(_push_state(worker_id, agent_id), secret)]
+    pending = [(agent_id, sub_nqns) for agent_id, sub_nqns in
+               _sync_targets(record_, worker_id=worker_id).items()
+               if not _no_sync_needed(_push_state(worker_id, agent_id), secret, worker_id)]
     if not pending:
         return
     generation = _next_generation(worker_id)
@@ -334,19 +364,25 @@ def rotate_due_credentials(now: dt.datetime | None = None) -> dict[str, int]:
             continue
         old_secret = str(entry.get("secret") or "")
         record_ = workers.get(worker_id)
-        targets = _sync_targets(record_, registered) if record_ else {}
+        targets = _sync_targets(record_, registered, worker_id) if record_ else {}
         if not old_secret or not targets:
             skipped += 1
             continue
         new_secret = _generate_dhhc1()
         new_generation = _next_generation(worker_id)
         delivered: list[str] = []
+        aborted = False
         for agent_id, sub_nqns in targets.items():
-            if _push_one(worker_id, agent_id, sub_nqns, new_secret,
-                         audit_always=False, generation=new_generation) in (PUSH_FAILED, PUSH_DEGRADED):
+            result = _push_one(worker_id, agent_id, sub_nqns, new_secret,
+                               audit_always=False, generation=new_generation)
+            if result == PUSH_OK:
+                delivered.append(agent_id)
+            elif result == PUSH_NA:
+                continue
+            else:
+                aborted = True
                 break
-            delivered.append(agent_id)
-        if len(delivered) != len(targets):
+        if aborted:
             rollback_generation = _next_generation(worker_id) if delivered else new_generation
             for agent_id in delivered:
                 _push_one(worker_id, agent_id, targets[agent_id], old_secret,
@@ -354,6 +390,9 @@ def rotate_due_credentials(now: dt.datetime | None = None) -> dict[str, int]:
             record("credential.rotate", "failed", worker_id=worker_id,
                    delivered=len(delivered), targets=len(targets))
             failed += 1
+            continue
+        if not delivered:
+            skipped += 1
             continue
         with tx() as conn:
             current = credentials_repo.get(worker_id, conn) or {}
@@ -383,7 +422,7 @@ def reconcile_credentials_once() -> dict[str, int]:
     registered = _registered_agent_ids()
     for worker_id, record_ in workers.items():
         secret = (creds.get(worker_id) or {}).get("secret")
-        for agent_id, sub_nqns in _sync_targets(record_, registered).items():
+        for agent_id, sub_nqns in _sync_targets(record_, registered, worker_id).items():
             targets[_push_state_key(worker_id, agent_id)] = (worker_id, agent_id, sub_nqns, secret)
     with tx() as conn:
         for key in list(pushes_repo.load(conn)["pushes"]):
@@ -394,7 +433,7 @@ def reconcile_credentials_once() -> dict[str, int]:
     for key, (worker_id, agent_id, sub_nqns, secret) in targets.items():
         prev = pushes_repo.get(worker_id, agent_id) or {}
         desired_hash = _secret_hash(secret) if secret else ""
-        if _no_sync_needed(prev, secret):
+        if _no_sync_needed(prev, secret, worker_id):
             skipped += 1
             continue
         if prev.get("result") in (PUSH_OK, PUSH_NA) and prev.get("secret_hash", "") == desired_hash:
@@ -527,7 +566,7 @@ def _credential_push_view(worker_id: str, record_: dict, *, desired: str | None)
     failed=任一未送达 / pending=等待对账重放（含密钥已轮换、记录仍是旧值）/
     n-a=目标均非 nvmet 后端（凭据不适用）/ none=无同步目标（未设置凭据且无推送历史，
     或盘所在 Agent 未登记）。"""
-    targets = _sync_targets(record_)
+    targets = _sync_targets(record_, worker_id=worker_id)
     if not targets:
         return {"result": "none", "updated_at": None, "agents": []}
     desired_hash = _secret_hash(desired) if desired else ""
@@ -535,7 +574,7 @@ def _credential_push_view(worker_id: str, record_: dict, *, desired: str | None)
     items: list[dict[str, Any]] = []
     for agent_id in targets:
         prev = pushes.get(_push_state_key(worker_id, agent_id)) or {}
-        if _no_sync_needed(prev, desired):
+        if _no_sync_needed(prev, desired, worker_id):
             # 未设置凭据且无历史：无同步语义，不显示为「待同步」
             continue
         result = prev.get("result", "")

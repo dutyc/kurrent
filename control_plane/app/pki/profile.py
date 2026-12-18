@@ -14,6 +14,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 
 from .common import _align_owner
+from ..core.config_schema import parse_san_entries
 
 _HASHES = {"sha256": hashes.SHA256, "sha384": hashes.SHA384}
 _TLS_CIPHERS = (
@@ -21,6 +22,7 @@ _TLS_CIPHERS = (
     "ECDHE-RSA-AES128-SHA256:AES128-GCM-SHA256"
 )
 _SNIPPETS = {"management": "tls-management.conf", "boot": "tls-boot.conf"}
+_HTTP_REDIRECT_SNIPPET = "http-redirect.conf"
 
 
 def _crypto():
@@ -122,3 +124,52 @@ def deprecation_warnings(now: _dt.date | None = None) -> list[str]:
                 f"algorithm {entry.algorithm} passed its deprecation date {entry.at} "
                 "and is still in spec.crypto allowlists")
     return warnings
+
+
+def render_http_redirect_snippet(san: str, https_port: int) -> str:
+    """渲染 HTTP→HTTPS 重定向片段：仅允许证书 SAN 中的主机名/IP，其余直接断开。
+
+    外部 HTTPS 端口非 443 时重定向目标带端口；通配 DNS 用精确字节转义的正则匹配。"""
+    port = int(https_port)
+    suffix = "" if port == 443 else f":{port}"
+    lines = [
+        "# generated from spec.serverCert.san and KURRENT_HTTPS_PORT; do not edit",
+    ]
+    for kind, value in parse_san_entries(san):
+        if kind == "DNS":
+            if value.startswith("*."):
+                rest = value[2:].lower().replace(".", r"\.")
+                lines.append(
+                    rf'if ($host ~* "^[^.]+\.{rest}$") {{ return 301 https://$host{suffix}$request_uri; }}'
+                )
+            else:
+                lowered = value.lower()
+                lines.append(
+                    f'if ($host = "{lowered}") {{ return 301 https://$host{suffix}$request_uri; }}'
+                )
+            continue
+        if ":" in value:
+            escaped = value.lower().replace(".", r"\.")
+            lines.append(
+                rf'if ($host ~* "^\[?{escaped}\]?$") {{ return 301 https://[{value.lower()}]{suffix}$request_uri; }}'
+            )
+        else:
+            lines.append(
+                f'if ($host = "{value.lower()}") {{ return 301 https://$host{suffix}$request_uri; }}'
+            )
+    lines.append("return 444;")
+    return "\n".join(lines) + "\n"
+
+
+def write_http_redirect_snippet(pki_dir: Path) -> Path:
+    from ..core.config import settings
+    target_dir = Path(pki_dir) / "nginx"
+    target_dir.mkdir(parents=True, exist_ok=True)
+    path = target_dir / _HTTP_REDIRECT_SNIPPET
+    tmp = path.with_suffix(".conf.tmp")
+    tmp.write_text(render_http_redirect_snippet(settings.cert_san, settings.https_port),
+                   encoding="utf-8")
+    os.chmod(tmp, 0o644)
+    _align_owner(tmp)
+    os.replace(tmp, path)
+    return path

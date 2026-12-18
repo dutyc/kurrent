@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 from ..auth import audit
 from ..core import ratelimit
 from ..core import runtime_status
+from ..core.models import MENU_ITEMS
 from ..auth.principal import PrincipalRouter, principal
 
 from ..boot.dnsmasq import DnsmasqHosts
@@ -371,9 +372,22 @@ def _worker_boot_payload(
     match: tuple[str, dict[str, Any]],
     *,
     include_credentials: bool,
+    record_denials: bool = True,
+    denials: list[str] | None = None,
 ) -> dict[str, Any]:
-    """按已识别 worker 投影启动变量。凭据仅在设备 TPM 证明通过后注入。"""
+    """按已识别 worker 投影启动变量。凭据仅在设备 TPM 证明通过后注入。
+
+    后端探测失败或未知时 fail-closed：不投影任何引导变量、不注入凭据。
+    record_denials=False 供已认证的诊断投影复用同一判定而不产生匿名拒绝审计。"""
     worker_id, record_ = match
+
+    def deny(reason: str, kind: str | None = None, **fields: Any) -> str:
+        if denials is not None:
+            denials.append(reason)
+        if record_denials and kind:
+            record(kind, "denied", worker_id=worker_id, reason=reason, **fields)
+        return reason
+
     disk = default_disk_for(record_)
     agent_id = disk.get("agent") if disk else None
     boot = record_.get("boot") or {}
@@ -382,7 +396,11 @@ def _worker_boot_payload(
         # 未配置默认启动：短超时快速重启，等待管理员建盘/设默认系统
         menu_timeout = settings.auto_boot_timeout_ms
     else:
-        menu_timeout = boot.get("menu_timeout") or boot.get("menu-timeout") or settings.boot_menu_timeout
+        menu_timeout = boot.get("menu_timeout")
+        if menu_timeout is None:
+            menu_timeout = boot.get("menu-timeout")
+        if menu_timeout is None:
+            menu_timeout = settings.boot_menu_timeout
     payload: dict[str, Any] = {
         "worker_id": worker_id,
         "menu_default": str(menu_default),
@@ -396,9 +414,12 @@ def _worker_boot_payload(
         # os_version 为备注（'' = 无版本）：空值不下发，menu 侧 os-label 拼接自适应
         if disk.get("os_version"):
             payload["os_version"] = str(disk["os_version"]).lower()
-    # 后端类型实时查询一次，供连接符与 TLS 两处共用；None = 查询失败/取值非法，
-    # 与真实 stgt 区分（不投影后端相关字段）。
+    # 后端类型实时查询一次，供连接符与 TLS 两处共用；None = 查询失败/取值非法。
+    # 有盘却无法确认后端时拒绝下发：未知后端不能绕过 nvmet 资源/TLS 门禁仍注入密钥。
     backend = _backend_for(agent_id) if agent_id else None
+    if agent_id and backend is None:
+        deny("backend_unavailable", "boot_vars.backend", agent=agent_id)
+        return {}
     if agent_id:
         # disk-nqn：盘记录里的完整 NQN 权威值，由固件原样拼进 root-path。
         # 不在客户端用 hostname/os/os-tag 重拼——DHCP hostname 滞后或缺省不应影响数据面。
@@ -409,6 +430,7 @@ def _worker_boot_payload(
         try:
             storager_ip = agents.storager_ip_for(agent_id)
         except Exception:
+            deny("agent_unavailable", "boot_vars.backend", agent=agent_id)
             return {}
         # 只投影 iSCSI root 连接符（差异点），root-path 拼装由 iPXE 侧完成：
         # stgt 需 `:::1:`（lun 占位 1），LIO 需 `::::`（空占位）；
@@ -424,8 +446,8 @@ def _worker_boot_payload(
         if backend == "nvmet" and nqn:
             hostnqn = _nvmet_system_hostnqn(agent_id, worker_id, str(nqn))
             if not hostnqn:
-                record("boot_vars.resources", "denied", worker_id=worker_id,
-                       agent=agent_id, resource_id=str(nqn), reason="system_resources_unavailable")
+                deny("system_resources_unavailable", "boot_vars.resources",
+                     agent=agent_id, resource_id=str(nqn))
                 return {}
             payload["hostnqn"] = hostnqn
         elif base_nqn:
@@ -443,18 +465,42 @@ def _worker_boot_payload(
     # （记审计），因为明文口已撤除，放行只会得到一条连不上的 root-path。
     if backend == "nvmet":
         if not include_credentials:
-            record("boot_vars.encryption", "denied", worker_id=worker_id, reason="unverified")
+            deny("unverified", "boot_vars.encryption")
             return {}
         tls_port = _nvmet_data_port_for(agent_id)
         if not (secret and tls_port):
-            record("boot_vars.encryption", "denied", worker_id=worker_id,
-                   reason=("no_credential" if not secret else "port_not_ready"))
+            deny("no_credential" if not secret else "port_not_ready", "boot_vars.encryption")
             return {}
         from ..fleet.credentials import _derive_tls_psk
 
         payload["nbft_tls_psk"] = _derive_tls_psk(secret)
         payload["nbft_tls_port"] = tls_port
     return payload
+
+
+_REDACTED = "<redacted>"
+
+
+def worker_boot_diagnostic(worker_id: str, record_: dict[str, Any]) -> dict[str, Any]:
+    """已认证的引导变量诊断投影：与 /boot-vars 同一判定，密钥只给存在标志与占位符。"""
+    denials: list[str] = []
+    payload = _worker_boot_payload((worker_id, record_), include_credentials=True,
+                                   record_denials=False, denials=denials)
+    has_secret = bool(payload.get("nbft_secret"))
+    has_psk = bool(payload.get("nbft_tls_psk"))
+    redacted = dict(payload)
+    if has_secret:
+        redacted["nbft_secret"] = _REDACTED
+    if has_psk:
+        redacted["nbft_tls_psk"] = _REDACTED
+    result = dict(redacted)
+    result["available"] = bool(payload)
+    result["denial_reason"] = denials[-1] if denials else None
+    result["nbft_secret_configured"] = has_secret
+    result["nbft_tls_psk_configured"] = has_psk
+    result["ipxe"] = (_boot_vars_ipxe(redacted) if payload
+                      else "#!ipxe\n# no per-worker boot vars found\n")
+    return result
 
 
 def _reboot_boot_payload() -> dict[str, Any]:
@@ -663,7 +709,10 @@ def _menu_default_for(record_: dict[str, Any]) -> str:
     boot = record_.get("boot") or {}
     menu_default = boot.get("menu_default") or boot.get("menu-default")
     if menu_default:
-        return str(menu_default).lower()
+        value = str(menu_default).strip().lower()
+        if value in MENU_ITEMS:
+            return value
+        log.warning("boot: ignoring invalid menu_default %r", menu_default)
     if record_.get("default_disk"):
         return "boot-os"
     return "reboot"

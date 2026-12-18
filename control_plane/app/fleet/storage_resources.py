@@ -814,7 +814,7 @@ def reconcile_node(agent_id: str, operation_id: str, *, trigger: str = "reconcil
                         "steps": [], "reachable": bool(prev.get("reachable")),
                         "operation_id": operation_id}
             rows = repo.list_resources(agent_id)
-            hosts = [r for r in rows if r["kind"] == "host" and
+            hosts = [r for r in rows if r["kind"] == "host" and not r["deleted"] and
                      r["spec"].get("credential_source") == f"worker:{worker_id}"]
             if not hosts:
                 return {"status": "skipped", "error": "", "steps": [],
@@ -1331,7 +1331,8 @@ def worker_credential_agents(worker_id: str) -> list[str]:
     source = f"worker:{worker_id}"
     agents_set: set[str] = set()
     for r in repo.list_resources():
-        if r["kind"] == "host" and r["spec"].get("credential_source") == source:
+        if r["kind"] == "host" and not r["deleted"] and \
+                r["spec"].get("credential_source") == source:
             agents_set.add(r["agent_id"])
     return sorted(agents_set)
 

@@ -932,3 +932,36 @@ def test_worker_actual_disk_requires_volume_match(client, auth_headers, nvmet_ag
             ns["volume"] = "other.img"
     actual = client.get("/workers/worker-01/status", headers=auth_headers).json()["actual"]["disks"][0]
     assert actual["exists"] is False
+
+
+def test_create_worker_rejects_unsafe_menu_default(client, auth_headers):
+    """BootSpec 校验：非法/换行 menu_default 与负 timeout 在入口拒绝，0 合法。"""
+    for bad in ("config\nchain http://evil/x", "hack", "menu-diag"):
+        res = client.post("/workers", json={
+            "worker_id": "worker-01", "boot": {"menu_default": bad},
+        }, headers=auth_headers)
+        assert res.status_code == 422, bad
+    res = client.post("/workers", json={
+        "worker_id": "worker-01", "boot": {"menu_timeout": -1},
+    }, headers=auth_headers)
+    assert res.status_code == 422
+    res = client.post("/workers", json={
+        "worker_id": "worker-01", "boot": {"menu_default": "CONFIG", "menu_timeout": 0},
+    }, headers=auth_headers)
+    assert res.status_code == 201, res.text
+    assert res.json()["boot"] == {"menu_default": "config", "menu_timeout": 0}
+
+
+def test_boot_vars_projects_zero_menu_timeout(client, auth_headers):
+    """menu_timeout=0 是合法值，不得被全局默认覆盖。"""
+    client.post("/workers", json={
+        "worker_id": "worker-01",
+        "boot": {"menu_default": "config", "menu_timeout": 0},
+    }, headers=auth_headers)
+    client.put("/settings/enforcement", json={"enabled": False}, headers=auth_headers)
+    res = client.get("/boot-vars",
+                     params={"hostname": "worker-01", "format": "json"})
+    assert res.status_code == 200
+    body = res.json()
+    assert body["menu_default"] == "config"
+    assert body["menu_timeout"] == 0

@@ -6,6 +6,7 @@ import {
   crc32,
   generateDHHC1,
   getComponentCerts,
+  getWorkerBootDiagnostic,
   getWorkerDiskStatus,
   batchDeleteWorkerDisks,
   batchSetWorkerDefaultBoot,
@@ -87,7 +88,7 @@ test('generateDHHC1 两次生成不同（随机源生效）', () => {
 const NVME_DISK = { hasNvmeofDisk: true, backend: 'nvmet' }
 const TLS_PORT_OK = { trsvcid: '4421', tsas: 'tls1.3', ready: true }
 const TLS_PORT_DOWN = { trsvcid: '4421', tsas: 'tls1.3', ready: false }
-const PROJECTION_ON = { nbft_tls_psk: 'AAAA', nbft_tls_port: '4421' }
+const PROJECTION_ON = { nbft_tls_psk_configured: true, nbft_tls_port: '4421', nbft_tls_psk: '<redacted>' }
 
 test('加密生效：投影含两键（与 port/credential 状态无关的唯一下结论来源）', () => {
   assert.deepEqual(
@@ -169,6 +170,32 @@ test('不可用：投影未取回（null）不得伪装成「加密未生效」'
   )
 })
 
+test('诊断拒绝原因：no_credential 归因为无认证密钥，不落入 projection_empty', () => {
+  assert.deepEqual(
+    deriveEncryptionPosture({
+      ...NVME_DISK,
+      port: TLS_PORT_OK,
+      credentialExists: true,
+      bootVars: { available: false, denial_reason: 'no_credential' },
+    }),
+    { state: 'refused', reason: 'no_credential' },
+  )
+})
+
+test('诊断拒绝原因：backend/resources 未就绪归因为不可用，不编造投影为空', () => {
+  for (const denial_reason of ['backend_unavailable', 'system_resources_unavailable', 'agent_unavailable']) {
+    assert.deepEqual(
+      deriveEncryptionPosture({
+        ...NVME_DISK,
+        port: TLS_PORT_OK,
+        credentialExists: true,
+        bootVars: { available: false, denial_reason },
+      }),
+      { state: 'unavailable', reason: null },
+    )
+  }
+})
+
 test('不可用：节点后端未知（未登记 / 能力未取回）', () => {
   assert.deepEqual(
     deriveEncryptionPosture({
@@ -179,6 +206,30 @@ test('不可用：节点后端未知（未登记 / 能力未取回）', () => {
       bootVars: {},
     }),
     { state: 'unavailable', reason: null },
+  )
+})
+
+test('不可用：凭据请求失败（credentialExists=undefined）不得归因为投影为空', () => {
+  assert.deepEqual(
+    deriveEncryptionPosture({
+      ...NVME_DISK,
+      port: TLS_PORT_OK,
+      credentialExists: undefined,
+      bootVars: {},
+    }),
+    { state: 'unavailable', reason: null },
+  )
+})
+
+test('加密结论兼容旧投影字段但优先诊断布尔标志', () => {
+  assert.deepEqual(
+    deriveEncryptionPosture({
+      ...NVME_DISK,
+      port: TLS_PORT_OK,
+      credentialExists: undefined,
+      bootVars: { nbft_tls_psk_configured: true, nbft_tls_port: '4421' },
+    }),
+    { state: 'encrypted', reason: null },
   )
 })
 
@@ -215,6 +266,12 @@ test('getComponentCerts：GET /pki/components', async () => {
   const calls = await captureRequest(() => getComponentCerts())
   assert.equal(calls[0].options.method, 'GET')
   assert.equal(calls[0].url, '/api/cp/pki/components')
+})
+
+test('getWorkerBootDiagnostic：GET /workers/<id>/boot-diagnostic', async () => {
+  const calls = await captureRequest(() => getWorkerBootDiagnostic('worker 01'))
+  assert.equal(calls[0].options.method, 'GET')
+  assert.equal(calls[0].url, '/api/cp/workers/worker%2001/boot-diagnostic')
 })
 
 test('issueBootstrapToken：省略 agent_id 时由控制面分配，显式传入用于恢复已有身份', async () => {

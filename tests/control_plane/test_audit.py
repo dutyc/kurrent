@@ -267,3 +267,74 @@ class TestAlarmWebhook:
         assert json.loads(captured["body"].decode()) == {"alarm": "crl_updated"}
         assert captured["timeout"] == audit.ALARM_WEBHOOK_TIMEOUT_SECONDS
         assert captured["method"] == "POST"
+
+
+def test_cert_sha1_fingerprint_audited_as_sha256(client, secure):
+    """nginx 头提供 SHA-1 指纹；审计 fingerprint_sha256 须换算为证书 SHA-256。"""
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes
+    cert_path = settings.pki_dir / "users" / "admin" / "client.crt"
+    cert = x509.load_pem_x509_certificate(cert_path.read_bytes())
+    sha1 = cert.fingerprint(hashes.SHA1()).hex()
+    sha256 = cert.fingerprint(hashes.SHA256()).hex()
+    res = client.get("/whoami", headers={
+        "X-Client-Cert-DN": "/CN=admin",
+        "X-Client-Class": "human",
+        "X-Client-Cert-Issuer": "/CN=kurrent-ca-users",
+        "X-Client-Cert-Serial": format(cert.serial_number, "x"),
+        "X-Client-Cert-Fingerprint": sha1,
+        "X-Client-Cert-Verify": "SUCCESS",
+    })
+    assert res.status_code == 200
+    event = _event_for(res)
+    assert event["fingerprint_sha256"] == sha256
+
+
+def test_failed_auth_cert_fingerprint_mapped_to_sha256(client, secure):
+    """认证失败（ident=None）仍按 nginx 注入的证书头把 SHA-1 换算成 SHA-256。"""
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes
+    cert_path = settings.pki_dir / "users" / "admin" / "client.crt"
+    cert = x509.load_pem_x509_certificate(cert_path.read_bytes())
+    sha1 = cert.fingerprint(hashes.SHA1()).hex()
+    sha256 = cert.fingerprint(hashes.SHA256()).hex()
+    res = client.get("/whoami", headers={
+        "X-Client-Cert-Serial": format(cert.serial_number, "x"),
+        "X-Client-Cert-Fingerprint": sha1,
+        "X-Client-Cert-Verify": "SUCCESS",
+    })
+    assert res.status_code == 401
+    event = _event_for(res)
+    assert event["fingerprint_sha256"] == sha256
+
+
+def test_component_cert_audit_fingerprint_mapped_to_sha256(client, secure):
+    """组件证书（无 Identity）按组件登记表把 SHA-1 换算成 SHA-256。"""
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    csr = x509.CertificateSigningRequestBuilder().subject_name(
+        x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "agent-23456789abcd")])
+    ).sign(key, hashes.SHA256()).public_bytes(serialization.Encoding.PEM)
+    ca_cert, ca_key = pki.ensure_ca_set(settings.pki_dir)["nodes"]
+    certs = pki.sign_component_certs(
+        ca_cert, ca_key, "23456789abcd", "agent", csr, csr, ["localhost"],
+        pki_dir=settings.pki_dir,
+    )
+    cert = x509.load_pem_x509_certificate(certs["client.crt"])
+    sha1 = cert.fingerprint(hashes.SHA1()).hex()
+    sha256 = cert.fingerprint(hashes.SHA256()).hex()
+    res = client.get("/agents", headers={
+        "X-Client-Cert-DN": "/CN=agent-23456789abcd",
+        "X-Client-Class": "component",
+        "X-Client-Cert-Issuer": "/CN=kurrent-ca-nodes",
+        "X-Client-Cert-Serial": format(cert.serial_number, "x"),
+        "X-Client-Cert-Fingerprint": sha1,
+        "X-Client-Cert-Verify": "SUCCESS",
+    })
+    assert res.status_code == 403
+    event = _event_for(res)
+    assert event["fingerprint_sha256"] == sha256

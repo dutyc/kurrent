@@ -6,6 +6,7 @@
 
 import datetime as _dt
 import hashlib
+import hmac
 import re
 import secrets
 import threading
@@ -23,12 +24,15 @@ from ..storage import settings as settings_repo
 from ..storage.tx import tx
 from ..core.utils import normalize_boot_mac, now_iso
 
-# 挑战 nonce 存储：进程内存（单容器单进程），绑定 mac、短 TTL、一次性（消费即删）。
-# 每个 MAC 可同时有多个未消费 nonce（上限见 NONCE_MAX_OUTSTANDING_PER_MAC），
-# 防止无鉴权的 challenge 抢占唯一槽位、使真实设备的签名失效。
-_nonce_store: dict[str, dict[str, float]] = {}
+# 挑战 nonce：无状态 HMAC 签名（时间戳 + 随机 + 截断标签），绑定 mac、短 TTL；
+# 已消费登记只保留到该 nonce 自然过期，用于防重放（进程重启后签名密钥轮换，
+# 旧 nonce 全部失效）。
+_nonce_consumed: dict[tuple[str, str], float] = {}
 _nonce_lock = threading.Lock()
-NONCE_MAX_OUTSTANDING_PER_MAC = 8
+_NONCE_DOMAIN = b"kurrent-challenge-nonce-v1\x00"
+_NONCE_CLOCK_SKEW_SECONDS = 5
+# 进程级随机签名密钥：控制面重启后旧 nonce 全部失效，避免丢失消费登记时重放
+_NONCE_PROCESS_KEY = secrets.token_bytes(32)
 
 AK_NAME_HEX_LEN = 68  # TPM2B_NAME: 2 字节算法前缀 + 32 字节 SHA-256 摘要
 AK_PUBLIC_MAX_HEX = 4096
@@ -174,41 +178,52 @@ def enforcement_enabled() -> bool:
     return bool(settings_repo.get("enforce_device_auth", True))
 
 
-def issue_nonce(mac: str) -> str:
-    """签发一次性 nonce（32B，64 hex），绑定 mac、短 TTL。
+def _nonce_tag(mac: str, payload: bytes) -> bytes:
+    return hmac.new(_NONCE_PROCESS_KEY,
+                    _NONCE_DOMAIN + mac.encode("ascii") + b"\x00" + payload,
+                    hashlib.sha256).digest()[:16]
 
-    每个 MAC 保留多个未消费的 nonce（上限 NONCE_MAX_OUTSTANDING_PER_MAC）：
-    challenge 是无鉴权端点，若只保留单槽，任何局域网主机都能反复挑战把它顶掉，
-    使真实设备已签好的 nonce 失效（引导 DoS）。消费只删除命中的那一项。
-    """
-    nonce = secrets.token_hex(32)
-    with _nonce_lock:
-        now = time.time()
-        expired = [m for m, e in _nonce_store.items() if not e or now > max(e.values())]
-        for m in expired:
-            del _nonce_store[m]
-        entries = _nonce_store.setdefault(mac, {})
-        if len(entries) >= NONCE_MAX_OUTSTANDING_PER_MAC:
-            # 丢最早到期的一项（所有项 TTL 相同，即最早签发）；不按请求顺序影响其它设备
-            del entries[min(entries, key=entries.get)]
-        entries[nonce] = now + CHALLENGE_NONCE_TTL_SECONDS
-    return nonce
+
+def issue_nonce(mac: str) -> str:
+    """签发无状态一次性 nonce（32B，64 hex）：4B 时间戳 + 12B 随机 + 16B HMAC 截断标签。
+
+    标签绑定 mac，时间戳参与校验短 TTL；无鉴权的 challenge 请求无法驱逐已有 nonce
+    （每个请求只生成自己的值）。一次性由消费登记保证。"""
+    payload = int(time.time()).to_bytes(4, "big") + secrets.token_bytes(12)
+    return (payload + _nonce_tag(mac, payload)).hex()
 
 
 def consume_nonce(mac: str, nonce: str) -> bool:
-    """消费 nonce（一次性）；不存在/不匹配/过期 → False。
-
-    只删除命中的那一项：不匹配时保留其它 nonce，无鉴权请求不能借错误 nonce
-    清空设备的待用槽位。
-    """
+    """校验并消费 nonce（一次性）；格式错误/签名不符/绑定不符/过期/重放 → False。"""
+    try:
+        raw = bytes.fromhex(nonce)
+    except (ValueError, TypeError):
+        return False
+    if len(raw) != 32:
+        return False
+    payload, tag = raw[:16], raw[16:]
+    try:
+        expected = _nonce_tag(mac, payload)
+    except Exception:
+        return False
+    if not hmac.compare_digest(tag, expected):
+        return False
+    issued = int.from_bytes(payload[:4], "big")
+    now = time.time()
+    if issued > now + _NONCE_CLOCK_SKEW_SECONDS:
+        return False
+    expires = issued + CHALLENGE_NONCE_TTL_SECONDS
+    if now > expires:
+        return False
+    key = (mac, raw.hex())
     with _nonce_lock:
-        entries = _nonce_store.get(mac)
-        if not entries:
+        expired = [k for k, exp in _nonce_consumed.items() if now > exp]
+        for k in expired:
+            del _nonce_consumed[k]
+        if key in _nonce_consumed:
             return False
-        expires = entries.pop(nonce, None)
-        if not entries:
-            _nonce_store.pop(mac, None)
-        return expires is not None and time.time() <= expires
+        _nonce_consumed[key] = expires
+    return True
 
 
 def parse_ak_public(value: str | None, ak_type: str | None) -> str | None:

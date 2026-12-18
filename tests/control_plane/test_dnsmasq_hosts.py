@@ -1,5 +1,7 @@
 """dnsmasq hosts 台账：绑定、吊销封禁与解除。"""
 
+import threading
+
 from control_plane.app.boot.dnsmasq import IGNORE, DnsmasqHosts, HostBinding
 
 MAC_A = "00:11:22:33:44:55"
@@ -105,3 +107,30 @@ def test_set_binding_writes_tag_then_clears_it(tmp_path):
     hosts.set_binding(MAC_A, "worker-01")
     assert hosts.list_bindings() == [HostBinding(mac=MAC_A, hostname="worker-01")]
     assert "set:full" not in hosts.hosts_file.read_text(encoding="utf-8")
+
+
+def test_concurrent_writes_from_multiple_instances_do_not_lose_updates(tmp_path):
+    """多个 DnsmasqHosts 实例并发读改写：模块锁保证更新不丢、文件保持完整。"""
+    path = tmp_path / "dhcp-hosts.conf"
+    DnsmasqHosts(path).add_binding(MAC_A, "seed")
+    errors: list[Exception] = []
+    start = threading.Barrier(16)
+
+    def worker(index: int) -> None:
+        hosts = DnsmasqHosts(path) if index % 2 else DnsmasqHosts(path)
+        mac = f"00:11:22:33:44:{index + 16:02x}"
+        try:
+            start.wait()
+            hosts.add_binding(mac, f"worker-{index:02d}")
+        except Exception as exc:  # pragma: no cover - failure evidence
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(16)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not errors
+    bindings = DnsmasqHosts(path).list_bindings()
+    assert {b.hostname for b in bindings} == {"seed"} | {f"worker-{i:02d}" for i in range(16)}
+    assert path.read_text(encoding="utf-8").endswith("\n")

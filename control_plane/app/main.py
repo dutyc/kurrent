@@ -158,6 +158,7 @@ try:
     )
     # TLS 协议/组由 spec.crypto 渲染；nginx 只读挂载该目录（启动前等待文件就绪）。
     pki.write_tls_snippets(config.settings.pki_dir)
+    pki.write_http_redirect_snippet(config.settings.pki_dir)
     for warning in pki.deprecation_warnings():
         log.warning("crypto: %s", warning)
     pki.write_nginx_trust_bundle(config.settings.pki_dir)

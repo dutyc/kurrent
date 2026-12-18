@@ -35,8 +35,8 @@ The Control Plane will:
 
 | Field | Required | Description |
 |---|---:|---|
-| `menu_default` | No | Default item on the iPXE main menu (auto-selected after the menu times out); valid values in the default-disk table; case-insensitive, e.g., `config`, `reboot`, `exit`. |
-| `menu_timeout` | No | iPXE menu timeout in milliseconds, e.g., `5000`; `0` means the menu waits indefinitely and never auto-selects. |
+| `menu_default` | No | Default item on the iPXE main menu (auto-selected after the menu times out); valid values in the default-disk table; case-insensitive, e.g., `config`, `reboot`, `exit`; invalid values return `422`. |
+| `menu_timeout` | No | iPXE menu timeout in milliseconds, e.g., `5000`; `0` means the menu waits indefinitely and never auto-selects; negative values return `422`. |
 
 When `boot` is omitted:
 
@@ -358,6 +358,30 @@ curl -s "$BASE_URL/workers/worker-01/status" \
 ```
 
 ---
+
+## GET /workers/{worker_id}/boot-diagnostic
+
+### Description
+
+Returns a **redacted boot-variable diagnostic projection** for the Worker (requires management authentication). The decision is identical to `/boot-vars` used by firmware, but the DHHC-1 authentication key and derived TLS-PSK are returned only as presence flags and a `<redacted>` placeholder — never plaintext. `ipxe` is the corresponding redacted script.
+
+**Response fields**: the same non-sensitive fields as `/boot-vars` JSON (`menu_default`, `menu_timeout`, `disk_nqn`, `storager_ip`, `hostnqn`, etc.), plus:
+
+| Field | Description |
+|---|---|
+| `available` | Whether boot variables can currently be served for the Worker (`denial_reason` explains when `false`) |
+| `denial_reason` | Denial reason (e.g. `no_credential`, `port_not_ready`, `backend_unavailable`, `system_resources_unavailable`); `null` when not denied |
+| `nbft_secret_configured` | Whether the authentication key is injected (boolean) |
+| `nbft_tls_psk_configured` | Whether the TLS-PSK is injected (boolean) |
+| `nbft_tls_port` | Data-plane TLS port (when available) |
+| `ipxe` | Redacted iPXE script (secret values rendered as `<redacted>`) |
+
+### Example
+
+```bash
+curl -s "$BASE_URL/workers/worker-01/boot-diagnostic" \
+  -H "Authorization: Bearer $TOKEN"
+```
 
 ## GET /workers/{worker_id}/disks/status
 

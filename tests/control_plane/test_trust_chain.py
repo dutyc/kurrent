@@ -5,6 +5,7 @@ boot-vars 携带 quote 验签放行。强制开关开启后未登记 AK 的设�
 """
 
 import json
+import os
 
 import pytest
 
@@ -115,17 +116,50 @@ class TestAttestationChain:
     def test_new_challenge_keeps_outstanding_nonce_valid(self, client, auth_headers, tpm_identity):
         """无鉴权 challenge 不能再顶掉设备已持有的 nonce（引导 DoS 回归）。"""
         hostname = _claim_and_bind(client, auth_headers, tpm_identity)
-        first = _challenge(client)
-        second = _challenge(client)
-        assert first != second
-        # 第一次挑战拿到的 nonce 仍然可用
-        res = _boot_vars(client, mac=MAC_A, hostname=hostname, nonce=first,
-                         **_quote(tpm_identity, first))
-        assert "set menu-default reboot" in res.text
-        # 第二次挑战的 nonce 未被牵连
-        res = _boot_vars(client, mac=MAC_A, hostname=hostname, nonce=second,
-                         **_quote(tpm_identity, second))
-        assert "set menu-default reboot" in res.text
+        nonces = [_challenge(client) for _ in range(12)]
+        assert len(set(nonces)) == 12
+        # 超过旧 8 槽上限后，最早与最新的 nonce 仍然都可用
+        for nonce in (nonces[0], nonces[-1]):
+            res = _boot_vars(client, mac=MAC_A, hostname=hostname, nonce=nonce,
+                             **_quote(tpm_identity, nonce))
+            assert "set menu-default reboot" in res.text
+
+    def test_tampered_expired_or_future_nonce_rejected(self, client, auth_headers, tpm_identity):
+        """无状态签名校验：改字节/过期/未来时间戳均拒绝，且不产生可用引导。"""
+        import time as _time
+        from control_plane.app.trust import trust as trust_mod
+
+        hostname = _claim_and_bind(client, auth_headers, tpm_identity)
+        valid = _challenge(client)
+        tampered = ("0" if valid[0] != "0" else "1") + valid[1:]
+        assert tampered != valid
+        res = _boot_vars(client, mac=MAC_A, hostname=hostname, nonce=tampered,
+                         **_quote(tpm_identity, tampered))
+        assert EMPTY_SCRIPT in res.text
+
+        def forged(offset: int) -> str:
+            payload = (int(_time.time()) + offset).to_bytes(4, "big") + os.urandom(12)
+            tag = trust_mod._nonce_tag(MAC_A, payload)
+            return (payload + tag).hex()
+
+        for offset in (-trust_mod.CHALLENGE_NONCE_TTL_SECONDS - 5, 60):
+            nonce = forged(offset)
+            res = _boot_vars(client, mac=MAC_A, hostname=hostname, nonce=nonce,
+                             **_quote(tpm_identity, nonce))
+            assert EMPTY_SCRIPT in res.text
+
+    def test_nonce_invalid_after_process_key_rotation(
+            self, client, auth_headers, tpm_identity, monkeypatch):
+        """控制面重启（进程 nonce 密钥轮换）后旧 nonce 全部失效，消费缓存丢失也不可重放。"""
+        import secrets
+        from control_plane.app.trust import trust as trust_mod
+
+        hostname = _claim_and_bind(client, auth_headers, tpm_identity)
+        nonce = _challenge(client)
+        monkeypatch.setattr(trust_mod, "_NONCE_PROCESS_KEY", secrets.token_bytes(32))
+        res = _boot_vars(client, mac=MAC_A, hostname=hostname, nonce=nonce,
+                         **_quote(tpm_identity, nonce))
+        assert EMPTY_SCRIPT in res.text
 
     def test_bogus_nonce_does_not_clear_pending_nonce(self, client, auth_headers, tpm_identity):
         """错误 nonce 只失败自身，不得清空设备的待用 nonce。"""

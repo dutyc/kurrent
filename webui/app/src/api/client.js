@@ -122,8 +122,9 @@ export function healthz() {
 }
 
 // ===== Boot Vars =====
-export function bootVars(params) {
-  return request('/boot-vars', { params });
+// 管理面读取脱敏诊断投影（与 /boot-vars 同一判定；密钥只返回存在标志与占位符）
+export function getWorkerBootDiagnostic(workerId) {
+  return request(`/workers/${encodeURIComponent(workerId)}/boot-diagnostic`);
 }
 
 // 引导链状态：UEFI 固件能力、脚本链与菜单可用性（控制面解析 dnsmasq 与 iPXE 脚本后返回）

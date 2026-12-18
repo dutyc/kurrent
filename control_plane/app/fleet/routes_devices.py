@@ -195,9 +195,13 @@ def bind_device(
     from .routes_workers import _push_credentials
     from .credentials import fence_worker
     old_worker = result.get("old_worker_id")
+    old_device = result.get("old_device_mac")
     if old_worker and old_worker != worker_id:
         fence_worker(old_worker, mac=mac, reason="device_rebind")
-    _push_credentials(worker_id)
+    if old_device and old_device != mac:
+        fence_worker(worker_id, mac=old_device, reason="target_device_evicted")
+    else:
+        _push_credentials(worker_id)
     return _device_record(mac)
 
 
