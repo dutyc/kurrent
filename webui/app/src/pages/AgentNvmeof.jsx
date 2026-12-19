@@ -85,7 +85,9 @@ function OwnerBadge({ owner, t }) {
     ? (worker ? t('agentNvmeof.ownerSystem', { worker }) : t('agentNvmeof.ownerSystemProtected'))
     : kind === 'foreign'
       ? t('agentNvmeof.ownerForeign')
-      : t('agentNvmeof.ownerOperator')
+      : kind === 'operator'
+        ? t('agentNvmeof.ownerOperator')
+        : t('agentNvmeof.ownerUnknown')
   return <Badge variant={kind === 'system' ? 'installing' : 'default'}>{label}</Badge>
 }
 
@@ -182,10 +184,13 @@ export default function AgentNvmeof({ agentId, agent, masters = [], onRefresh })
   const [ops, setOps] = useState([])
   const [opsLoading, setOpsLoading] = useState(false)
   const [opsError, setOpsError] = useState(null)
+  const [opsHasMore, setOpsHasMore] = useState(false)
   const [opFilter, setOpFilter] = useState({
     operation_id: '', resource_kind: '', resource_id: '', actor: '', status: '', op: '',
   })
   const appliedOpFilter = useRef(opFilter)
+  const agentIdRef = useRef(agentId)
+  agentIdRef.current = agentId
   const loadSeq = useRef(0)
   const opsSeq = useRef(0)
 
@@ -195,45 +200,67 @@ export default function AgentNvmeof({ agentId, agent, masters = [], onRefresh })
   const removeToast = (id) => setToasts((prev) => prev.filter((x) => x.id !== id))
 
   const load = useCallback(async () => {
+    const targetId = agentId
+    if (agentIdRef.current !== targetId) return
     const seq = ++loadSeq.current
     try {
-      const data = await getAgentNvmeof(agentId)
-      if (seq !== loadSeq.current) return
+      const data = await getAgentNvmeof(targetId)
+      if (seq !== loadSeq.current || agentIdRef.current !== targetId) return
       setView(normalizeNvmeofView(data))
       setError(null)
     } catch (e) {
-      if (seq === loadSeq.current) setError(e.message)
+      if (seq === loadSeq.current && agentIdRef.current === targetId) setError(e.message)
     } finally {
-      if (seq === loadSeq.current) setLoading(false)
+      if (seq === loadSeq.current && agentIdRef.current === targetId) setLoading(false)
     }
   }, [agentId])
 
-  const loadOps = useCallback(async (filters) => {
+  const loadOps = useCallback(async (filters, { before = null, append = false } = {}) => {
+    const targetId = agentId
+    if (agentIdRef.current !== targetId) return
     const seq = ++opsSeq.current
     setOpsLoading(true)
     setOpsError(null)
     try {
-      const data = await getAgentNvmeofOperations(agentId, {
-        ...filters,
-        order: 'desc',
-        limit: 200,
-      })
-      if (seq !== opsSeq.current) return
-      setOps(data.entries || [])
+      const params = { ...filters, order: 'desc', limit: 200 }
+      if (before != null) params.before = before
+      const data = await getAgentNvmeofOperations(targetId, params)
+      if (seq !== opsSeq.current || agentIdRef.current !== targetId) return
+      const entries = data.entries || []
+      setOps((prev) => (append ? [...prev, ...entries] : entries))
+      setOpsHasMore(entries.length === 200)
     } catch (e) {
-      if (seq === opsSeq.current) setOpsError(e.message)
+      if (seq === opsSeq.current && agentIdRef.current === targetId) setOpsError(e.message)
     } finally {
-      if (seq === opsSeq.current) setOpsLoading(false)
+      if (seq === opsSeq.current && agentIdRef.current === targetId) setOpsLoading(false)
     }
   }, [agentId])
 
   useEffect(() => {
+    setView(null)
+    setError(null)
+    setLoading(true)
+    setModal(null)
+    setBusy(false)
+    setOps([])
+    setOpsError(null)
+    setOpsLoading(false)
+    setOpsHasMore(false)
+    setOpFilter({ operation_id: '', resource_kind: '', resource_id: '', actor: '', status: '', op: '' })
+    appliedOpFilter.current = { operation_id: '', resource_kind: '', resource_id: '', actor: '', status: '', op: '' }
     load()
   }, [load])
 
   useEffect(() => {
     if (tab === 'operations') loadOps(appliedOpFilter.current)
   }, [tab, loadOps])
+
+  const loadMoreOps = () => {
+    if (!ops.length || opsLoading) return
+    const oldest = ops[ops.length - 1]?.id
+    if (oldest == null) return
+    loadOps(appliedOpFilter.current, { before: oldest, append: true })
+  }
 
   const refreshCurrent = useCallback(() => {
     load()
@@ -268,9 +295,24 @@ export default function AgentNvmeof({ agentId, agent, masters = [], onRefresh })
     }
   }
 
+  const modalIncomplete = () => {
+    if (!modal) return true
+    if (modal.type === 'volume') {
+      return modal.kind === 'master' ? !modal.master.trim() : !modal.size.trim()
+    }
+    if (modal.type === 'namespace') return !modal.volume || !String(modal.nsid || '').trim()
+    if (modal.type === 'grant') return !modal.hostnqn
+    if (modal.type === 'portlink') return !modal.port_id
+    return false
+  }
+
   const submitModal = async (e) => {
     e.preventDefault()
     if (!modal) return
+    if (modalIncomplete()) {
+      pushToast('error', t('agentNvmeof.select'))
+      return
+    }
     setBusy(true)
     try {
       let res
@@ -371,8 +413,13 @@ export default function AgentNvmeof({ agentId, agent, masters = [], onRefresh })
     .filter((p) => !p.deleted && !p.foreign && ownerKind(p.owner) !== 'foreign'
       && (ownerKind(p.owner) === 'operator' || isProtectedPort(p)))
     .map((p) => ({ value: p.id, label: isProtectedPort(p) ? `${p.id} (${t('agentNvmeof.protected')})` : p.id }))
-  const resourceErrors = Object.values(resources).flat()
-    .filter((r) => r.error && !r.deleted)
+  const seenErrors = new Set(node.last_error ? [node.last_error] : [])
+  const resourceErrors = []
+  for (const r of Object.values(resources).flat()) {
+    if (!r.error || r.deleted || seenErrors.has(r.error)) continue
+    seenErrors.add(r.error)
+    resourceErrors.push(r)
+  }
   const operatorSubsystems = resources.subsystems.filter((s) => !s.deleted && ownerKind(s.owner) === 'operator')
 
   const tabs = [
@@ -696,7 +743,7 @@ export default function AgentNvmeof({ agentId, agent, masters = [], onRefresh })
             <span className="luns-meta">{t('agentNvmeof.volumesHint')}</span>
             {canWrite && (
               <Button variant="primary" disabled={!reachable}
-                onClick={() => setModal({ type: 'volume', name: '', kind: 'empty', size: '40G', master: '' })}>
+                onClick={() => setModal({ type: 'volume', name: '', kind: 'empty', size: '40G', master: masters[0]?.name || '' })}>
                 {t('agentNvmeof.createVolume')}
               </Button>
             )}
@@ -853,6 +900,13 @@ export default function AgentNvmeof({ agentId, agent, masters = [], onRefresh })
               })}
             </div>
           )}
+          {opsHasMore && (
+            <div className="nvmeof-actions">
+              <Button variant="ghost" onClick={loadMoreOps} disabled={opsLoading}>
+                {opsLoading ? t('agentNvmeof.loading') : t('agentNvmeof.loadMore')}
+              </Button>
+            </div>
+          )}
         </div>
       )}
 
@@ -881,18 +935,23 @@ export default function AgentNvmeof({ agentId, agent, masters = [], onRefresh })
                 <Input label={t('agentNvmeof.volume')} name="name" value={modal.name}
                   onChange={updateModal('name')} required />
                 <Select label={t('agentNvmeof.volumeSource')} name="volume_kind" value={modal.kind}
-                  onChange={updateModal('kind')}
+                  onChange={(e) => {
+                    const kind = e.target.value
+                    setModal((prev) => ({
+                      ...prev,
+                      kind,
+                      master: prev.master || masters[0]?.name || '',
+                    }))
+                  }}
                   options={[
                     { value: 'empty', label: t('agentNvmeof.emptyVolume') },
                     { value: 'master', label: t('agentNvmeof.masterClone') },
                   ]} />
                 {modal.kind === 'master' ? (
                   <Select label={t('agentNvmeof.master')} name="master" value={modal.master}
-                    onChange={updateModal('master')}
-                    options={[
-                      { value: '', label: t('agentNvmeof.select') },
-                      ...masters.map((m) => ({ value: m.name, label: m.name })),
-                    ]} />
+                    onChange={updateModal('master')} required
+                    placeholder={t('agentNvmeof.select')}
+                    options={masters.map((m) => ({ value: m.name, label: m.name }))} />
                 ) : (
                   <Input label={t('agentNvmeof.volumeSize')} name="size" value={modal.size}
                     onChange={updateModal('size')} placeholder="40G" required />
@@ -913,11 +972,7 @@ export default function AgentNvmeof({ agentId, agent, masters = [], onRefresh })
                     setModal((prev) => ({
                       ...prev,
                       adrfam,
-                      traddr: (adrfam === 'ipv6' && (!prev.traddr || prev.traddr === '0.0.0.0'))
-                        ? '::'
-                        : (adrfam === 'ipv4' && (!prev.traddr || prev.traddr === '::'))
-                          ? '0.0.0.0'
-                          : prev.traddr,
+                      traddr: adrfam === 'ipv6' ? '::' : '0.0.0.0',
                     }))
                   }}
                   options={[{ value: 'ipv4', label: 'ipv4' }, { value: 'ipv6', label: 'ipv6' }]} />
@@ -943,19 +998,22 @@ export default function AgentNvmeof({ agentId, agent, masters = [], onRefresh })
                 <Input label="NSID" name="nsid" value={modal.nsid} onChange={updateModal('nsid')}
                   type="number" min="1" required />
                 <Select label={t('agentNvmeof.volume')} name="volume" value={modal.volume}
-                  onChange={updateModal('volume')}
-                  options={[{ value: '', label: t('agentNvmeof.select') }, ...volumeOptions]} />
+                  onChange={updateModal('volume')} required
+                  placeholder={t('agentNvmeof.select')}
+                  options={volumeOptions} />
               </>
             )}
             {modal.type === 'grant' && (
               <Select label={t('agentNvmeof.hostnqn')} name="hostnqn" value={modal.hostnqn}
-                onChange={updateModal('hostnqn')}
-                options={[{ value: '', label: t('agentNvmeof.select') }, ...hostOptions]} />
+                onChange={updateModal('hostnqn')} required
+                placeholder={t('agentNvmeof.select')}
+                options={hostOptions} />
             )}
             {modal.type === 'portlink' && (
               <Select label={t('agentNvmeof.portId')} name="port_id" value={modal.port_id}
-                onChange={updateModal('port_id')}
-                options={[{ value: '', label: t('agentNvmeof.select') }, ...portOptions]} />
+                onChange={updateModal('port_id')} required
+                placeholder={t('agentNvmeof.select')}
+                options={portOptions} />
             )}
             {modal.type === 'adopt' && (
               <>

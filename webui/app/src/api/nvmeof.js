@@ -23,10 +23,10 @@ export function normalizeNvmeofView(data) {
 
 export function ownerKind(owner) {
   const value = String(owner || '')
+  if (value === 'operator') return 'operator'
   if (value === 'foreign') return 'foreign'
-  if (value.startsWith('system:')) return 'system'
   if (value.startsWith('system')) return 'system'
-  return 'operator'
+  return 'unknown'
 }
 
 export function ownerWorker(owner) {
@@ -62,18 +62,19 @@ export function resourceActions(resource, { canWrite = false, reachable = true }
 export function adoptReady(view, resource) {
   const kind = resource?.kind
   if (kind !== 'namespace' && kind !== 'grant' && kind !== 'port_link') return true
-  const isOperator = (list, id) => (view?.resources?.[list] || [])
-    .some((r) => r.id === id && ownerKind(r.owner) === 'operator')
+  const activeOperator = (list, id) => (view?.resources?.[list] || [])
+    .some((r) => r.id === id && !r.deleted && ownerKind(r.owner) === 'operator')
   const spec = resource?.spec || {}
   if (kind === 'namespace') {
-    return isOperator('subsystems', spec.nqn) && isOperator('volumes', spec.volume)
+    return activeOperator('subsystems', spec.nqn) && activeOperator('volumes', spec.volume)
   }
   if (kind === 'grant') {
-    return isOperator('subsystems', spec.nqn) && isOperator('hosts', spec.hostnqn)
+    return activeOperator('subsystems', spec.nqn) && activeOperator('hosts', spec.hostnqn)
   }
-  if (!isOperator('subsystems', spec.nqn)) return false
+  if (!activeOperator('subsystems', spec.nqn)) return false
   const port = (view?.resources?.ports || []).find((r) => r.id === spec.port_id)
-  return isProtectedPort(port) || ownerKind(port?.owner) === 'operator'
+  if (!port || port.deleted) return false
+  return isProtectedPort(port) || ownerKind(port.owner) === 'operator'
 }
 
 export function namespaceList(view, nqn) {

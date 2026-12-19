@@ -87,6 +87,7 @@ export default function Workers() {
     try {
       const data = await getWorkers()
       setWorkers(Array.isArray(data) ? data : [])
+      setError(null)
     } catch (e) {
       setError(e.message)
     } finally {
@@ -196,6 +197,12 @@ export default function Workers() {
     return body
   }
 
+  const resetPlanConstraints = () => {
+    setBlocked((prev) => (prev.length > 0 ? [] : prev))
+    setRemark((prev) => (prev ? '' : prev))
+    setAdvOpen(false)
+  }
+
   // 选中 / 约束 / 参数任一变化就重算计划（250ms 防抖），预览即执行
   useEffect(() => {
     if (!selectionActive) {
@@ -203,6 +210,7 @@ export default function Workers() {
       setPlan(null)
       setPlanError(null)
       setPlanExcluded([])
+      resetPlanConstraints()
       return
     }
     if (!planOpen || !canPlan) {
@@ -252,6 +260,7 @@ export default function Workers() {
     setSelected([])
     setAnchor(null)
     setPins({})
+    resetPlanConstraints()
     setPlanOpen(false)
     setPlan(null)
     setPlanError(null)
@@ -306,6 +315,7 @@ export default function Workers() {
       setSelected([])
       setAnchor(null)
       setPins({})
+      resetPlanConstraints()
       setPlanOpen(false)
       setPlan(null)
       setPlanExcluded([])

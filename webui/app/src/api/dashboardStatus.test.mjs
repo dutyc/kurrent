@@ -55,6 +55,8 @@ test('证明异常只计末次失败：PCR 不符或校验出错', () => {
     { attestation: { state: 'mismatch', last_reason: 'pcr mismatch' } },
     { attestation: { state: 'unproven', last_reason: 'quote invalid' } },
     { attestation: { state: 'unproven', last_reason: null } },
+    { state: 'revoked', attestation: { state: 'mismatch', last_reason: 'pcr mismatch' } },
+    { state: 'revoked', attestation: { state: 'unproven', last_reason: 'quote invalid' } },
     {},
   ])
   assert.equal(count, 2)

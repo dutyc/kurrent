@@ -458,7 +458,7 @@ export default function Identity() {
     setRevokingSession(true)
     try {
       await revokeSession(sessionTarget.session_id)
-      setToast({ tone: 'ok', message: t('identity.sessionRevokedToast', { name: sessionTarget.user }) })
+      setToast({ tone: 'ok', message: t('identity.sessionRevokedToast', { user: sessionTarget.user }) })
       setSessionTarget(null)
       await load()
     } catch (e) {

@@ -150,6 +150,14 @@ test('脚本链缺失为阻塞，菜单不可解析为降级，HTTPS 取回失�
   assert.deepEqual(check.detail.unreachable, ['/tftp/menu.ipxe'])
 })
 
+test('脚本链探测完成前不提前判定为正常', () => {
+  const pending = byId(buildBootChecks({ assets: ASSETS, now: NOW })).service
+  assert.equal(pending.status, 'unknown')
+  assert.equal(pending.detail.menuStatus, 'ok')
+  assert.equal(pending.detail.verified, 0)
+  assert.equal(buildBootChecks({ assets: ASSETS, now: NOW }).overall, 'unknown')
+})
+
 test('数据面按启用节点判定：无节点或缺端口均阻塞，部分就绪降级', () => {
   assert.equal(byId(buildBootChecks({ now: NOW })).dataPlane.status, 'unknown')
   assert.equal(byId(buildBootChecks({ agents: [], now: NOW })).dataPlane.status, 'blocked')

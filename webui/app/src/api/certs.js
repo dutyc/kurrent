@@ -1,7 +1,7 @@
 // 证书台账分组：接口按序列号返回证书，页面按身份聚合。
-// 节点按 agent_id 分组，每种证书（agent / nvmet-host）取最新一张作为当前身份；
-// 历史吊销证书不参与状态判定，只计入页头的吊销总数。
-// 用户按 CN 分组，取最新一张（users 域每类只有一个证书种类）。
+// 节点按 agent_id 分组，每种证书（agent / nvmet-host）优先取最新有效证书作为当前身份；
+// 有效证书全部失效时才展示最新一张用于呈现吊销/过期原因。
+// 用户按 CN 分组，同样优先取最新有效证书（users 域每类只有一个证书种类）。
 
 const parseTs = (ts) => {
   const time = Date.parse(ts || '')
@@ -23,6 +23,15 @@ function latest(certs) {
     if (a !== b) return a > b ? cert : best
     return String(cert.serial) > String(best.serial) ? cert : best
   }, null)
+}
+
+function currentCert(certs, now) {
+  const active = certs.filter((cert) => certState(cert, now) === 'ok')
+  return latest(active.length > 0 ? active : certs)
+}
+
+function revocableSerials(certs) {
+  return certs.filter((cert) => !cert.revoked_at).map((cert) => cert.serial)
 }
 
 function summarize(certs, now) {
@@ -65,12 +74,12 @@ export function groupUserCerts(entries, now = Date.now()) {
   }
   return [...groups.values()]
     .map((group) => {
-      const current = latest(group.certs)
+      const current = currentCert(group.certs, now)
       return {
         cn: group.cn,
         groups: group.groups,
         certs: [current],
-        serials: current.revoked_at ? [] : [current.serial],
+        serials: revocableSerials(group.certs),
         ...summarize([current], now),
       }
     })
@@ -79,23 +88,26 @@ export function groupUserCerts(entries, now = Date.now()) {
 
 export function groupComponentCerts(entries, now = Date.now()) {
   // 每台节点有两类组件（agent / nvmet-host），各自持有 client + serving 两张证书；
-  // CN 前缀区分组件，按 (CN, kind) 取最新一张，共 2~4 张当前证书。
+  // CN 前缀区分组件，按 (CN, kind) 取最新有效证书（全部失效时取最新一张），
+  // 共 2~4 张当前证书。
   const groups = new Map()
   for (const cert of entries || []) {
     const agentId = cert.agent_id || cert.cn || ''
-    if (!groups.has(agentId)) groups.set(agentId, { agentId, current: new Map() })
+    if (!groups.has(agentId)) groups.set(agentId, { agentId, byKey: new Map(), all: [] })
+    const group = groups.get(agentId)
+    group.all.push(cert)
     const key = `${cert.cn || ''}|${cert.kind || 'unknown'}`
-    const current = groups.get(agentId).current
-    current.set(key, current.has(key) ? latest([current.get(key), cert]) : cert)
+    if (!group.byKey.has(key)) group.byKey.set(key, [])
+    group.byKey.get(key).push(cert)
   }
   return [...groups.values()]
     .map((group) => {
-      const certs = [...group.current.values()]
+      const certs = [...group.byKey.values()].map((list) => currentCert(list, now))
       return {
         agentId: group.agentId,
         kinds: [...new Set(certs.map((cert) => cert.kind).filter(Boolean))].sort(),
         certs,
-        serials: certs.filter((cert) => !cert.revoked_at).map((cert) => cert.serial),
+        serials: revocableSerials(group.all),
         ...summarize(certs, now),
       }
     })
@@ -111,11 +123,11 @@ export function groupControlCerts(entries, now = Date.now()) {
   }
   return [...groups.entries()]
     .map(([cn, certs]) => {
-      const current = latest(certs)
+      const current = currentCert(certs, now)
       return {
         cn,
         certs: [current],
-        serials: current.revoked_at ? [] : [current.serial],
+        serials: revocableSerials(certs),
         ...summarize([current], now),
       }
     })
