@@ -86,7 +86,7 @@ ss -tlnp | grep 4421
 ## 凭据未送达
 
 ```bash
-kurrent workers credential show worker-01
+kurrent workers credential show 0a1b2c3d4e5f
 ```
 
 输出包含密钥哈希前缀与逐 Agent 推送状态。推送失败由控制面周期对账重试；检查 `spec.credentials.reconcileIntervalSeconds`、Agent 连通性与节点是否持有该盘。

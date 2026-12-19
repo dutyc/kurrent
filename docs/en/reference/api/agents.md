@@ -323,7 +323,7 @@ curl -s -X DELETE "$BASE_URL/agents/a1b2c3d4e5f6" \
 ### Successful response
 
 ```json
-{ "deleted": "a1b2c3d4e5f6", "master_tags_removed": false, "disks_hosted": 3, "affected_workers": ["worker-01", "worker-02"] }
+{ "deleted": "a1b2c3d4e5f6", "master_tags_removed": false, "disks_hosted": 3, "affected_workers": ["0a1b2c3d4e5f", "1a2b3c4d5e6f"] }
 ```
 
 ### Common errors
@@ -385,6 +385,7 @@ Reads node capabilities, synchronization state, desired and actual resources, an
 {
   "agent_id": "a1b2c3d4e5f6",
   "backend": "nvmet",
+  "permissions": {"can_write": true},
   "node": {
     "desired_revision": 3,
     "observed_revision": 3,
@@ -403,6 +404,7 @@ Reads node capabilities, synchronization state, desired and actual resources, an
         "owner": "operator", "owner_kind": "operator", "owner_ref": "",
         "generation": 1, "deleted": false, "state": "synced",
         "error": "", "desired": true, "foreign": false,
+        "allowed_actions": ["remove"], "blocked_actions": {"adopt": "not_foreign", "discard": "not_foreign", "kick": "not_subsystem", "set_credential": "not_host"},
         "actual": {"name": "data-01.img", "size": 10737418240}
       }
     ],
@@ -415,7 +417,7 @@ Reads node capabilities, synchronization state, desired and actual resources, an
 }
 ```
 
-Resource fields: `kind`, `id`, `spec` (the host `secret` is never returned), `owner`, `owner_kind`, `owner_ref`, `generation`, `deleted`, `state`, `error`, `actual` (observed state), `desired`, `foreign`; protected ports carry `protected: true`, and hosts carry `credential_source` plus `credential_generation` when issued.
+Top-level `permissions.can_write` reports whether the current identity may perform write actions. Resource fields: `kind`, `id`, `spec` (the host `secret` is never returned), `owner`, `owner_kind`, `owner_ref`, `generation`, `deleted`, `state`, `error`, `actual` (observed state), `desired`, `foreign`, `allowed_actions[]`, and `blocked_actions{}` (action → stable reason code); protected ports carry `protected: true`, and hosts carry `credential_source` plus `credential_generation` when issued. Actions are `remove`, `adopt`, `discard`, `kick`, `set_credential`; reason codes include `not_admin`, `system_managed`, `not_managed`, `not_foreign`, `deleting`, `protected`, `referenced`, `credential_managed_by_worker`, `not_local_credential`, `node_unreachable`, `parent_not_operator`, `parent_missing`. Expected-state actions such as `remove`, `adopt`, `discard`, and `set_credential` remain available when the node is unreachable (matching the write paths); real-time actions such as `kick` require the node to be reachable.
 
 ### Resource Write Endpoints and Request Bodies
 
@@ -443,8 +445,9 @@ Delete responses omit `resource` and return `resource_id`; on failure `status` i
 | `DELETE /agents/{agent_id}/nvmeof/subsystems/{nqn}` | — | Delete a subsystem; returns 409 while namespaces, grants, or port links exist |
 | `POST /agents/{agent_id}/nvmeof/subsystems/{nqn}/namespaces` | `{nsid, volume}` | Create a namespace; `nsid` is a positive integer and `volume` must exist |
 | `DELETE /agents/{agent_id}/nvmeof/subsystems/{nqn}/namespaces/{nsid}` | — | Delete a namespace |
-| `POST /agents/{agent_id}/nvmeof/hosts` | `{hostnqn, secret, credential_source?}` | Create a host; `secret` is a write-only DHHC-1 key; `credential_source` is `local` or `worker:<id>` |
+| `POST /agents/{agent_id}/nvmeof/hosts` | `{hostnqn, secret?, generate_secret?, credential_source?}` | Create a host; `secret` is an external write-only DHHC-1 key, `generate_secret: true` asks the control plane to generate one; they are mutually exclusive and `generate_secret` applies only to `credential_source=local`; local hosts need exactly one; `credential_source` is `local` or `worker:<id>` |
 | `PUT /agents/{agent_id}/nvmeof/hosts/{hostnqn}/credential` | `{secret}` | Rotate a local host credential and the derived TLS PSK; worker-owned hosts return 409 |
+| `POST /agents/{agent_id}/nvmeof/hosts/{hostnqn}/credential/generate` | — | Generate and set a new local host DHHC-1 key in the control plane (no body, never returns plaintext); worker-owned hosts return 409 |
 | `DELETE /agents/{agent_id}/nvmeof/hosts/{hostnqn}` | — | Delete a host; returns 409 while referenced by a grant |
 | `PUT /agents/{agent_id}/nvmeof/subsystems/{nqn}/hosts/{hostnqn}` | — | Grant a host access to a subsystem |
 | `DELETE /agents/{agent_id}/nvmeof/subsystems/{nqn}/hosts/{hostnqn}` | — | Revoke a grant |
@@ -538,8 +541,10 @@ Differences from Worker lifecycle endpoints (`POST /workers`, `DELETE /workers/{
 All endpoints require management-plane authentication (see [Authentication](./auth.md)). If the Agent is not found, `404 agent not found` is returned. If the Agent is unreachable, `503` is returned. Business validation errors from the Agent side (e.g., NQN prefix mismatch, file already exists, target already exists) are passed through with the Agent’s status code and `detail`:
 
 ```json
-{"agent": "a1b2c3d4e5f6", "error": "iqn base mismatch: ..."}
+{"agent": "a1b2c3d4e5f6", "error": "iqn base mismatch: ...", "code": "agent_http_error", "params": {"status": 400}}
 ```
+
+All forwarded Agent failures use this envelope: `agent`, `error` (human-readable message), a stable `code` (`agent_unreachable` / `agent_timeout` / `agent_tls_error` / `agent_identity_mismatch` / `agent_http_error` / `agent_invalid_response` / `agent_config_error` / `storage_error`, etc.), and optional `params`.
 
 ### GET /agents/{agent_id}/luns
 
@@ -564,16 +569,48 @@ curl -s "$BASE_URL/agents/a1b2c3d4e5f6/luns" \
 [
   {
     "tid": 1,
-    "iqn": "iqn.2026-07.com.kurrent:worker-01.ubuntu.0d26b6f33a89",
+    "iqn": "iqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0d26b6f33a89",
     "luns": [
       {
         "lun": 0,
-        "backing": "/home/iscsi_img/worker-01.ubuntu.0d26b6f33a89.img"
+        "backing": "/home/iscsi_img/0a1b2c3d4e5f.ubuntu.0d26b6f33a89.img"
       }
     ]
   }
 ]
 ```
+
+### GET /agents/{agent_id}/luns/ownership
+
+Projects LUN ownership on this Agent from the Worker ledger for display of bindings and master references (does not contact the Agent data plane and does not modify inventories). Only system disks and CD-ROMs whose ledger `agent == agent_id` are included.
+
+```bash
+curl -s "$BASE_URL/agents/a1b2c3d4e5f6/luns/ownership" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+```json
+{
+  "agent_id": "a1b2c3d4e5f6",
+  "bindings": [
+    {
+      "aliases": ["iqn.2026-07.com.kurrent:w1.ubuntu.t1", "nqn.2026-07.com.kurrent:w1.ubuntu.t1"],
+      "iqn": "iqn.2026-07.com.kurrent:w1.ubuntu.t1",
+      "nqn": "nqn.2026-07.com.kurrent:w1.ubuntu.t1",
+      "worker_id": "0a1b2c3d4e5f",
+      "kind": "disk",
+      "os": "ubuntu",
+      "os_version": "24.04",
+      "os_tag": "t1",
+      "remark": "lab",
+      "source": {"type": "master", "name": "ubuntu.img"}
+    }
+  ],
+  "master_uses": {"ubuntu.img": ["0a1b2c3d4e5f"]}
+}
+```
+
+`aliases` contains the IQN and NQN aliases of the target; `kind` is `disk` or `cd`; `master_uses` aggregates Worker IDs by master name. An unknown Agent returns `404`.
 
 ### POST /agents/{agent_id}/luns/disk
 
@@ -602,7 +639,7 @@ curl -s -X POST "$BASE_URL/agents/a1b2c3d4e5f6/luns/disk" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
-    "iqn": "iqn.2026-07.com.kurrent:worker-02.ubuntu.0d26b6f33a89",
+    "iqn": "iqn.2026-07.com.kurrent:1a2b3c4d5e6f.ubuntu.0d26b6f33a89",
     "master": "_tpl_ubuntu_2204.img"
   }'
 
@@ -611,8 +648,8 @@ curl -s -X POST "$BASE_URL/agents/a1b2c3d4e5f6/luns/disk" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
-    "iqn": "iqn.2026-07.com.kurrent:worker-02.ubuntu.5f1c2a3b4d5e",
-    "filename": "worker-02.ubuntu.5f1c2a3b4d5e.img",
+    "iqn": "iqn.2026-07.com.kurrent:1a2b3c4d5e6f.ubuntu.5f1c2a3b4d5e",
+    "filename": "1a2b3c4d5e6f.ubuntu.5f1c2a3b4d5e.img",
     "size": "40G"
   }'
 ```
@@ -621,8 +658,8 @@ curl -s -X POST "$BASE_URL/agents/a1b2c3d4e5f6/luns/disk" \
 
 ```json
 {
-  "iqn": "iqn.2026-07.com.kurrent:worker-02.ubuntu.5f1c2a3b4d5e",
-  "backing": "/home/iscsi_img/worker-02.ubuntu.5f1c2a3b4d5e.img"
+  "iqn": "iqn.2026-07.com.kurrent:1a2b3c4d5e6f.ubuntu.5f1c2a3b4d5e",
+  "backing": "/home/iscsi_img/1a2b3c4d5e6f.ubuntu.5f1c2a3b4d5e.img"
 }
 ```
 
@@ -664,11 +701,11 @@ Deletes a LUN/target on the specified Agent.
 
 ```bash
 # Delete only the target, keep the backing file
-curl -s -X DELETE "$BASE_URL/agents/a1b2c3d4e5f6/luns?iqn=iqn.2026-07.com.kurrent:worker-02.ubuntu.0d26b6f33a89" \
+curl -s -X DELETE "$BASE_URL/agents/a1b2c3d4e5f6/luns?iqn=iqn.2026-07.com.kurrent:1a2b3c4d5e6f.ubuntu.0d26b6f33a89" \
   -H "Authorization: Bearer $TOKEN"
 
 # Delete target and backing file, continue even if target was already missing
-curl -s -X DELETE "$BASE_URL/agents/a1b2c3d4e5f6/luns?iqn=iqn.2026-07.com.kurrent:worker-02.ubuntu.0d26b6f33a89&delete_file=true&ignore_missing=true" \
+curl -s -X DELETE "$BASE_URL/agents/a1b2c3d4e5f6/luns?iqn=iqn.2026-07.com.kurrent:1a2b3c4d5e6f.ubuntu.0d26b6f33a89&delete_file=true&ignore_missing=true" \
   -H "Authorization: Bearer $TOKEN"
 ```
 
@@ -676,7 +713,7 @@ curl -s -X DELETE "$BASE_URL/agents/a1b2c3d4e5f6/luns?iqn=iqn.2026-07.com.kurren
 
 ```json
 {
-  "deleted": "iqn.2026-07.com.kurrent:worker-02.ubuntu.0d26b6f33a89",
+  "deleted": "iqn.2026-07.com.kurrent:1a2b3c4d5e6f.ubuntu.0d26b6f33a89",
   "delete_file": false
 }
 ```
@@ -685,7 +722,7 @@ When ignoring a missing target:
 
 ```json
 {
-  "deleted": "iqn.2026-07.com.kurrent:worker-02.ubuntu.0d26b6f33a89",
+  "deleted": "iqn.2026-07.com.kurrent:1a2b3c4d5e6f.ubuntu.0d26b6f33a89",
   "delete_file": true,
   "ignored_missing": true
 }
@@ -708,7 +745,7 @@ curl -s -X POST "$BASE_URL/agents/a1b2c3d4e5f6/luns/scan" \
 {
   "created": [
     {
-      "iqn": "iqn.2026-07.com.kurrent:worker-02.ubuntu.0d26b6f33a89",
+      "iqn": "iqn.2026-07.com.kurrent:1a2b3c4d5e6f.ubuntu.0d26b6f33a89",
       "cd": false
     }
   ],

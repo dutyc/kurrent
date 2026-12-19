@@ -27,6 +27,8 @@ Reads the Control Plane operation audit log. This endpoint provides an increment
 | `resource_id` | No | — | Filter by storage resource identifier. |
 | `actor` | No | — | Filter by principal. |
 | `status` | No | — | Filter by operation status (e.g. `ok` / `pending` / `partial` / `failed` / `skipped`). |
+| `q` | No | — | Case-insensitive text filter across operation fields and payload, applied before `limit`. |
+| `category` | No | — | Category filter: `worker` / `agent` / `other`; payload `worker_id` takes precedence over payload `agent` or the `agent_id` column, everything else is `other`; applied in SQL before `limit` and cursor pagination. |
 | `order` | No | `asc` | `asc` returns records in write order; `desc` returns the latest page newest first, with `next_cursor` set to the newest record's `id`; pass the oldest record's `id` from the page as `before` to read older records. |
 
 ### curl
@@ -77,7 +79,7 @@ curl -s "$BASE_URL/operations?op=platform.enroll&order=desc" \
       "ts": "2026-07-27T14:20:00+00:00",
       "op": "create_worker",
       "status": "started",
-      "worker_id": "worker-01",
+      "worker_id": "0a1b2c3d4e5f",
       "client": "172.18.0.1"
     },
     {
@@ -85,9 +87,9 @@ curl -s "$BASE_URL/operations?op=platform.enroll&order=desc" \
       "ts": "2026-07-27T14:20:01+00:00",
       "op": "agent.create_disk",
       "status": "ok",
-      "worker_id": "worker-01",
+      "worker_id": "0a1b2c3d4e5f",
       "agent": "a1b2c3d4e5f6",
-      "iqn": "iqn.2026-07.com.kurrent:worker-01.ubuntu.0d26b6f33a89"
+      "iqn": "iqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0d26b6f33a89"
     }
   ]
 }
@@ -97,7 +99,7 @@ curl -s "$BASE_URL/operations?op=platform.enroll&order=desc" \
 
 ## Typical Test Sequence
 
-It is recommended to verify in this order (all examples use `worker-01` and device `00:0c:29:b9:8b:2d`):
+It is recommended to verify in this order (all examples use `0a1b2c3d4e5f` and device `00:0c:29:b9:8b:2d`):
 
 ### Check Service Liveness
 
@@ -155,17 +157,18 @@ curl -s -X POST "$BASE_URL/workers" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
-    "worker_id": "worker-01",
     "mac": "00:0c:29:b9:8b:2d"
   }'
 ```
 
+The response returns the server-allocated `worker_id`; the examples below use `0a1b2c3d4e5f`.
+
 At this point, the Worker is bound to the device but has no system disk (`state=registered`, `disks` is an empty array, `readiness=partial`).
 
-### Create a System Disk for worker-01 (empty disk)
+### Create a System Disk for 0a1b2c3d4e5f (empty disk)
 
 ```bash
-curl -s -X POST "$BASE_URL/workers/worker-01/luns/disk" \
+curl -s -X POST "$BASE_URL/workers/0a1b2c3d4e5f/luns/disk" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
@@ -183,7 +186,7 @@ The first disk is already the default, so this call is normally unnecessary. For
 
 ```bash
 # disk = the os_tag returned by the disk-creation response (12 hex chars, precisely references a specific disk)
-curl -s -X PUT "$BASE_URL/workers/worker-01/default-disk" \
+curl -s -X PUT "$BASE_URL/workers/0a1b2c3d4e5f/default-disk" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
@@ -196,21 +199,21 @@ curl -s -X PUT "$BASE_URL/workers/worker-01/default-disk" \
 ### Query Worker Inventory
 
 ```bash
-curl -s "$BASE_URL/workers/worker-01" \
+curl -s "$BASE_URL/workers/0a1b2c3d4e5f" \
   -H "Authorization: Bearer $TOKEN"
 ```
 
 ### Query Real-Time Status
 
 ```bash
-curl -s "$BASE_URL/workers/worker-01/status" \
+curl -s "$BASE_URL/workers/0a1b2c3d4e5f/status" \
   -H "Authorization: Bearer $TOKEN"
 ```
 
 ### Delete Worker, Keeping the Empty Disk File
 
 ```bash
-curl -s -X DELETE "$BASE_URL/workers/worker-01?delete_disk=false" \
+curl -s -X DELETE "$BASE_URL/workers/0a1b2c3d4e5f?delete_disk=false" \
   -H "Authorization: Bearer $TOKEN"
 ```
 

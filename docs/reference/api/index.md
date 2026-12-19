@@ -46,13 +46,16 @@ title: "API 参考"
 | [Agent 与存储](./agents.md) | Agent 台账、母盘标签、NVMe-oF 资源、兼容后端 LUN 与母盘清单 |
 | [身份与 PKI](./identity.md) | token、一键加入、会话与证书吊销 |
 | [运维与验证](./operations.md) | 操作日志与典型调用顺序 |
+| [控制面状态](./status.md) | 聚合状态快照、ETag 条件请求与轮询契约 |
 
 ## 接口概览
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | `GET` | `/healthz` | 健康检查（见[基础与状态](./foundation.md)） |
+| `GET` | `/status` | 控制面状态快照：Worker/设备/Agent/引导链/注册窗口/最近操作，支持 ETag/304（见[控制面状态](./status.md)） |
 | `GET` | `/boot-assets` | 引导链状态：UEFI 固件、脚本链与菜单是否可用（见[引导链](./boot.md)） |
+| `GET` | `/boot-checks` | 引导链检查快照（服务端聚合检查项与内部 nginx 探针，支持 ETag/304，见[引导链](./boot.md)） |
 | `GET` | `/whoami` | 当前请求身份（认证器链结果，见[认证与授权](./auth.md)） |
 | `POST` | `/session` | 凭据换会话 Cookie（登录，登记在服务端，见[身份与 PKI](./identity.md)） |
 | `DELETE` | `/session` | 登出（删除会话登记并清除 Cookie，见[身份与 PKI](./identity.md)） |
@@ -118,8 +121,10 @@ title: "API 参考"
 | `DELETE` | `/agents/{agent_id}/nvmeof/subsystems/{nqn}` | 删除 subsystem（见[Agent 与存储](./agents.md)） |
 | `POST` | `/agents/{agent_id}/nvmeof/subsystems/{nqn}/namespaces` | 创建 namespace（见[Agent 与存储](./agents.md)） |
 | `DELETE` | `/agents/{agent_id}/nvmeof/subsystems/{nqn}/namespaces/{nsid}` | 删除 namespace（见[Agent 与存储](./agents.md)） |
-| `POST` | `/agents/{agent_id}/nvmeof/hosts` | 创建 host 与 DHHC-1 凭据（见[Agent 与存储](./agents.md)） |
+| `POST` | `/agents/{agent_id}/nvmeof/hosts` | 创建 host 与 DHHC-1 凭据（可外部提供或由控制面生成，见[Agent 与存储](./agents.md)） |
 | `PUT` | `/agents/{agent_id}/nvmeof/hosts/{hostnqn}/credential` | 轮换本地 host 凭据（见[Agent 与存储](./agents.md)） |
+| `POST` | `/agents/{agent_id}/nvmeof/hosts/{hostnqn}/credential/generate` | 由控制面生成并设置本地 host 凭据（见[Agent 与存储](./agents.md)） |
+| `GET` | `/agents/{agent_id}/luns/ownership` | 读取 Agent LUN 的 Worker 归属与母盘引用（见[Agent 与存储](./agents.md)） |
 | `DELETE` | `/agents/{agent_id}/nvmeof/hosts/{hostnqn}` | 删除 host（见[Agent 与存储](./agents.md)） |
 | `PUT` | `/agents/{agent_id}/nvmeof/subsystems/{nqn}/hosts/{hostnqn}` | 授予 host 访问 subsystem（见[Agent 与存储](./agents.md)） |
 | `DELETE` | `/agents/{agent_id}/nvmeof/subsystems/{nqn}/hosts/{hostnqn}` | 撤销 host 授权（见[Agent 与存储](./agents.md)） |
@@ -133,8 +138,8 @@ title: "API 参考"
 | `POST` | `/agents/{agent_id}/luns/cd` | 在指定 Agent 上创建 CD（ISO 虚拟光驱）LUN（见[Agent 与存储](./agents.md)） |
 | `DELETE` | `/agents/{agent_id}/luns` | 删除指定 Agent 上的 LUN/target（见[Agent 与存储](./agents.md)） |
 | `POST` | `/agents/{agent_id}/luns/scan` | 触发指定 Agent 扫描镜像目录重建 target（见[Agent 与存储](./agents.md)） |
-| `POST` | `/workers` | 注册 Worker 身份（hostname 绑定；`mac` 可选，传了直接绑定设备，见[Worker](./workers.md)） |
-| `POST` | `/workers/batch` | 批量创建 Worker（数量 + 命名规则，逐项独立，`macs` 可选直接绑定，见[Worker](./workers.md)） |
+| `POST` | `/workers` | 注册 Worker 身份（控制面分配 12 位 hex `worker_id`；hostname 绑定；`mac` 可选，传了直接绑定设备，见[Worker](./workers.md)） |
+| `POST` | `/workers/batch` | 批量创建 Worker（控制面逐项分配 `worker_id`，逐项独立，`macs` 可选直接绑定，见[Worker](./workers.md)） |
 | `POST` | `/workers/{worker_id}/luns/disk` | 给指定 Worker 创建系统盘 LUN（见[系统盘与凭据](./disks.md)） |
 | `POST` | `/workers/luns/disk/batch` | 批量给多个 Worker 创建系统盘（逐项点名节点，或 `workers` 交给控制面放置；`dry_run` 出计划，见[系统盘与凭据](./disks.md)） |
 | `DELETE` | `/workers/{worker_id}/luns/disk/{os_tag}` | 删除 Worker 单个系统盘（保留/删除 .img 文件，见[系统盘与凭据](./disks.md)） |
@@ -147,6 +152,7 @@ title: "API 参考"
 | `DELETE` | `/workers/{worker_id}` | 删除 Worker（见[Worker](./workers.md)） |
 | `POST` | `/workers/delete/batch` | 批量删除 Worker（逐项独立，成功/失败汇总，见[Worker](./workers.md)） |
 | `PUT` | `/workers/{worker_id}/credential` | 设置/轮换 NVMe-oF 认证密钥（DHHC-1 自检；nvmet 建盘已自动签发，见[系统盘](./disks.md)） |
+| `POST` | `/workers/{worker_id}/credential/generate` | 由控制面生成并设置 NVMe-oF 认证密钥（不返回明文，见[系统盘](./disks.md)） |
 | `DELETE` | `/workers/{worker_id}/credential` | 删除 NVMe-oF 认证密钥（吊销认证，见[系统盘](./disks.md)） |
 | `GET` | `/workers/{worker_id}/credential` | 查询凭据元数据（不返回明文，见[系统盘](./disks.md)） |
 | `GET` | `/operations` | 读取操作日志（见[运维与验证](./operations.md)） |

@@ -44,7 +44,7 @@ This endpoint resides under the `/luns/` namespace to reserve space for future d
 #### curl
 
 ```bash
-curl -s -X POST "$BASE_URL/workers/worker-01/luns/disk" \
+curl -s -X POST "$BASE_URL/workers/0a1b2c3d4e5f/luns/disk" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
@@ -60,7 +60,7 @@ curl -s -X POST "$BASE_URL/workers/worker-01/luns/disk" \
 #### curl
 
 ```bash
-curl -s -X POST "$BASE_URL/workers/worker-01/luns/disk" \
+curl -s -X POST "$BASE_URL/workers/0a1b2c3d4e5f/luns/disk" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
@@ -80,10 +80,10 @@ curl -s -X POST "$BASE_URL/workers/worker-01/luns/disk" \
   "disks": [
     {
       "agent": "a1b2c3d4e5f6",
-      "nqn": "nqn.2026-07.com.kurrent:worker-01.ubuntu.0d26b6f33a89",  # NVMe-oF data-plane identifier (authoritative; NQN is not defined via IQN; suffix carries os_tag)
-      "iqn": "iqn.2026-07.com.kurrent:worker-01.ubuntu.0d26b6f33a89",  # iSCSI data-plane identifier (derived from the NQN)
-      "filename": "worker-01.ubuntu.0d26b6f33a89.img",
-      "backing": "/home/iscsi_img/worker-01.ubuntu.0d26b6f33a89.img",
+      "nqn": "nqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0d26b6f33a89",  # NVMe-oF data-plane identifier (authoritative; NQN is not defined via IQN; suffix carries os_tag)
+      "iqn": "iqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0d26b6f33a89",  # iSCSI data-plane identifier (derived from the NQN)
+      "filename": "0a1b2c3d4e5f.ubuntu.0d26b6f33a89.img",
+      "backing": "/home/iscsi_img/0a1b2c3d4e5f.ubuntu.0d26b6f33a89.img",
       "os": "ubuntu",
       "os_version": "22.04",
       "os_tag": "0d26b6f33a89",
@@ -96,7 +96,7 @@ curl -s -X POST "$BASE_URL/workers/worker-01/luns/disk" \
   ],
   "cd": null,
   "default_disk": "0d26b6f33a89",
-  "worker_id": "worker-01",
+  "worker_id": "0a1b2c3d4e5f",
   "mac": "00:0c:29:b9:8b:2d",
   "bound_device": "00:0c:29:b9:8b:2d",
   "readiness": "ready"
@@ -113,10 +113,10 @@ curl -s -X POST "$BASE_URL/workers/worker-01/luns/disk" \
   "disks": [
     {
       "agent": "a1b2c3d4e5f6",
-      "nqn": "nqn.2026-07.com.kurrent:worker-01.ubuntu.5f1c2a3b4d5e",
-      "iqn": "iqn.2026-07.com.kurrent:worker-01.ubuntu.5f1c2a3b4d5e",
-      "filename": "worker-01.ubuntu.5f1c2a3b4d5e.img",
-      "backing": "/home/iscsi_img/worker-01.ubuntu.5f1c2a3b4d5e.img",
+      "nqn": "nqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.5f1c2a3b4d5e",
+      "iqn": "iqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.5f1c2a3b4d5e",
+      "filename": "0a1b2c3d4e5f.ubuntu.5f1c2a3b4d5e.img",
+      "backing": "/home/iscsi_img/0a1b2c3d4e5f.ubuntu.5f1c2a3b4d5e.img",
       "os": "ubuntu",
       "os_version": "",
       "os_tag": "5f1c2a3b4d5e",
@@ -129,7 +129,7 @@ curl -s -X POST "$BASE_URL/workers/worker-01/luns/disk" \
   ],
   "cd": null,
   "default_disk": "5f1c2a3b4d5e",
-  "worker_id": "worker-01",
+  "worker_id": "0a1b2c3d4e5f",
   "mac": "00:0c:29:b9:8b:2d",
   "bound_device": "00:0c:29:b9:8b:2d",
   "readiness": "ready"
@@ -178,7 +178,7 @@ curl -s -X POST "$BASE_URL/workers/luns/disk/batch" \
     "type": "master",
     "os": "ubuntu",
     "name": "_tpl_ubuntu_2204.img",
-    "workers": ["worker-01", "worker-02", "worker-03"],
+    "workers": ["0a1b2c3d4e5f", "1a2b3c4d5e6f", "2a3b4c5d6e7f"],
     "placement": { "candidates": ["a1b2c3d4e5f6", "b2c3d4e5f601"] },
     "dry_run": true
   }'
@@ -190,9 +190,9 @@ curl -s -X POST "$BASE_URL/workers/luns/disk/batch" \
 {
   "dry_run": true,
   "plan": [
-    { "worker_id": "worker-01", "agent": "a1b2c3d4e5f6", "action": "create" },
-    { "worker_id": "worker-02", "agent": "b2c3d4e5f601", "action": "create" },
-    { "worker_id": "worker-03", "agent": "a1b2c3d4e5f6", "action": "skip",
+    { "worker_id": "0a1b2c3d4e5f", "agent": "a1b2c3d4e5f6", "action": "create" },
+    { "worker_id": "1a2b3c4d5e6f", "agent": "b2c3d4e5f601", "action": "create" },
+    { "worker_id": "2a3b4c5d6e7f", "agent": "a1b2c3d4e5f6", "action": "skip",
       "reason": "already has a ubuntu system disk" }
   ],
   "warnings": [
@@ -214,9 +214,9 @@ curl -s -X POST "$BASE_URL/workers/luns/disk/batch" \
     "os": "ubuntu",
     "name": "_tpl_ubuntu_2204.img",
     "targets": [
-      { "worker_id": "worker-01", "agent": "a1b2c3d4e5f6" },
-      { "worker_id": "worker-02", "agent": "a1b2c3d4e5f6" },
-      { "worker_id": "worker-03", "agent": "e5f601234567" }
+      { "worker_id": "0a1b2c3d4e5f", "agent": "a1b2c3d4e5f6" },
+      { "worker_id": "1a2b3c4d5e6f", "agent": "a1b2c3d4e5f6" },
+      { "worker_id": "2a3b4c5d6e7f", "agent": "e5f601234567" }
     ]
   }'
 ```
@@ -226,14 +226,14 @@ curl -s -X POST "$BASE_URL/workers/luns/disk/batch" \
 ```json
 {
   "succeeded": [
-    { "worker_id": "worker-01", "agent": "a1b2c3d4e5f6", "iqn": "iqn.2026-07.com.kurrent:worker-01.ubuntu.0d26b6f33a89" },
-    { "worker_id": "worker-03", "agent": "e5f601234567", "iqn": "iqn.2026-07.com.kurrent:worker-03.ubuntu.a1b2c3d4e5f6" }
+    { "worker_id": "0a1b2c3d4e5f", "agent": "a1b2c3d4e5f6", "iqn": "iqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0d26b6f33a89" },
+    { "worker_id": "2a3b4c5d6e7f", "agent": "e5f601234567", "iqn": "iqn.2026-07.com.kurrent:2a3b4c5d6e7f.ubuntu.a1b2c3d4e5f6" }
   ],
   "skipped": [
-    { "worker_id": "worker-02", "reason": "already has a ubuntu 22.04 system disk" }
+    { "worker_id": "1a2b3c4d5e6f", "reason": "already has a ubuntu 22.04 system disk" }
   ],
   "failed": [
-    { "worker_id": "worker-04", "agent": "a1b2c3d4e5f6", "error": "worker not found: worker-04" }
+    { "worker_id": "3a4b5c6d7e8f", "agent": "a1b2c3d4e5f6", "error": "worker not found: 3a4b5c6d7e8f" }
   ]
 }
 ```
@@ -301,7 +301,7 @@ Requirements:
 ### Example: Set Default Boot Disk
 
 ```bash
-curl -s -X PUT "$BASE_URL/workers/worker-01/default-disk" \
+curl -s -X PUT "$BASE_URL/workers/0a1b2c3d4e5f/default-disk" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
@@ -312,7 +312,7 @@ curl -s -X PUT "$BASE_URL/workers/worker-01/default-disk" \
 ### Example: Set Menu Default Item and Timeout
 
 ```bash
-curl -s -X PUT "$BASE_URL/workers/worker-01/default-disk" \
+curl -s -X PUT "$BASE_URL/workers/0a1b2c3d4e5f/default-disk" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
@@ -324,7 +324,7 @@ curl -s -X PUT "$BASE_URL/workers/worker-01/default-disk" \
 ### Example: Clear Default Boot Disk
 
 ```bash
-curl -s -X PUT "$BASE_URL/workers/worker-01/default-disk" \
+curl -s -X PUT "$BASE_URL/workers/0a1b2c3d4e5f/default-disk" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
@@ -368,14 +368,14 @@ Deletes a single system disk of a given Worker (by the disk-level random identif
 ### Example: Delete System Disk, Keep .img
 
 ```bash
-curl -s -X DELETE "$BASE_URL/workers/worker-01/luns/disk/0d26b6f33a89" \
+curl -s -X DELETE "$BASE_URL/workers/0a1b2c3d4e5f/luns/disk/0d26b6f33a89" \
   -H "Authorization: Bearer $TOKEN"
 ```
 
 ### Example: Delete System Disk and .img File
 
 ```bash
-curl -s -X DELETE "$BASE_URL/workers/worker-01/luns/disk/0d26b6f33a89?delete_file=true" \
+curl -s -X DELETE "$BASE_URL/workers/0a1b2c3d4e5f/luns/disk/0d26b6f33a89?delete_file=true" \
   -H "Authorization: Bearer $TOKEN"
 ```
 
@@ -414,15 +414,15 @@ Batch-delete system disks: either `targets` naming each `{worker_id, os_tag}`, o
 ```bash
 curl -s -X POST "$BASE_URL/workers/luns/disk/batch-delete" \
   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"workers": ["worker-01", "worker-02"], "dry_run": true}'
+  -d '{"workers": ["0a1b2c3d4e5f", "1a2b3c4d5e6f"], "dry_run": true}'
 ```
 
 ### Example Success Response
 
 ```json
 {
-  "succeeded": [{ "worker_id": "worker-01", "os_tag": "0d26b6f33a89", "os": "ubuntu" }],
-  "skipped": [{ "worker_id": "worker-02", "os_tag": null, "reason": "worker not found" }],
+  "succeeded": [{ "worker_id": "0a1b2c3d4e5f", "os_tag": "0d26b6f33a89", "os": "ubuntu" }],
+  "skipped": [{ "worker_id": "1a2b3c4d5e6f", "os_tag": null, "reason": "worker not found" }],
   "failed": []
 }
 ```
@@ -450,16 +450,16 @@ Batch-set the default boot disk: either `targets` naming each `{worker_id, os_ta
 ```bash
 curl -s -X PUT "$BASE_URL/workers/default-disk/batch" \
   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"workers": ["worker-01", "worker-02"], "os": "ubuntu", "os_version": "24.04"}'
+  -d '{"workers": ["0a1b2c3d4e5f", "1a2b3c4d5e6f"], "os": "ubuntu", "os_version": "24.04"}'
 ```
 
 ### Example Success Response
 
 ```json
 {
-  "succeeded": [{ "worker_id": "worker-01", "os_tag": "0d26b6f33a89" }],
-  "skipped": [{ "worker_id": "worker-02", "os_tag": "1a2b3c4d5e6f", "reason": "already default" }],
-  "failed": [{ "worker_id": "worker-03", "os_tag": null, "error": "no disk for ubuntu 26.04" }]
+  "succeeded": [{ "worker_id": "0a1b2c3d4e5f", "os_tag": "0d26b6f33a89" }],
+  "skipped": [{ "worker_id": "1a2b3c4d5e6f", "os_tag": "1a2b3c4d5e6f", "reason": "already default" }],
+  "failed": [{ "worker_id": "2a3b4c5d6e7f", "os_tag": null, "error": "no disk for ubuntu 26.04" }]
 }
 ```
 
@@ -574,7 +574,7 @@ Set or update the key (idempotent: setting the same value again leaves `updated_
 but still triggers one push as a re-delivery channel).
 
 ```bash
-curl -X PUT "$BASE_URL/workers/worker-01/credential" \
+curl -X PUT "$BASE_URL/workers/0a1b2c3d4e5f/credential" \
   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"secret": "DHHC-1:01:<base64>"}'
 ```
@@ -584,7 +584,7 @@ reconciliation):
 
 ```json
 {
-  "worker_id": "worker-01",
+  "worker_id": "0a1b2c3d4e5f",
   "exists": true,
   "secret_hash": "sha256:1a2b3c4d5e6f",
   "created_at": "2026-08-22T08:00:00+00:00",
@@ -604,16 +604,27 @@ reconciliation):
 | `422` | DHHC-1 validation failed (prefix / digit-count of type / base64 / length 36 or 68 / CRC final value, any mismatch) |
 | `404` | Worker not found |
 
+### POST /workers/{worker_id}/credential/generate
+
+Generates a new DHHC-1 key in the control plane and sets/rotates it (no request body). Returns the same metadata and `push` projection as `PUT` and **never returns plaintext**; audited as `credential.generate` without the key body.
+
+```bash
+curl -X POST "$BASE_URL/workers/0a1b2c3d4e5f/credential/generate" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+Returns `404` when the Worker does not exist.
+
 ### DELETE /workers/{worker_id}/credential
 
 Delete the key (revokes the authentication and the transport-encryption PSK for all devices bound
 to this Worker; the next boot is refused):
 
 ```bash
-curl -X DELETE "$BASE_URL/workers/worker-01/credential" -H "Authorization: Bearer $TOKEN"
+curl -X DELETE "$BASE_URL/workers/0a1b2c3d4e5f/credential" -H "Authorization: Bearer $TOKEN"
 ```
 
-Success returns `{"worker_id": "worker-01", "deleted": true, "push": {...}}` (`push.result=ok`
+Success returns `{"worker_id": "0a1b2c3d4e5f", "deleted": true, "push": {...}}` (`push.result=ok`
 means the revocation was delivered; undelivered revocations are replayed by reconciliation, never
 silently stuck); missing Worker or entry → `404`.
 
@@ -623,12 +634,12 @@ Query credential metadata and push state (**never returns plaintext**; `secret_h
 a prefix for rotation comparison):
 
 ```bash
-curl -s "$BASE_URL/workers/worker-01/credential" -H "Authorization: Bearer $TOKEN"
+curl -s "$BASE_URL/workers/0a1b2c3d4e5f/credential" -H "Authorization: Bearer $TOKEN"
 ```
 
 ```json
 {
-  "worker_id": "worker-01",
+  "worker_id": "0a1b2c3d4e5f",
   "exists": true,
   "secret_hash": "sha256:1a2b3c4d5e6f",
   "created_at": "2026-08-22T08:00:00+00:00",

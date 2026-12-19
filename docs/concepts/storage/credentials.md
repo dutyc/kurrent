@@ -21,11 +21,11 @@ nvmet 后端建盘时，控制面检查该 Worker 是否已有认证密钥；没
 ## 轮换与吊销
 
 ```bash
-kurrent workers credential set worker-01 --generate
-kurrent workers credential revoke worker-01
+kurrent workers credential set 0a1b2c3d4e5f --generate
+kurrent workers credential revoke 0a1b2c3d4e5f
 ```
 
-- 轮换就地生成新密钥，不打印明文；成功后旧密钥与旧 PSK 同时失效。
+- 轮换由控制面生成并设置新密钥（需 API 可达），不打印明文；成功后旧密钥与旧 PSK 同时失效。
 - 吊销后下一次 `/boot-vars` 拒绝下发，设备无法连接。
 - 密钥在 target 侧的清除有代际号保护，避免并发推送把旧密钥写回。
 - 删除盘、删除子系统或删除 Worker 时，关联的 target、key 与推送台账一并清理；孤儿条目有后台清理。

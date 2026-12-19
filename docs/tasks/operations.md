@@ -149,9 +149,9 @@ docker exec kurrent-nvmet-host python /app/healthcheck.py; echo $?
 ### NVMe-oF 凭据
 
 ```bash
-kurrent workers credential show worker-01          # 密钥哈希前缀 + 逐 Agent 推送状态
-kurrent workers credential set worker-01 --generate  # 轮换（不打印明文）
-kurrent workers credential revoke worker-01        # 吊销：下次引导被拒绝
+kurrent workers credential show 0a1b2c3d4e5f          # 密钥哈希前缀 + 逐 Agent 推送状态
+kurrent workers credential set 0a1b2c3d4e5f --generate  # 轮换（不打印明文）
+kurrent workers credential revoke 0a1b2c3d4e5f        # 吊销：下次引导被拒绝
 ```
 
 nvmet 后端建盘时自动签发，上述命令用于显式轮换与吊销。推送失败由后台对账重试；`spec.credentials.reconcileIntervalSeconds` 控制周期，`rotationHours` 控制定期轮换（默认 24 小时，吊销是主要处置手段）。

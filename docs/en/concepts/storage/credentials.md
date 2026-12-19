@@ -21,11 +21,11 @@ The reconciliation period is `spec.credentials.reconcileIntervalSeconds`. A fail
 ## Rotation and Revocation
 
 ```bash
-kurrent workers credential set worker-01 --generate
-kurrent workers credential revoke worker-01
+kurrent workers credential set 0a1b2c3d4e5f --generate
+kurrent workers credential revoke 0a1b2c3d4e5f
 ```
 
-- Rotation generates a new key locally and never prints plaintext; the old key and old PSK are invalidated together.
+- Rotation asks the control plane to generate and set a new key (the API must be reachable) and never prints plaintext; the old key and old PSK are invalidated together.
 - After revocation, the next `/boot-vars` withholds the payload and the device cannot connect.
 - Key removal on the target is guarded by a generation number, so concurrent pushes cannot write an old key back.
 - Deleting a disk, subsystem or Worker removes the associated target, key and push record; orphaned entries are garbage-collected.

@@ -221,24 +221,26 @@ A successful rebind fences the old Worker: its credential entry is deleted and t
 
 **404**: device or Worker not found. **409**: device has no TPM identity / device revoked / already bound (without `force`) / Worker already bound (without `force`) / dnsmasq conflict.
 
+When binding validation fails, `detail` is `{"error": ..., "code": ..., "params": ...}` with the same stable `code` set used by bind preview and batch bind (see the problem-code table below).
+
 Rebind scenarios with `force=true`:
 
-- Device bound to `worker-01`, rebind to `worker-02` → device moves; `worker-01` becomes idle (no device)
-- `worker-02` also bound another device → that device is released back to the pool
-- Device already bound to `worker-02` and `worker-02` bound to this device → idempotent success
+- Device bound to `0a1b2c3d4e5f`, rebind to `1a2b3c4d5e6f` → device moves; `0a1b2c3d4e5f` becomes idle (no device)
+- `1a2b3c4d5e6f` also bound another device → that device is released back to the pool
+- Device already bound to `1a2b3c4d5e6f` and `1a2b3c4d5e6f` bound to this device → idempotent success
 
 The audit trail records `device.bind` with `old_worker_id` / `old_device_mac` (rebind history).
 
-On success the control plane writes a dnsmasq static binding per the device's `boot_firmware`: `snponly` writes `MAC,hostname` (served `snponly.efi`), `full` writes `MAC,set:full,hostname` (served the all-driver `ipxe.efi`). Rebinding to another device rewrites the projection per the new device's `boot_firmware`.
+On success the control plane writes a dnsmasq static binding per the device's `boot_firmware`: `snponly` writes `MAC,hostname` (served `snponly.efi`), `full` writes `MAC,set:full,hostname` (served the all-driver `ipxe.efi`); a blank Worker hostname writes no projection. Rebinding to another device rewrites the projection per the new device's `boot_firmware`.
 
 **curl**:
 
 ```bash
-curl -X POST "$BASE_URL/devices/00:0c:29:b9:8b:2d/bind?worker_id=worker-01&force=false" \
+curl -X POST "$BASE_URL/devices/00:0c:29:b9:8b:2d/bind?worker_id=0a1b2c3d4e5f&force=false" \
   -H "Authorization: Bearer $TOKEN"
 ```
 
-**Successful response (200)**: the device record (`state=bound`, `bound_worker_id=worker-01`).
+**Successful response (200)**: the device record (`state=bound`, `bound_worker_id=0a1b2c3d4e5f`).
 
 ### DELETE /devices/{mac}/bind
 
@@ -257,6 +259,8 @@ curl -X DELETE "$BASE_URL/devices/00:0c:29:b9:8b:2d/bind" \
 
 Bulk bind **preview** (read-only, no writes): pairs the manifest into a pairing table.
 
+When selected Workers are insufficient, the Web UI graphical bind wizard auto-provisions Workers through `POST /workers/batch` first and then calls this preview with explicit `worker_ids`; the preview itself never creates Workers.
+
 **Request body**:
 
 | Field | Required | Description |
@@ -268,8 +272,10 @@ Bulk bind **preview** (read-only, no writes): pairs the manifest into a pairing 
 Classification per entry (independent, no whole-batch rejection):
 
 - `matched`: device pooled with a TPM identity + Worker exists + Worker unbound (includes `device_state`, `worker_state`, `fingerprint_mismatch`)
-- `conflicts`: device has no TPM identity (boot once to claim before binding) / device already bound / Worker already bound / duplicate MAC in manifest / Worker not found
-- `not_found`: device out of pool (`device not in pool`), revoked, or invalid MAC
+- `conflicts`: device has no TPM identity (boot once to claim before binding) / device already bound / Worker already bound / duplicate MAC in manifest
+- `not_found`: device out of pool (`device not in pool`), revoked, invalid MAC, or Worker not found (`worker_not_found`, aligned with the 404 failure on execution)
+
+Every problem item keeps the human-readable `reason` and adds a stable `code` and `params`: `invalid_mac`, `duplicate_in_manifest`, `device_not_registered`, `device_revoked`, `device_already_bound`, `device_no_tpm_identity`, `device_no_tpm_fingerprint`, `worker_not_found`, `worker_already_bound`, `dnsmasq_conflict`.
 
 `fingerprint_mismatch` is `null` when consistent; otherwise `{"fields": ["serial", ...]}` — declaration values that differ from reported values (both non-empty). It is advisory and does not block binding.
 
@@ -283,6 +289,8 @@ Bulk bind **execution** (idempotent, per-entry independent; failures of one entr
 - `skipped`: already bound (same Worker) / device has no TPM identity / device already bound to another Worker / Worker already bound / duplicate MAC in manifest
 - `failed`: device not found (out-of-pool — import first via `POST /devices` or bulk import) / invalid MAC
 
+Each `skipped` / `failed` item also carries a stable `code` and `params` (idempotent re-bind is `already_bound`), produced by the same rule module as the preview.
+
 **Audit**: besides the `device.bind.batch` summary, every `succeeded` entry also records a per-device `device.bind` (`mac` / `worker_id`), keeping device binding history (`GET /operations?mac=`) complete; `skipped` / `failed` are only counted in the summary.
 
 **Successful response**: `{succeeded: [...], skipped: [...], failed: [...]}`. Re-running an already-completed manifest returns everything as `skipped`.
@@ -292,12 +300,12 @@ Bulk bind **execution** (idempotent, per-entry independent; failures of one entr
 ```bash
 curl -X POST "$BASE_URL/devices/bind/batch" \
   -H "Authorization: Bearer $TOKEN" \
-  -d '{"mode":"manifest","pairs":[{"mac":"00:0c:29:b9:8b:2d","worker_id":"worker-01"}]}'
+  -d '{"mode":"manifest","pairs":[{"mac":"00:0c:29:b9:8b:2d","worker_id":"0a1b2c3d4e5f"}]}'
 ```
 
 ## PUT /devices/{mac}/boot-firmware
 
-Switch a device's first-hop firmware (`snponly` / `full`). Requires `Authorization: Bearer`. Updates the device ledger; when the device is bound, the Worker's dnsmasq static binding is re-projected (`full` → `MAC,set:full,hostname`), so the next DHCP first hop serves the new firmware.
+Switch a device's first-hop firmware (`snponly` / `full`). Requires `Authorization: Bearer`. Updates the device ledger; when the device is bound and the Worker hostname is non-empty, the dnsmasq static binding is re-projected (`full` → `MAC,set:full,hostname`), so the next DHCP first hop serves the new firmware; a blank hostname has no dnsmasq projection.
 
 **Request body**:
 
