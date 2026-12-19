@@ -18,6 +18,8 @@ from pathlib import Path
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 
+from ..core.models import MENU_ITEM_OPTIONS
+
 _SET_RE = re.compile(r"^set\s+([A-Za-z0-9_-]+)\s+(.+?)\s*$")
 _DNSMASQ_BOOT_RE = re.compile(r"^dhcp-boot=tag:([A-Za-z0-9_-]+),([^,\s]+)")
 _VERSION_RE = re.compile(rb"\b\d+\.\d+\.\d+\+?(?: \(g[0-9a-f]+\))?")
@@ -210,10 +212,12 @@ def inventory(dnsmasq_conf: str | Path, tftp_dir: str | Path, *,
         record["file"] = name
         stage2.append(record)
 
+    menu = _menu_status(menu_text) if menu_text else {"status": "unavailable", "items": 0}
+    menu["options"] = [dict(option) for option in MENU_ITEM_OPTIONS]
     return {
         "firmware": firmware,
         "stage2": stage2,
-        "menu": _menu_status(menu_text) if menu_text else {"status": "unavailable", "items": 0},
+        "menu": menu,
         "secureboot": secureboot_status(
             secureboot_dir if secureboot_dir is not None else tftp / "secureboot",
             boot_ca_path,

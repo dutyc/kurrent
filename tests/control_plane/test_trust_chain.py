@@ -19,28 +19,32 @@ MAC_C = "00:11:22:33:44:77"
 EMPTY_SCRIPT = "# no per-worker boot vars found"
 
 
-def _claim_and_bind(client, auth_headers, tpm_identity, mac=MAC_A, worker_id="worker-01"):
-    """认领设备（上报 AK）→ 创建绑定 worker → 返回 hostname。"""
+def _claim_and_bind(client, auth_headers, tpm_identity, mac=MAC_A, hostname="worker-01"):
+    """认领设备（上报 AK）→ 创建绑定 worker → 返回 (hostname, worker_id)。"""
     client.post("/settings/enrollment-window", json={"ttl_minutes": 30}, headers=auth_headers)
     res = client.get("/devices/report", params={"mac": mac, **tpm_identity["report_params"]})
     assert res.status_code == 200
-    res = client.post("/workers", json={"worker_id": worker_id, "mac": mac}, headers=auth_headers)
+    res = client.post("/workers", json={
+        "hostname": hostname, "mac": mac,
+    }, headers=auth_headers)
     assert res.status_code == 201, res.text
-    return res.json()["hostname"]
+    body = res.json()
+    return body["hostname"], body["worker_id"]
 
 
-def _bind_without_ak(client, auth_headers, mac=MAC_B, worker_id="worker-02"):
+def _bind_without_ak(client, auth_headers, mac=MAC_B, hostname="worker-02"):
     """存量形态：已绑定但无 AK（新绑定已被身份前置拦下，直造台账）。"""
     from control_plane.app.storage import devices as device_rows
 
     assert client.post("/devices", json={"mac": mac}, headers=auth_headers).status_code == 201
-    res = client.post("/workers", json={"worker_id": worker_id}, headers=auth_headers)
+    res = client.post("/workers", json={"hostname": hostname}, headers=auth_headers)
     assert res.status_code == 201, res.text
+    body = res.json()
     dev = device_rows.get(mac)
     dev["state"] = "bound"
-    dev["bound_worker_id"] = worker_id
+    dev["bound_worker_id"] = body["worker_id"]
     device_rows.upsert(dev)
-    return res.json()["hostname"]
+    return body["hostname"]
 
 
 def _challenge(client, mac=MAC_A) -> str:
@@ -91,7 +95,7 @@ class TestAttestationChain:
     """TPM quote 验签：有效证明放行，重放/错签/跨 MAC 拒绝。"""
 
     def test_valid_quote_allows_boot_vars(self, client, auth_headers, tpm_identity):
-        hostname = _claim_and_bind(client, auth_headers, tpm_identity)
+        hostname, _worker_id = _claim_and_bind(client, auth_headers, tpm_identity)
         nonce = _challenge(client)
         res = _boot_vars(client, mac=MAC_A, hostname=hostname, nonce=nonce,
                          **_quote(tpm_identity, nonce))
@@ -100,7 +104,7 @@ class TestAttestationChain:
         assert "set menu-timeout" in res.text
 
     def test_replay_nonce_rejected(self, client, auth_headers, tpm_identity):
-        hostname = _claim_and_bind(client, auth_headers, tpm_identity)
+        hostname, _worker_id = _claim_and_bind(client, auth_headers, tpm_identity)
         nonce = _challenge(client)
         params = _quote(tpm_identity, nonce)
         assert _boot_vars(client, mac=MAC_A, hostname=hostname, nonce=nonce,
@@ -115,7 +119,7 @@ class TestAttestationChain:
 
     def test_new_challenge_keeps_outstanding_nonce_valid(self, client, auth_headers, tpm_identity):
         """无鉴权 challenge 不能再顶掉设备已持有的 nonce（引导 DoS 回归）。"""
-        hostname = _claim_and_bind(client, auth_headers, tpm_identity)
+        hostname, _worker_id = _claim_and_bind(client, auth_headers, tpm_identity)
         nonces = [_challenge(client) for _ in range(12)]
         assert len(set(nonces)) == 12
         # 超过旧 8 槽上限后，最早与最新的 nonce 仍然都可用
@@ -129,7 +133,7 @@ class TestAttestationChain:
         import time as _time
         from control_plane.app.trust import trust as trust_mod
 
-        hostname = _claim_and_bind(client, auth_headers, tpm_identity)
+        hostname, _worker_id = _claim_and_bind(client, auth_headers, tpm_identity)
         valid = _challenge(client)
         tampered = ("0" if valid[0] != "0" else "1") + valid[1:]
         assert tampered != valid
@@ -154,7 +158,7 @@ class TestAttestationChain:
         import secrets
         from control_plane.app.trust import trust as trust_mod
 
-        hostname = _claim_and_bind(client, auth_headers, tpm_identity)
+        hostname, _worker_id = _claim_and_bind(client, auth_headers, tpm_identity)
         nonce = _challenge(client)
         monkeypatch.setattr(trust_mod, "_NONCE_PROCESS_KEY", secrets.token_bytes(32))
         res = _boot_vars(client, mac=MAC_A, hostname=hostname, nonce=nonce,
@@ -163,7 +167,7 @@ class TestAttestationChain:
 
     def test_bogus_nonce_does_not_clear_pending_nonce(self, client, auth_headers, tpm_identity):
         """错误 nonce 只失败自身，不得清空设备的待用 nonce。"""
-        hostname = _claim_and_bind(client, auth_headers, tpm_identity)
+        hostname, _worker_id = _claim_and_bind(client, auth_headers, tpm_identity)
         nonce = _challenge(client)
         bogus = "00" * 32
         res = _boot_vars(client, mac=MAC_A, hostname=hostname, nonce=bogus,
@@ -174,7 +178,7 @@ class TestAttestationChain:
         assert "set menu-default reboot" in res.text
 
     def test_wrong_signature_rejected(self, client, auth_headers, tpm_identity):
-        hostname = _claim_and_bind(client, auth_headers, tpm_identity)
+        hostname, _worker_id = _claim_and_bind(client, auth_headers, tpm_identity)
         nonce = _challenge(client)
         # 用另一把私钥对同一 quote 签名（错误密钥）
         from cryptography.hazmat.primitives import hashes
@@ -203,7 +207,7 @@ class TestAttestationChain:
                    and e.get("reason") == "nonce_invalid" for e in ops)
 
     def test_v2_envelope_allows_and_records(self, client, auth_headers, tpm_identity):
-        hostname = _claim_and_bind(client, auth_headers, tpm_identity)
+        hostname, _worker_id = _claim_and_bind(client, auth_headers, tpm_identity)
         nonce = _challenge(client)
         res = _boot_vars(client, mac=MAC_A, hostname=hostname, nonce=nonce,
                          attestation=_envelope(tpm_identity, nonce))
@@ -218,7 +222,7 @@ class TestAttestationChain:
         assert entry["alg"] == "ecdsa-sha256-p256"
 
     def test_v1_records_version_one(self, client, auth_headers, tpm_identity):
-        hostname = _claim_and_bind(client, auth_headers, tpm_identity)
+        hostname, _worker_id = _claim_and_bind(client, auth_headers, tpm_identity)
         nonce = _challenge(client)
         res = _boot_vars(client, mac=MAC_A, hostname=hostname, nonce=nonce,
                          **_quote(tpm_identity, nonce))
@@ -229,7 +233,7 @@ class TestAttestationChain:
 
     def test_v2_algorithm_mismatch_rejected_without_consuming_nonce(
             self, client, auth_headers, tpm_identity):
-        hostname = _claim_and_bind(client, auth_headers, tpm_identity)
+        hostname, _worker_id = _claim_and_bind(client, auth_headers, tpm_identity)
         nonce = _challenge(client)
         envelope = _envelope(tpm_identity, nonce)
         envelope["signature"]["alg"] = "rsassa-pkcs1v15-sha256-2048"
@@ -245,7 +249,7 @@ class TestAttestationChain:
 
     def test_v2_unknown_version_rejected_without_consuming_nonce(
             self, client, auth_headers, tpm_identity):
-        hostname = _claim_and_bind(client, auth_headers, tpm_identity)
+        hostname, _worker_id = _claim_and_bind(client, auth_headers, tpm_identity)
         nonce = _challenge(client)
         envelope = _envelope(tpm_identity, nonce)
         envelope["version"] = 3
@@ -260,7 +264,7 @@ class TestAttestationChain:
         assert "set menu-default reboot" in res.text
 
     def test_v2_mixed_with_v1_fields_rejected(self, client, auth_headers, tpm_identity):
-        hostname = _claim_and_bind(client, auth_headers, tpm_identity)
+        hostname, _worker_id = _claim_and_bind(client, auth_headers, tpm_identity)
         nonce = _challenge(client)
         signed = _quote(tpm_identity, nonce)
         res = _boot_vars(client, mac=MAC_A, hostname=hostname, nonce=nonce,
@@ -274,12 +278,15 @@ class TestEnforcement:
 
     def test_enforcement_rejects_missing_mac(self, client, auth_headers):
         """仅 hostname、无 mac：强制开启后不再放行（报告 F-01 的入口）。"""
-        client.post("/workers", json={"worker_id": "worker-09"}, headers=auth_headers)
+        res = client.post("/workers", json={"hostname": "worker-09"}, headers=auth_headers)
+        assert res.status_code == 201, res.text
+        worker_id = res.json()["worker_id"]
         client.put("/settings/enforcement", json={"enabled": True}, headers=auth_headers)
         res = _boot_vars(client, hostname="worker-09")
         assert res.status_code == 200
         assert EMPTY_SCRIPT in res.text
-        ops = client.get("/operations", params={"worker_id": "worker-09"}, headers=auth_headers).json()["entries"]
+        ops = client.get("/operations", params={"q": worker_id},
+                         headers=auth_headers).json()["entries"]
         assert any(e["op"] == "boot_vars.credential" and e["status"] == "rejected"
                    and e.get("reason") == "missing_mac" for e in ops)
 
@@ -294,7 +301,7 @@ class TestEnforcement:
                    and e.get("reason") == "ak_unregistered" for e in ops)
 
     def test_enforcement_rejects_missing_quote(self, client, auth_headers, tpm_identity):
-        hostname = _claim_and_bind(client, auth_headers, tpm_identity)
+        hostname, _worker_id = _claim_and_bind(client, auth_headers, tpm_identity)
         client.put("/settings/enforcement", json={"enabled": True}, headers=auth_headers)
         res = _boot_vars(client, mac=MAC_A, hostname=hostname)  # 无 nonce/quote
         assert res.status_code == 200
@@ -313,7 +320,7 @@ class TestEnforcement:
         assert "set menu-default" in res.text
 
     def test_enforcement_allows_valid_quote(self, client, auth_headers, tpm_identity):
-        hostname = _claim_and_bind(client, auth_headers, tpm_identity)
+        hostname, _worker_id = _claim_and_bind(client, auth_headers, tpm_identity)
         client.put("/settings/enforcement", json={"enabled": True}, headers=auth_headers)
         nonce = _challenge(client)
         res = _boot_vars(client, mac=MAC_A, hostname=hostname, nonce=nonce,
@@ -354,7 +361,7 @@ class TestBootVarsProjection:
 
     def test_unbound_other_device_gets_empty_script(self, client, auth_headers, tpm_identity):
         # 防冒领：绑定 worker-01 的设备是 MAC_A，MAC_C 带 worker-01 hostname 请求 → 拒绝
-        hostname = _claim_and_bind(client, auth_headers, tpm_identity, mac=MAC_A, worker_id="worker-01")
+        hostname, _worker_id = _claim_and_bind(client, auth_headers, tpm_identity, mac=MAC_A)
         client.post("/settings/enrollment-window", json={"ttl_minutes": 30}, headers=auth_headers)
         client.get("/devices/report", params={"mac": MAC_C, **tpm_identity["report_params"]})
         res = _boot_vars(client, mac=MAC_C, hostname=hostname)
@@ -363,7 +370,8 @@ class TestBootVarsProjection:
 
     def test_hostname_only_allowed_when_disabled(self, client, auth_headers):
         # 无 mac（仅 hostname）：显式关闭开关时放行菜单变量，但不注入凭据（凭据只认证明）
-        client.post("/workers", json={"worker_id": "worker-09"}, headers=auth_headers)
+        res = client.post("/workers", json={"hostname": "worker-09"}, headers=auth_headers)
+        assert res.status_code == 201, res.text
         client.put("/settings/enforcement", json={"enabled": False}, headers=auth_headers)
         res = _boot_vars(client, hostname="worker-09")
         assert res.status_code == 200
@@ -373,7 +381,7 @@ class TestBootVarsProjection:
         assert _boot_vars(client, format_="xml").status_code == 400
 
     def test_json_format(self, client, auth_headers, tpm_identity):
-        hostname = _claim_and_bind(client, auth_headers, tpm_identity)
+        hostname, _worker_id = _claim_and_bind(client, auth_headers, tpm_identity)
         nonce = _challenge(client)
         res = _boot_vars(client, mac=MAC_A, hostname=hostname, nonce=nonce,
                          format_="json", **_quote(tpm_identity, nonce))
@@ -392,8 +400,8 @@ class TestBootVarsWithDisk:
             "id": "a1b2c3d4e5f6", "base_url": "http://a1b2c3d4e5f6:8000",
             "role": {"disk": True, "cd": False}, "tags": ["storage", "stgt"],
         }, headers=auth_headers)
-        hostname = _claim_and_bind(client, auth_headers, tpm_identity, mac=MAC_A, worker_id="worker-01")
-        res = client.post("/workers/worker-01/luns/disk", json={
+        hostname, worker_id = _claim_and_bind(client, auth_headers, tpm_identity, mac=MAC_A)
+        res = client.post(f"/workers/{worker_id}/luns/disk", json={
             "type": "master", "os": "ubuntu", "name": "ubuntu-24.04-master",
         }, headers=auth_headers)
         assert res.status_code == 201, res.text
@@ -422,8 +430,8 @@ class TestBootVarsWithDisk:
             "id": "a1b2c3d4e5f6", "base_url": "http://a1b2c3d4e5f6:8000",
             "role": {"disk": True, "cd": False}, "tags": ["storage", "nvmet"],
         }, headers=auth_headers)
-        hostname = _claim_and_bind(client, auth_headers, tpm_identity, mac=MAC_A, worker_id="worker-01")
-        res = client.post("/workers/worker-01/luns/disk", json={
+        hostname, worker_id = _claim_and_bind(client, auth_headers, tpm_identity, mac=MAC_A)
+        res = client.post(f"/workers/{worker_id}/luns/disk", json={
             "type": "master", "os": "ubuntu", "name": "ubuntu-24.04-master",
         }, headers=auth_headers)
         assert res.status_code == 201, res.text
@@ -441,8 +449,8 @@ class TestBootVarsWithDisk:
             "id": "a1b2c3d4e5f6", "base_url": "http://a1b2c3d4e5f6:8000",
             "role": {"disk": True, "cd": False}, "tags": ["storage", "stgt"],
         }, headers=auth_headers)
-        hostname = _claim_and_bind(client, auth_headers, tpm_identity, mac=MAC_A, worker_id="worker-01")
-        res = client.post("/workers/worker-01/luns/disk", json={
+        hostname, worker_id = _claim_and_bind(client, auth_headers, tpm_identity, mac=MAC_A)
+        res = client.post(f"/workers/{worker_id}/luns/disk", json={
             "type": "master", "os": "ubuntu", "name": "ubuntu-24.04-master",
         }, headers=auth_headers)
         assert res.status_code == 201, res.text
@@ -465,12 +473,13 @@ class TestBootVarsWithDisk:
             "id": "a1b2c3d4e5f6", "base_url": "http://a1b2c3d4e5f6:8000",
             "role": {"disk": True, "cd": False}, "tags": ["storage", "stgt"],
         }, headers=auth_headers)
-        hostname = _claim_and_bind(client, auth_headers, tpm_identity, mac=MAC_A, worker_id="worker-01")
-        disk = client.post("/workers/worker-01/luns/disk", json={
+        hostname, worker_id = _claim_and_bind(client, auth_headers, tpm_identity, mac=MAC_A)
+        disk = client.post(f"/workers/{worker_id}/luns/disk", json={
             "type": "master", "os": "ubuntu", "name": "ubuntu-24.04-master",
         }, headers=auth_headers).json()["disks"][0]
         os_tag = disk["os_tag"]
-        res = client.put("/workers/worker-01/default-disk", json={"disk": os_tag}, headers=auth_headers)
+        res = client.put(f"/workers/{worker_id}/default-disk", json={"disk": os_tag},
+                         headers=auth_headers)
         assert res.status_code == 200, res.text
         assert res.json()["default_disk"] == os_tag
 
@@ -484,7 +493,8 @@ class TestBootVarsWithDisk:
         assert "set os-tag" not in res.text  # NQN 已完整下发，不再暴露后缀
         assert "set os-version" not in res.text  # 无版本 → 不下发
         # boot.menu_default > default_disk 推导链：显式 menu_default 覆盖 default_disk
-        client.put("/workers/worker-01/default-disk", json={"menu_default": "config"}, headers=auth_headers)
+        client.put(f"/workers/{worker_id}/default-disk", json={"menu_default": "config"},
+                   headers=auth_headers)
         nonce2 = _challenge(client)
         res = _boot_vars(client, mac=MAC_A, hostname=hostname, nonce=nonce2,
                          **_quote(tpm_identity, nonce2))
@@ -500,11 +510,12 @@ class TestBootVarsWithDisk:
             "id": "a1b2c3d4e5f6", "base_url": "http://a1b2c3d4e5f6:8000",
             "role": {"disk": True, "cd": False}, "tags": ["storage", "stgt"],
         }, headers=auth_headers)
-        hostname = _claim_and_bind(client, auth_headers, tpm_identity, mac=MAC_A, worker_id="worker-01")
-        disk = client.post("/workers/worker-01/luns/disk", json={
+        hostname, worker_id = _claim_and_bind(client, auth_headers, tpm_identity, mac=MAC_A)
+        disk = client.post(f"/workers/{worker_id}/luns/disk", json={
             "type": "master", "os": "ubuntu", "os_version": "24.04", "name": "ubuntu-24.04-master",
         }, headers=auth_headers).json()["disks"][0]
-        client.put("/workers/worker-01/default-disk", json={"disk": disk["os_tag"]}, headers=auth_headers)
+        client.put(f"/workers/{worker_id}/default-disk", json={"disk": disk["os_tag"]},
+                   headers=auth_headers)
 
         nonce = _challenge(client)
         res = _boot_vars(client, mac=MAC_A, hostname=hostname, nonce=nonce,
@@ -519,15 +530,24 @@ class TestDeviceBindingAuthority:
     """设备台账 bound_worker_id 是绑定权威；hostname/dnsmasq 投影只作回退，不得反向覆盖。"""
 
     def test_device_binding_beats_stale_dnsmasq_projection(self, client, auth_headers, tpm_identity):
-        # 设备台账（权威）绑定到 worker-01；伪造滞后的 dnsmasq 投影指向 worker-02
-        _claim_and_bind(client, auth_headers, tpm_identity, mac=MAC_A, worker_id="worker-01")
-        assert client.post("/workers", json={"worker_id": "worker-02"}, headers=auth_headers).status_code == 201
+        # 设备台账（权威）绑定到 hostname worker-01；伪造滞后的 dnsmasq 投影指向 worker-02
+        hostname, worker_id = _claim_and_bind(client, auth_headers, tpm_identity, mac=MAC_A)
+        res = client.post("/workers", json={"hostname": "worker-02"}, headers=auth_headers)
+        assert res.status_code == 201, res.text
         settings.dnsmasq_hosts_file.write_text(f"{MAC_A},worker-02\n", encoding="utf-8")
         # 关闭验签强制，单独验证绑定权威（默认开启时该请求会因缺证明被拒）
         client.put("/settings/enforcement", json={"enabled": False}, headers=auth_headers)
         res = _boot_vars(client, mac=MAC_A, hostname="worker-02")
         assert res.status_code == 200
-        assert "# boot vars for worker-01" in res.text
+        assert f"# boot vars for {worker_id}" in res.text
+
+    def test_hostname_lookup_does_not_fallback_to_worker_id(self):
+        from control_plane.app.boot.routes import _find_worker_by_hostname
+
+        workers = {"0a1b2c3d4e5f": {"hostname": "worker-01"}}
+        assert _find_worker_by_hostname(workers, "0a1b2c3d4e5f") is None
+        found = _find_worker_by_hostname(workers, "worker-01")
+        assert found is not None and found[0] == "0a1b2c3d4e5f"
 
 
 class TestBaselineApproval:
@@ -540,7 +560,7 @@ class TestBaselineApproval:
                           quote=signed["quote"], quote_sig=signed["quote_sig"])
 
     def test_tofu_baseline_then_mismatch_then_approve(self, client, auth_headers, tpm_identity):
-        hostname = _claim_and_bind(client, auth_headers, tpm_identity)
+        hostname, _worker_id = _claim_and_bind(client, auth_headers, tpm_identity)
 
         res = self._prove(client, tpm_identity, hostname)
         assert "set menu-default reboot" in res.text

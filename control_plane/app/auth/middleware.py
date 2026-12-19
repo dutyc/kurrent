@@ -50,9 +50,21 @@ def _audit_fingerprint_sha256(ident, serial: str, fingerprint: str) -> str:
 def install(app) -> None:
     @app.exception_handler(StarletteHTTPException)
     async def _record_detail(request, exc: HTTPException):
-        request.state.auth_error = str(exc.detail)
+        detail = exc.detail
+        if isinstance(detail, dict):
+            error_text = str(detail.get("error") or detail)
+        else:
+            error_text = str(detail)
+        request.state.auth_error = error_text
+        code = getattr(exc, "code", "")
+        if isinstance(code, str) and code:
+            envelope = {"error": error_text, "code": code}
+            params = getattr(exc, "params", None)
+            if isinstance(params, dict) and params:
+                envelope["params"] = params
+            detail = envelope
         # 保留原异常头（如 429 的 Retry-After）：审计中间件只补记，不改响应语义
-        return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail},
+        return JSONResponse(status_code=exc.status_code, content={"detail": detail},
                             headers=getattr(exc, "headers", None))
 
     @app.middleware("http")

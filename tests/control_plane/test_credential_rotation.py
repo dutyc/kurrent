@@ -25,11 +25,17 @@ def make_secret(key: bytes = b"0123456789abcdef0123456789abcdef") -> str:
     return "DHHC-1:01:" + base64.b64encode(key + zlib.crc32(key).to_bytes(4, "little")).decode()
 
 
-def _setup(client, auth_headers, mock_agent_client, worker_id: str = "worker-01",
-           secret: str | None = None, age_hours: float = 2400) -> str:
+def _create_worker(client, auth_headers) -> str:
+    res = client.post("/workers", json={}, headers=auth_headers)
+    assert res.status_code == 201, res.text
+    return res.json()["worker_id"]
+
+
+def _setup(client, auth_headers, mock_agent_client,
+           secret: str | None = None, age_hours: float = 2400) -> tuple[str, str]:
     mock_agent_client.capabilities = lambda: dict(NVMET_CAPS)
     assert client.post("/agents", json=AGENT_BODY, headers=auth_headers).status_code == 201
-    client.post("/workers", json={"worker_id": worker_id}, headers=auth_headers)
+    worker_id = _create_worker(client, auth_headers)
     assert client.post(f"/workers/{worker_id}/luns/disk", json={
         "type": "master", "os": "ubuntu", "name": "ubuntu-24.04-master",
     }, headers=auth_headers).status_code == 201
@@ -37,7 +43,7 @@ def _setup(client, auth_headers, mock_agent_client, worker_id: str = "worker-01"
     assert client.put(f"/workers/{worker_id}/credential", json={"secret": secret},
                       headers=auth_headers).status_code == 200
     _backdate(worker_id, age_hours)
-    return secret
+    return worker_id, secret
 
 
 def _backdate(worker_id: str, age_hours: float) -> None:
@@ -50,24 +56,24 @@ def _backdate(worker_id: str, age_hours: float) -> None:
     credentials_save(data)
 
 
-def _entry(worker_id: str = "worker-01") -> dict:
+def _entry(worker_id: str) -> dict:
     return credentials_doc()["credentials"][worker_id]
 
 
-def _host(mock_agent_client, worker_id: str = "worker-01") -> dict:
+def _host(mock_agent_client, worker_id: str) -> dict:
     return next(h for h in mock_agent_client.nvme.snapshot["hosts"]
                 if h["hostnqn"].endswith(f":host.{worker_id}"))
 
 
 def test_rotation_replaces_due_secret(client, auth_headers, mock_agent_client):
-    old = _setup(client, auth_headers, mock_agent_client)
+    worker_id, old = _setup(client, auth_headers, mock_agent_client)
     summary = rotate_due_credentials()
     assert summary == {"rotated": 1, "failed": 0, "skipped": 0}
-    entry = _entry()
+    entry = _entry(worker_id)
     assert entry["secret"] != old
     assert entry["secret_hash"] == "sha256:" + hashlib.sha256(entry["secret"].encode()).hexdigest()
     assert entry["rotated_at"] > entry["created_at"]
-    host = _host(mock_agent_client)
+    host = _host(mock_agent_client, worker_id)
     assert host["secret"] == entry["secret"]
     assert host["tls_psk"] == _derive_tls_psk(entry["secret"])
     assert reconcile_credentials_once() == {"targets": 1, "pushed": 0, "skipped": 1, "failed": 0}
@@ -81,16 +87,16 @@ def test_rotation_skips_fresh_secret(client, auth_headers, mock_agent_client):
 
 
 def test_rotation_push_failure_keeps_old_secret(client, auth_headers, mock_agent_client):
-    old = _setup(client, auth_headers, mock_agent_client)
+    worker_id, old = _setup(client, auth_headers, mock_agent_client)
     mock_agent_client.nvme.fail_error = (0, "agent down")
     summary = rotate_due_credentials()
     assert summary == {"rotated": 0, "failed": 1, "skipped": 0}
-    assert _entry()["secret"] == old
+    assert _entry(worker_id)["secret"] == old
     assert '"credential.rotate"' in operations_text()
 
 
 def test_rotation_partial_failure_rolls_back_delivered(client, auth_headers, mock_agent_client, monkeypatch):
-    old = _setup(client, auth_headers, mock_agent_client)
+    worker_id, old = _setup(client, auth_headers, mock_agent_client)
     agent_b = dict(AGENT_BODY, id="b2c3d4e5f601")
     assert client.post("/agents", json=agent_b, headers=auth_headers).status_code == 201
     targets = {"a1b2c3d4e5f6": ["nqn.2026-07.com.test:w1"],
@@ -113,17 +119,17 @@ def test_rotation_partial_failure_rolls_back_delivered(client, auth_headers, moc
     assert len(calls) == 3
     assert calls[0][1] != old and calls[1][1] == calls[0][1]
     assert calls[2][1] == old
-    assert _entry()["secret"] == old
+    assert _entry(worker_id)["secret"] == old
 
 
 def test_rotation_skips_without_nvmet_targets(client, auth_headers, mock_agent_client):
     assert client.post("/agents", json=AGENT_BODY, headers=auth_headers).status_code == 201
-    client.post("/workers", json={"worker_id": "worker-x"}, headers=auth_headers)
-    client.put("/workers/worker-x/credential", json={"secret": make_secret()},
+    worker_id = _create_worker(client, auth_headers)
+    client.put(f"/workers/{worker_id}/credential", json={"secret": make_secret()},
                headers=auth_headers)
-    _backdate("worker-x", 4800)
+    _backdate(worker_id, 4800)
     assert rotate_due_credentials() == {"rotated": 0, "failed": 0, "skipped": 1}
-    entry = _entry("worker-x")
+    entry = _entry(worker_id)
     assert entry["rotated_at"] == entry["created_at"]
 
 
@@ -135,16 +141,16 @@ def test_rotation_disabled_when_period_zero(client, auth_headers, mock_agent_cli
 
 def test_rotation_period_in_hours(client, auth_headers, mock_agent_client, monkeypatch):
     monkeypatch.setenv("KURRENT_CP_CREDENTIAL_ROTATION_HOURS", "2")
-    _setup(client, auth_headers, mock_agent_client, age_hours=1)
+    worker_id, _ = _setup(client, auth_headers, mock_agent_client, age_hours=1)
     assert rotate_due_credentials() == {"rotated": 0, "failed": 0, "skipped": 0}
-    _backdate("worker-01", 3)
+    _backdate(worker_id, 3)
     assert rotate_due_credentials() == {"rotated": 1, "failed": 0, "skipped": 0}
 
 
 def test_rotation_boundary_at_default_period(client, auth_headers, mock_agent_client):
-    _setup(client, auth_headers, mock_agent_client, age_hours=23.5)
+    worker_id, _ = _setup(client, auth_headers, mock_agent_client, age_hours=23.5)
     assert rotate_due_credentials() == {"rotated": 0, "failed": 0, "skipped": 0}
-    _backdate("worker-01", 24.5)
+    _backdate(worker_id, 24.5)
     assert rotate_due_credentials() == {"rotated": 1, "failed": 0, "skipped": 0}
 
 
@@ -154,13 +160,13 @@ def test_rotation_skips_non_nvmet_push_na(client, auth_headers, mock_agent_clien
         "base_nqn": "nqn.2026-07.com.test", "cd": False, "backend": "stgt",
     }
     assert client.post("/agents", json=AGENT_BODY, headers=auth_headers).status_code == 201
-    client.post("/workers", json={"worker_id": "worker-01"}, headers=auth_headers)
-    assert client.post("/workers/worker-01/luns/disk", json={
+    worker_id = _create_worker(client, auth_headers)
+    assert client.post(f"/workers/{worker_id}/luns/disk", json={
         "type": "master", "os": "ubuntu", "name": "ubuntu-24.04-master",
     }, headers=auth_headers).status_code == 201
     old = make_secret()
-    assert client.put("/workers/worker-01/credential", json={"secret": old},
+    assert client.put(f"/workers/{worker_id}/credential", json={"secret": old},
                       headers=auth_headers).status_code == 200
-    _backdate("worker-01", 2400)
+    _backdate(worker_id, 2400)
     assert rotate_due_credentials() == {"rotated": 0, "failed": 0, "skipped": 1}
-    assert _entry()["secret"] == old
+    assert _entry(worker_id)["secret"] == old

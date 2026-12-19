@@ -22,6 +22,7 @@ from ..storage import tx as tx_mod
 from ..storage import workers as workers_repo
 from . import client as agent_client_mod
 from . import registry as agent_registry
+from . import storage_policy
 from .credentials import _derive_tls_psk, _generate_dhhc1, _issue_credential, _secret_hash, _validate_dhhc1
 
 log = logging.getLogger("control-plane")
@@ -515,7 +516,7 @@ def discard_foreign_resource(agent_id: str, kind: str, rid: str, *,
             "resource_id": rid}
 
 
-def topology_view(agent_id: str) -> dict:
+def topology_view(agent_id: str, *, can_write: bool = False) -> dict:
     _ensure_agent(agent_id)
     try:
         refresh_node_state(agent_id)
@@ -620,6 +621,21 @@ def topology_view(agent_id: str) -> dict:
                 "generation": 0, "deleted": False, "state": "foreign",
                 "error": "", "actual": h, "foreign": True, "desired": False,
             })
+    reachable = bool(node.get("reachable"))
+    rows_by_ref = {(row["kind"], row["resource_id"]): storage_policy.resource_refs(
+        rows, row["kind"], row["resource_id"]) for row in rows}
+    for key, items in resources.items():
+        for resource in items:
+            kind = resource.get("kind")
+            rid = resource.get("id")
+            resource.update(storage_policy.project_actions(
+                resource,
+                resources,
+                can_write=can_write,
+                reachable=reachable,
+                refs=rows_by_ref.get((kind, rid), []),
+                protected=bool(resource.get("protected")),
+            ))
     sessions = []
     for s in observed.get("subsystems", []):
         for c in s.get("controllers", []):
@@ -645,6 +661,7 @@ def topology_view(agent_id: str) -> dict:
             "synced": bool(node.get("reachable")) and observed_rev >= desired_rev,
             "executor": executor,
         },
+        "permissions": {"can_write": bool(can_write)},
         "resources": resources,
         "sessions": sessions,
     }
@@ -1028,6 +1045,7 @@ def delete_resource(agent_id: str, kind: str, rid: str, *,
                     trigger: str = "api", record: bool = True) -> dict:
     _ensure_agent(agent_id)
     rid = _canonical_rid(kind, rid)
+    default_port = ""
     if kind == "port":
         default_port = _default_port_id(agent_id)
         if not default_port:
@@ -1040,11 +1058,23 @@ def delete_resource(agent_id: str, kind: str, rid: str, *,
         row = repo.get_resource(agent_id, kind, rid, conn)
         if not row or row["deleted"]:
             raise StorageError(404, f"{kind} not found: {rid}")
-        if not internal:
-            _check_owner(row, None)
         refs = _resource_refs(agent_id, kind, rid, conn)
-        if refs:
-            raise StorageError(409, f"{kind} is referenced by: {', '.join(refs)}")
+        if not internal:
+            decision = storage_policy.project_actions(
+                row, {}, can_write=True, reachable=True, refs=refs,
+                protected=kind == "port" and bool(default_port and rid == default_port),
+            )
+            if "remove" not in decision["allowed_actions"]:
+                reason = decision["blocked_actions"].get("remove")
+                if reason == "system_managed":
+                    raise StorageError(
+                        409, f"resource is system-managed ({row['owner_ref']}); "
+                             "change it through the owning Worker/system-disk workflow")
+                if reason == "referenced":
+                    raise StorageError(409, f"{kind} is referenced by: {', '.join(refs)}")
+                if reason == "protected":
+                    raise StorageError(409, "default data-plane port is protected")
+                raise StorageError(409, f"{kind} cannot be removed: {reason}")
         repo.set_deleted(agent_id, kind, rid, conn)
         repo.bump_desired_revision(agent_id, conn)
         if record:
@@ -1080,9 +1110,17 @@ def update_host_credential(agent_id: str, hostnqn: str, secret: str, *,
         row = repo.get_resource(agent_id, "host", hostnqn, conn)
         if not row or row["deleted"]:
             raise StorageError(404, f"host not found: {hostnqn}")
-        _check_owner(row, None)
-        if row["spec"].get("credential_source", "local") != "local":
-            raise StorageError(409, "worker-owned host credentials are managed by the Worker workflow")
+        decision = storage_policy.project_actions(
+            row, {}, can_write=True, reachable=False, protected=False)
+        if "set_credential" not in decision["allowed_actions"]:
+            reason = decision["blocked_actions"].get("set_credential")
+            if reason == "credential_managed_by_worker":
+                raise StorageError(409, "worker-owned host credentials are managed by the Worker workflow")
+            if reason == "system_managed":
+                raise StorageError(
+                    409, f"resource is system-managed ({row['owner_ref']}); "
+                         "change it through the owning Worker/system-disk workflow")
+            raise StorageError(409, f"host credential cannot be changed: {reason}")
         cred = repo.upsert_host_credential(agent_id, hostnqn, secret, conn=conn)
         repo.bump_desired_revision(agent_id, conn)
         _record("storage.resource.credential.host", "pending", operation_id=opid,
@@ -1098,31 +1136,25 @@ def update_host_credential(agent_id: str, hostnqn: str, secret: str, *,
             "error": result.get("error", ""), "steps": result.get("steps", [])}
 
 
+def generate_host_credential(agent_id: str, hostnqn: str, *,
+                             operation_id: str | None = None,
+                             trigger: str = "api") -> dict:
+    """由控制面生成新的本地 host DHHC-1 密钥并走统一写入/推送/审计路径。"""
+    return update_host_credential(agent_id, hostnqn, _generate_dhhc1(),
+                                  operation_id=operation_id, trigger=trigger)
+
+
 def _resource_refs(agent_id: str, kind: str, rid: str, conn) -> list[str]:
-    rows = repo.list_resources(agent_id, conn=conn)
-    active = [r for r in rows if not r["deleted"] and not (
-        r["kind"] == kind and r["resource_id"] == rid)]
-    refs: list[str] = []
-    if kind == "volume":
-        refs = [f"namespace {r['resource_id']}" for r in active
-                if r["kind"] == "namespace" and r["spec"].get("volume") == rid]
-    elif kind == "subsystem":
-        refs = [f"{r['kind']} {r['resource_id']}" for r in active
-                if r["kind"] in ("namespace", "grant", "port_link")
-                and r["spec"].get("nqn") == rid]
-    elif kind == "port":
-        refs = [f"port_link {r['resource_id']}" for r in active
-                if r["kind"] == "port_link" and r["spec"].get("port_id") == rid]
-    elif kind == "host":
-        refs = [f"grant {r['resource_id']}" for r in active
-                if r["kind"] == "grant" and r["spec"].get("hostnqn") == rid]
-    return refs
+    return storage_policy.resource_refs(repo.list_resources(agent_id, conn=conn), kind, rid)
 
 
 def kick_subsystem(agent_id: str, nqn: str, *, operation_id: str | None = None,
                    trigger: str = "api") -> dict:
     agent = _ensure_agent(agent_id)
     nqn = _nqn(nqn, "subsystem nqn")
+    node = repo.get_node_state(agent_id) or {}
+    if not node.get("reachable"):
+        raise StorageError(409, "node is unreachable; refresh node state before kicking")
     opid = operation_id or new_operation_id()
     _record("storage.action.kick", "pending", operation_id=opid, agent_id=agent_id,
             resource_kind="subsystem", resource_id=nqn, trigger=trigger)

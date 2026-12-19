@@ -35,6 +35,8 @@ DEFAULT_SESSION_KEY_FILE = "/app/state/session.key"        # 会话签名密钥�
 DEFAULT_DB_FILE = "/app/state/kurrent.db"                  # 控制面状态库（台账/会话；0600）
 DEFAULT_AUDIT_DB_FILE = "/app/state/audit.db"             # 认证审计独立库（0600；不与业务台账争写锁）
 DEFAULT_CA_MASTER_KEY_FILE = "/run/secrets/ca-master.key"  # CA 私钥加密主密钥（状态根之外，只读挂载）
+DEFAULT_BOOT_PROBE_BASE = "https://kurrent-nginx:443"  # 引导链检查探测内部控制面 nginx（仅 HEAD /tftp/）
+BOOT_PROBE_TIMEOUT_SECONDS = 2.0
 
 # ── 协议契约/安全边界（代码层常量，不收敛 yml）──
 # 注册窗口 TTL 下限（分钟）：窗口只在部署期短开，不可配置为永久
@@ -79,6 +81,8 @@ _PATH_FIELDS = {
 _STR_FIELDS = {
     "control_plane_component": "DEFAULT_CONTROL_PLANE_COMPONENT",
     "admin_cn": "ADMIN_CN",
+    "boot_probe_base": "DEFAULT_BOOT_PROBE_BASE",
+    "boot_probe_timeout": "BOOT_PROBE_TIMEOUT_SECONDS",
 }
 _SPEC_FIELDS = {
     "default_arch": ("boot", "default_arch"),

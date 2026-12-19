@@ -69,9 +69,13 @@ def register(client, auth_headers, fake_agents, agent_id, spec: AgentSpec):
     return res.json()
 
 
-def make_workers(client, auth_headers, ids):
-    for wid in ids:
-        assert client.post("/workers", json={"worker_id": wid}, headers=auth_headers).status_code == 201
+def make_workers(client, auth_headers, count):
+    ids = []
+    for _ in range(count):
+        res = client.post("/workers", json={}, headers=auth_headers)
+        assert res.status_code == 201, res.text
+        ids.append(res.json()["worker_id"])
+    return ids
 
 
 def batch(client, auth_headers, **body):
@@ -85,9 +89,9 @@ class TestAutoPlacement:
         """最少盘优先：a1b2c3d4e5f6 已有 2 块、b2c3d4e5f601 空 → 3 个 Worker 落成 b2c3d4e5f601, b2c3d4e5f601, a1b2c3d4e5f6。"""
         register(client, auth_headers, fake_agents, "a1b2c3d4e5f6", AgentSpec(luns=2))
         register(client, auth_headers, fake_agents, "b2c3d4e5f601", AgentSpec(luns=0))
-        make_workers(client, auth_headers, ["w-01", "w-02", "w-03"])
+        workers = make_workers(client, auth_headers, 3)
 
-        res = batch(client, auth_headers, workers=["w-01", "w-02", "w-03"])
+        res = batch(client, auth_headers, workers=workers)
         assert res.status_code == 200, res.text
         placed = [item["agent"] for item in res.json()["succeeded"]]
         assert placed == ["b2c3d4e5f601", "b2c3d4e5f601", "a1b2c3d4e5f6"]
@@ -96,9 +100,9 @@ class TestAutoPlacement:
         """candidates 只让 b2c3d4e5f601 参与 → 全部落 b2c3d4e5f601（未列入的节点连探测都跳过）。"""
         register(client, auth_headers, fake_agents, "a1b2c3d4e5f6", AgentSpec(luns=0))
         register(client, auth_headers, fake_agents, "b2c3d4e5f601", AgentSpec(luns=0))
-        make_workers(client, auth_headers, ["w-01", "w-02"])
+        workers = make_workers(client, auth_headers, 2)
 
-        res = batch(client, auth_headers, workers=["w-01", "w-02"],
+        res = batch(client, auth_headers, workers=workers,
                     placement={"candidates": ["b2c3d4e5f601"]})
         assert [i["agent"] for i in res.json()["succeeded"]] == ["b2c3d4e5f601", "b2c3d4e5f601"]
         assert fake_agents["calls"]["healthz"] == ["b2c3d4e5f601"]
@@ -107,26 +111,26 @@ class TestAutoPlacement:
         """母盘必须在该节点本地存在（克隆在节点本地完成）→ 缺母盘的节点被排除并给出原因。"""
         register(client, auth_headers, fake_agents, "a1b2c3d4e5f6", AgentSpec(masters=[MASTER]))
         register(client, auth_headers, fake_agents, "b2c3d4e5f601", AgentSpec(masters=["other_tpl_.img"]))
-        make_workers(client, auth_headers, ["w-01", "w-02"])
+        workers = make_workers(client, auth_headers, 2)
 
-        res = batch(client, auth_headers, workers=["w-01", "w-02"])
+        res = batch(client, auth_headers, workers=workers)
         body = res.json()
         assert [i["agent"] for i in body["succeeded"]] == ["a1b2c3d4e5f6", "a1b2c3d4e5f6"]
 
     def test_empty_disk_type_ignores_master_check(self, client, auth_headers, fake_agents):
         """空白盘不需要母盘 → 缺母盘的节点照样是候选。"""
         register(client, auth_headers, fake_agents, "a1b2c3d4e5f6", AgentSpec(masters=[]))
-        make_workers(client, auth_headers, ["w-01"])
+        [worker_id] = make_workers(client, auth_headers, 1)
 
-        res = batch(client, auth_headers, type="empty", size="40G", name=None, workers=["w-01"])
+        res = batch(client, auth_headers, type="empty", size="40G", name=None, workers=[worker_id])
         assert res.status_code == 200, res.text
         assert [i["agent"] for i in res.json()["succeeded"]] == ["a1b2c3d4e5f6"]
 
     def test_no_eligible_agent_returns_503_with_reasons(self, client, auth_headers, fake_agents):
         register(client, auth_headers, fake_agents, "a1b2c3d4e5f6", AgentSpec(masters=["other_tpl_.img"]))
-        make_workers(client, auth_headers, ["w-01"])
+        [worker_id] = make_workers(client, auth_headers, 1)
 
-        res = batch(client, auth_headers, workers=["w-01"])
+        res = batch(client, auth_headers, workers=[worker_id])
         assert res.status_code == 503
         detail = res.json()["detail"]
         assert detail["error"] == f"no eligible disk agent has master {MASTER}"
@@ -135,9 +139,9 @@ class TestAutoPlacement:
     def test_excluded_reasons_for_role_and_drain(self, client, auth_headers, fake_agents):
         register(client, auth_headers, fake_agents, "e5f601234567", AgentSpec(disk=False, cd=True))
         register(client, auth_headers, fake_agents, "f60123456789", AgentSpec(enabled=False))
-        make_workers(client, auth_headers, ["w-01"])
+        [worker_id] = make_workers(client, auth_headers, 1)
 
-        res = batch(client, auth_headers, workers=["w-01"])
+        res = batch(client, auth_headers, workers=[worker_id])
         assert res.status_code == 503
         reasons = {e["agent"]: e["reason"] for e in res.json()["detail"]["excluded"]}
         assert reasons["e5f601234567"] == "not a disk-role agent"
@@ -148,9 +152,9 @@ class TestAutoPlacement:
         register(client, auth_headers, fake_agents, "a1b2c3d4e5f6", AgentSpec(
             health={"status": "ok", "backend": "nvmet", "backend_ready": False,
                     "backend_detail": "configfs not mounted"}))
-        make_workers(client, auth_headers, ["w-01"])
+        [worker_id] = make_workers(client, auth_headers, 1)
 
-        res = batch(client, auth_headers, workers=["w-01"])
+        res = batch(client, auth_headers, workers=[worker_id])
         assert res.status_code == 503
         assert res.json()["detail"]["excluded"][0]["reason"] == \
             "data plane not ready: configfs not mounted"
@@ -158,35 +162,36 @@ class TestAutoPlacement:
 
 class TestPins:
     def test_pin_overrides_auto_placement(self, client, auth_headers, fake_agents):
-        """pin 是显式覆盖：w-02 钉到 b2c3d4e5f601（自动放置本来会给 a1b2c3d4e5f6）。"""
+        """pin 是显式覆盖：第二个 Worker 钉到 b2c3d4e5f601（自动放置本来会给 a1b2c3d4e5f6）。"""
         register(client, auth_headers, fake_agents, "a1b2c3d4e5f6", AgentSpec(luns=0))
         register(client, auth_headers, fake_agents, "b2c3d4e5f601", AgentSpec(luns=0))
-        make_workers(client, auth_headers, ["w-01", "w-02"])
+        w1, w2 = make_workers(client, auth_headers, 2)
 
-        res = batch(client, auth_headers, workers=["w-01", "w-02"],
-                    placement={"pins": {"w-02": "b2c3d4e5f601"}})
+        res = batch(client, auth_headers, workers=[w1, w2],
+                    placement={"pins": {w2: "b2c3d4e5f601"}})
         placed = {i["worker_id"]: i["agent"] for i in res.json()["succeeded"]}
-        assert placed["w-02"] == "b2c3d4e5f601"
-        assert placed["w-01"] == "a1b2c3d4e5f6"
+        assert placed[w2] == "b2c3d4e5f601"
+        assert placed[w1] == "a1b2c3d4e5f6"
 
     def test_pin_outside_candidates_is_still_honoured(self, client, auth_headers, fake_agents):
         """candidates 只约束自动放置；被 pin 的节点即使不在 candidates 内也要可用。"""
         register(client, auth_headers, fake_agents, "a1b2c3d4e5f6", AgentSpec(luns=0))
         register(client, auth_headers, fake_agents, "b2c3d4e5f601", AgentSpec(luns=0))
-        make_workers(client, auth_headers, ["w-01"])
+        [worker_id] = make_workers(client, auth_headers, 1)
 
-        res = batch(client, auth_headers, workers=["w-01"],
-                    placement={"candidates": ["a1b2c3d4e5f6"], "pins": {"w-01": "b2c3d4e5f601"}})
+        res = batch(client, auth_headers, workers=[worker_id],
+                    placement={"candidates": ["a1b2c3d4e5f6"], "pins": {worker_id: "b2c3d4e5f601"}})
         assert [i["agent"] for i in res.json()["succeeded"]] == ["b2c3d4e5f601"]
 
     def test_pin_to_unusable_node_is_503(self, client, auth_headers, fake_agents):
         register(client, auth_headers, fake_agents, "a1b2c3d4e5f6", AgentSpec(luns=0))
         register(client, auth_headers, fake_agents, "b2c3d4e5f601", AgentSpec(enabled=False))
-        make_workers(client, auth_headers, ["w-01"])
+        [worker_id] = make_workers(client, auth_headers, 1)
 
-        res = batch(client, auth_headers, workers=["w-01"], placement={"pins": {"w-01": "b2c3d4e5f601"}})
+        res = batch(client, auth_headers, workers=[worker_id],
+                    placement={"pins": {worker_id: "b2c3d4e5f601"}})
         assert res.status_code == 503
-        assert "pinned agent b2c3d4e5f601 is not usable for w-01" in res.json()["detail"]["error"]
+        assert f"pinned agent b2c3d4e5f601 is not usable for {worker_id}" in res.json()["detail"]["error"]
         assert [e["agent"] for e in res.json()["detail"]["excluded"]] == ["b2c3d4e5f601"]
 
 
@@ -195,9 +200,9 @@ class TestDryRun:
         """预览与执行是同一份实现：dry_run 给出的落点必须与随后执行的结果一致，且预览不落盘。"""
         register(client, auth_headers, fake_agents, "a1b2c3d4e5f6", AgentSpec(luns=1))
         register(client, auth_headers, fake_agents, "b2c3d4e5f601", AgentSpec(luns=0))
-        make_workers(client, auth_headers, ["w-01", "w-02", "w-03"])
+        workers = make_workers(client, auth_headers, 3)
 
-        preview = batch(client, auth_headers, workers=["w-01", "w-02", "w-03"], dry_run=True)
+        preview = batch(client, auth_headers, workers=workers, dry_run=True)
         assert preview.status_code == 200, preview.text
         body = preview.json()
         assert body["dry_run"] is True
@@ -205,53 +210,54 @@ class TestDryRun:
         planned = {row["worker_id"]: row["agent"] for row in body["plan"]}
 
         # 预览不建盘
-        for wid in ("w-01", "w-02", "w-03"):
+        for wid in workers:
             assert client.get(f"/workers/{wid}", headers=auth_headers).json()["disks"] == []
 
-        res = batch(client, auth_headers, workers=["w-01", "w-02", "w-03"])
+        res = batch(client, auth_headers, workers=workers)
         executed = {i["worker_id"]: i["agent"] for i in res.json()["succeeded"]}
         assert executed == planned
 
     def test_dry_run_reports_skip_and_missing(self, client, auth_headers, fake_agents):
         register(client, auth_headers, fake_agents, "a1b2c3d4e5f6", AgentSpec(luns=0))
-        make_workers(client, auth_headers, ["w-01"])
-        client.post("/workers/w-01/luns/disk", json={
+        [worker_id] = make_workers(client, auth_headers, 1)
+        client.post(f"/workers/{worker_id}/luns/disk", json={
             "type": "empty", "os": "ubuntu", "size": "40G", "disk_agent": "a1b2c3d4e5f6",
         }, headers=auth_headers)
 
+        missing = "deadbeef0000"
         res = batch(client, auth_headers, type="empty", size="40G", name=None,
-                    workers=["w-01", "w-gone"], dry_run=True)
+                    workers=[worker_id, missing], dry_run=True)
         assert res.status_code == 200, res.text
         plan = res.json()["plan"]
-        assert (plan[0]["worker_id"], plan[0]["action"]) == ("w-01", "skip")
-        assert (plan[1]["worker_id"], plan[1]["action"]) == ("w-gone", "error")
+        assert (plan[0]["worker_id"], plan[0]["action"]) == (worker_id, "skip")
+        assert (plan[1]["worker_id"], plan[1]["action"]) == (missing, "error")
 
 
 class TestBackwardCompatibility:
     def test_explicit_targets_still_work(self, client, auth_headers, fake_agents):
         """targets 是原有调用方式（WebUI 现在就在用），必须原样可用。"""
         register(client, auth_headers, fake_agents, "a1b2c3d4e5f6", AgentSpec(luns=0))
-        make_workers(client, auth_headers, ["w-01"])
+        [worker_id] = make_workers(client, auth_headers, 1)
 
-        res = batch(client, auth_headers, targets=[{"worker_id": "w-01", "agent": "a1b2c3d4e5f6"}])
+        res = batch(client, auth_headers, targets=[{"worker_id": worker_id, "agent": "a1b2c3d4e5f6"}])
         assert res.status_code == 200, res.text
         assert [i["agent"] for i in res.json()["succeeded"]] == ["a1b2c3d4e5f6"]
 
     def test_targets_bypass_placement(self, client, auth_headers, fake_agents):
         """显式点名不走放置：节点没有母盘也照样提交（由 agent 决定成败）。"""
         register(client, auth_headers, fake_agents, "a1b2c3d4e5f6", AgentSpec(masters=[]))
-        make_workers(client, auth_headers, ["w-01"])
+        [worker_id] = make_workers(client, auth_headers, 1)
 
-        res = batch(client, auth_headers, targets=[{"worker_id": "w-01", "agent": "a1b2c3d4e5f6"}])
+        res = batch(client, auth_headers, targets=[{"worker_id": worker_id, "agent": "a1b2c3d4e5f6"}])
         assert res.status_code == 200, res.text
         assert len(res.json()["succeeded"]) == 1
 
     def test_targets_and_workers_are_mutually_exclusive(self, client, auth_headers, fake_agents):
         register(client, auth_headers, fake_agents, "a1b2c3d4e5f6", AgentSpec(luns=0))
-        make_workers(client, auth_headers, ["w-01"])
+        [worker_id] = make_workers(client, auth_headers, 1)
 
-        res = batch(client, auth_headers, workers=["w-01"],
-                    targets=[{"worker_id": "w-01", "agent": "a1b2c3d4e5f6"}])
+        res = batch(client, auth_headers, workers=[worker_id],
+                    targets=[{"worker_id": worker_id, "agent": "a1b2c3d4e5f6"}])
         assert res.status_code == 400
         assert "not both" in res.json()["detail"]
 
@@ -263,9 +269,9 @@ class TestBackwardCompatibility:
     def test_agent_probed_once_per_request(self, client, auth_headers, fake_agents):
         """放置已探过的 agent 在执行阶段复用（缓存），不按 Worker 数重复 healthz。"""
         register(client, auth_headers, fake_agents, "a1b2c3d4e5f6", AgentSpec(luns=0))
-        make_workers(client, auth_headers, ["w-01", "w-02", "w-03", "w-04"])
+        workers = make_workers(client, auth_headers, 4)
 
-        res = batch(client, auth_headers, workers=["w-01", "w-02", "w-03", "w-04"])
+        res = batch(client, auth_headers, workers=workers)
         assert len(res.json()["succeeded"]) == 4
         assert fake_agents["calls"]["healthz"] == ["a1b2c3d4e5f6"]
 
@@ -275,9 +281,9 @@ class TestSingleDiskPlacement:
         """单盘不点名节点时同样走放置：缺母盘的节点不会被选中（原先会选中并在 agent 侧失败）。"""
         register(client, auth_headers, fake_agents, "a1b2c3d4e5f6", AgentSpec(masters=["other_tpl_.img"]))
         register(client, auth_headers, fake_agents, "b2c3d4e5f601", AgentSpec(masters=[MASTER]))
-        make_workers(client, auth_headers, ["w-01"])
+        [worker_id] = make_workers(client, auth_headers, 1)
 
-        res = client.post("/workers/w-01/luns/disk", json={
+        res = client.post(f"/workers/{worker_id}/luns/disk", json={
             "type": "master", "os": "ubuntu", "name": MASTER,
         }, headers=auth_headers)
         assert res.status_code == 201, res.text
@@ -285,9 +291,9 @@ class TestSingleDiskPlacement:
 
     def test_auto_pick_without_master_anywhere_is_503(self, client, auth_headers, fake_agents):
         register(client, auth_headers, fake_agents, "a1b2c3d4e5f6", AgentSpec(masters=[]))
-        make_workers(client, auth_headers, ["w-01"])
+        [worker_id] = make_workers(client, auth_headers, 1)
 
-        res = client.post("/workers/w-01/luns/disk", json={
+        res = client.post(f"/workers/{worker_id}/luns/disk", json={
             "type": "master", "os": "ubuntu", "name": MASTER,
         }, headers=auth_headers)
         assert res.status_code == 503
@@ -296,9 +302,9 @@ class TestSingleDiskPlacement:
     def test_explicit_disk_agent_still_wins(self, client, auth_headers, fake_agents):
         """显式 disk_agent 不走放置（保持原语义：点名即用，不做母盘存在性预检）。"""
         register(client, auth_headers, fake_agents, "a1b2c3d4e5f6", AgentSpec(luns=0))
-        make_workers(client, auth_headers, ["w-01"])
+        [worker_id] = make_workers(client, auth_headers, 1)
 
-        res = client.post("/workers/w-01/luns/disk", json={
+        res = client.post(f"/workers/{worker_id}/luns/disk", json={
             "type": "master", "os": "ubuntu", "name": "master-not-listed",
             "disk_agent": "a1b2c3d4e5f6",
         }, headers=auth_headers)
@@ -311,18 +317,18 @@ class TestBaseNqnValidation:
         register(client, auth_headers, fake_agents, "a1b2c3d4e5f6",
                  AgentSpec(caps={"base_nqn": "nqn.2026-07.com.test:injected",
                                  "cd": False, "backend": "stgt"}))
-        make_workers(client, auth_headers, ["w-01"])
-        res = batch(client, auth_headers, workers=["w-01"])
+        [worker_id] = make_workers(client, auth_headers, 1)
+        res = batch(client, auth_headers, workers=[worker_id])
         assert res.status_code == 503
         assert "invalid base_nqn" in res.text
-        assert client.get("/workers/w-01", headers=auth_headers).json()["disks"] == []
+        assert client.get(f"/workers/{worker_id}", headers=auth_headers).json()["disks"] == []
 
     def test_invalid_base_nqn_rejected_for_explicit_agent(self, client, auth_headers, fake_agents):
         register(client, auth_headers, fake_agents, "a1b2c3d4e5f6",
                  AgentSpec(caps={"base_nqn": "evil", "cd": False, "backend": "stgt"}))
-        make_workers(client, auth_headers, ["w-01"])
-        res = batch(client, auth_headers, targets=[{"worker_id": "w-01", "agent": "a1b2c3d4e5f6"}])
+        [worker_id] = make_workers(client, auth_headers, 1)
+        res = batch(client, auth_headers, targets=[{"worker_id": worker_id, "agent": "a1b2c3d4e5f6"}])
         body = res.json()
         assert body["succeeded"] == []
         assert "invalid base_nqn" in str(body["failed"])
-        assert client.get("/workers/w-01", headers=auth_headers).json()["disks"] == []
+        assert client.get(f"/workers/{worker_id}", headers=auth_headers).json()["disks"] == []

@@ -76,7 +76,7 @@ def test_inventory_reports_uefi_firmware_chain_and_menu(tmp_path):
 
     assert {item["file"] for item in data["stage2"]} == {"boot.ipxe", "boot.ipxe.cfg", "menu.ipxe"}
     assert all(item["status"] == "ok" for item in data["stage2"])
-    assert data["menu"] == {"status": "ok", "items": 2}
+    assert data["menu"] == {"status": "ok", "items": 2, "options": [{"value": v, "label": v} for v in ("config", "shell", "reboot", "exit")]}
 
 
 def test_inventory_reports_all_first_hop_firmware(tmp_path):
@@ -139,7 +139,7 @@ def test_menu_unavailable_without_menu_file(tmp_path):
     (tftp / "menu.ipxe").unlink()
 
     data = boot_assets.inventory(conf, tftp)
-    assert data["menu"] == {"status": "unavailable", "items": 0}
+    assert data["menu"] == {"status": "unavailable", "items": 0, "options": [{"value": v, "label": v} for v in ("config", "shell", "reboot", "exit")]}
     assert {item["file"]: item["status"] for item in data["stage2"]}["menu.ipxe"] == "missing"
 
 
@@ -164,7 +164,7 @@ def test_escaping_paths_are_rejected_and_never_read(tmp_path):
     assert data["firmware"][0]["status"] == "rejected"
     chain = {item["file"]: item["status"] for item in data["stage2"]}
     assert chain == {"boot.ipxe": "ok", "../outside.cfg": "rejected"}
-    assert data["menu"] == {"status": "unavailable", "items": 0}
+    assert data["menu"] == {"status": "unavailable", "items": 0, "options": [{"value": v, "label": v} for v in ("config", "shell", "reboot", "exit")]}
 
 
 def test_config_url_outside_tftp_is_not_read(tmp_path):
@@ -176,7 +176,7 @@ def test_config_url_outside_tftp_is_not_read(tmp_path):
 
     data = boot_assets.inventory(conf, tftp)
     assert {item["file"] for item in data["stage2"]} == {"boot.ipxe"}
-    assert data["menu"] == {"status": "unavailable", "items": 0}
+    assert data["menu"] == {"status": "unavailable", "items": 0, "options": [{"value": v, "label": v} for v in ("config", "shell", "reboot", "exit")]}
 
 
 def test_repo_boot_chain_keeps_tftp_to_pointer():

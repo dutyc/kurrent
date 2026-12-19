@@ -12,12 +12,40 @@ from ..storage.tx import tx
 from ..storage import workers as workers_repo
 from ..auth.principal import PrincipalRouter
 
-from .credentials import _credential_meta, _credential_push_view, _next_generation, _push_credentials, _secret_hash, _validate_dhhc1
+from .credentials import _credential_meta, _credential_push_view, _generate_dhhc1, _next_generation, _push_credentials, _secret_hash, _validate_dhhc1
 
 router = PrincipalRouter(
     dependencies=[Depends(authenticate), Depends(authorize_request)],
     principal={"human", "automation"},
 )
+
+
+def _write_worker_credential(worker_id: str, worker_record: dict, secret: str,
+                             request: Request, *, audit_op: str) -> dict:
+    now = now_iso()
+    client_ip = client_host(request)
+    entry = credentials_repo.get(worker_id)
+    if entry and entry.get("secret") == secret:
+        record(audit_op, "ok", worker_id=worker_id, changed=False, client=client_ip)
+        _push_credentials(worker_id, secret=secret)
+        return {**_credential_meta(entry),
+                "push": _credential_push_view(worker_id, worker_record, desired=secret)}
+    with tx() as conn:
+        current = credentials_repo.get(worker_id, conn) or {}
+        entry = {
+            "worker_id": worker_id,
+            "secret": secret,
+            "secret_hash": _secret_hash(secret),
+            "created_at": current.get("created_at", now),
+            "updated_at": now,
+            "rotated_at": None,
+            "generation": credentials_repo.generation(worker_id, conn) or 0,
+        }
+        credentials_repo.upsert(worker_id, entry, conn)
+    record(audit_op, "ok", worker_id=worker_id, changed=True, client=client_ip)
+    _push_credentials(worker_id, secret=secret)
+    return {**_credential_meta(entry),
+            "push": _credential_push_view(worker_id, worker_record, desired=secret)}
 
 
 @router.put("/workers/{worker_id}/credential")
@@ -34,33 +62,18 @@ def set_worker_credential(worker_id: str, req: CredentialRequest, request: Reque
         _validate_dhhc1(secret)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    now = now_iso()
-    client_ip = client_host(request)
-    entry = credentials_repo.get(worker_id)
-    if entry and entry.get("secret") == secret:
-        record("credential.set", "ok", worker_id=worker_id, changed=False, client=client_ip)
-        # 幂等重放也触发推送：上次推送失败（agent 不在线/中途失败）时，
-        # 重放同值密钥可补推；agent 侧 set_host 幂等，重复推送无害。
-        _push_credentials(worker_id, secret=secret)
-        return {**_credential_meta(entry),
-                "push": _credential_push_view(worker_id, worker_record, desired=secret)}
-    with tx() as conn:
-        current = credentials_repo.get(worker_id, conn) or {}
-        entry = {
-            "worker_id": worker_id,
-            "secret": secret,
-            "secret_hash": _secret_hash(secret),
-            "created_at": current.get("created_at", now),
-            "updated_at": now,
-            "rotated_at": None,
-            "generation": credentials_repo.generation(worker_id, conn) or 0,
-        }
-        credentials_repo.upsert(worker_id, entry, conn)
-    record("credential.set", "ok", worker_id=worker_id, changed=True, client=client_ip)
-    _push_credentials(worker_id, secret=secret)
-    return {**_credential_meta(entry),
-            "push": _credential_push_view(worker_id, worker_record, desired=secret)}
+    return _write_worker_credential(worker_id, worker_record, secret, request, audit_op="credential.set")
 
+
+@router.post("/workers/{worker_id}/credential/generate")
+def generate_worker_credential(worker_id: str, request: Request):
+    """由控制面生成并设置新的 DHHC-1 密钥；响应只含元数据与推送投影，不返回明文。"""
+    worker_id = canonical_id(worker_id)
+    worker_record = workers_repo.get(worker_id)
+    if worker_record is None:
+        raise HTTPException(404, f"worker not found: {worker_id}")
+    secret = _generate_dhhc1()
+    return _write_worker_credential(worker_id, worker_record, secret, request, audit_op="credential.generate")
 
 @router.get("/workers/{worker_id}/credential")
 def get_worker_credential(worker_id: str, request: Request):

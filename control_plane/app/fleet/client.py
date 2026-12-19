@@ -18,20 +18,34 @@ def _check_crl(path: Path) -> None:
     try:
         crls = load_pem_crls(path.read_bytes())
     except (OSError, ValueError) as exc:
-        raise AgentAPIError("-", 503, f"nodes CRL unavailable: {path}") from exc
+        raise AgentAPIError("-", 503, f"nodes CRL unavailable: {path}",
+                            code="agent_config_error") from exc
     if not crls:
-        raise AgentAPIError("-", 503, f"nodes CRL bundle is empty: {path}")
+        raise AgentAPIError("-", 503, f"nodes CRL bundle is empty: {path}",
+                            code="agent_config_error")
     now = _dt.datetime.now(_dt.timezone.utc)
     if any(crl.next_update_utc <= now for crl in crls):
-        raise AgentAPIError("-", 503, f"nodes CRL expired: {path}")
+        raise AgentAPIError("-", 503, f"nodes CRL expired: {path}",
+                            code="agent_config_error")
 
 
 class AgentAPIError(Exception):
-    def __init__(self, agent_id: str, status_code: int, detail: str):
+    def __init__(self, agent_id: str, status_code: int, detail: str, *,
+                 code: str = "agent_error", params: dict[str, Any] | None = None):
         super().__init__(detail)
         self.agent_id = agent_id
         self.status_code = status_code
         self.detail = detail
+        self.code = code
+        self.params = params or {}
+
+
+def agent_error_detail(exc: AgentAPIError, *, agent: str | None = None) -> dict[str, Any]:
+    """控制面统一 Agent 错误 envelope：保留人类 message，附稳定 code/params。"""
+    detail: dict[str, Any] = {"agent": agent or exc.agent_id, "error": exc.detail, "code": exc.code}
+    if exc.params:
+        detail["params"] = exc.params
+    return detail
 
 
 class _AgentHTTPSConnection(http.client.HTTPSConnection):
@@ -53,13 +67,14 @@ class _AgentHTTPSConnection(http.client.HTTPSConnection):
         peer = self.sock.getpeercert() if self.sock else None
         if not peer:
             self.close()
-            raise AgentAPIError(self.agent_id, 503, "agent TLS session missing")
+            raise AgentAPIError(self.agent_id, 503, "agent TLS session missing",
+                                code="agent_tls_error")
         cn = next((value for rdn in peer.get("subject", ())
                    for key, value in rdn if key == "commonName"), "")
         problem = _agent_cn_error(cn, self.expected_cn)
         if problem:
             self.close()
-            raise AgentAPIError(self.agent_id, 502, problem)
+            raise AgentAPIError(self.agent_id, 502, problem, code="agent_identity_mismatch")
 
 
 def _agent_cn_error(cn: str, expected_cn: str | None) -> str | None:
@@ -139,7 +154,8 @@ class AgentClient:
         payload = self._request("GET", path)
         if not isinstance(payload, dict):
             raise AgentAPIError(self.agent.id, 502,
-                                f"agent {label} response must be a JSON object")
+                                f"agent {label} response must be a JSON object",
+                                code="agent_invalid_response")
         return payload
 
     def healthz(self) -> dict[str, Any]:
@@ -212,13 +228,15 @@ class AgentClient:
     def _request(self, method: str, path: str, **kwargs: Any) -> Any:
         if not (self.ca_cert.exists() and self.client_cert.exists() and self.client_key.exists()):
             raise AgentAPIError(self.agent.id, 503,
-                                f"control plane client cert missing: {self.client_cert.parent}")
+                                f"control plane client cert missing: {self.client_cert.parent}",
+                                code="agent_config_error")
         if self._tls_context is None:
             self._tls_context = self._mtls_context()
         url = urlsplit(f"{self.agent.base_url.rstrip('/')}{path}")
         if url.scheme != "https" or not url.hostname:
             raise AgentAPIError(self.agent.id, 503,
-                                f"agent base_url must be https: {self.agent.base_url}")
+                                f"agent base_url must be https: {self.agent.base_url}",
+                                code="agent_config_error")
         target = url.path + (f"?{url.query}" if url.query else "")
         headers = {**kwargs.pop("headers", {})}
         data = None
@@ -240,19 +258,28 @@ class AgentClient:
             raw = response.read()
         except AgentAPIError:
             raise
-        except (OSError, ssl.SSLError, http.client.HTTPException) as exc:
-            raise AgentAPIError(self.agent.id, 503, f"agent request failed: {exc}") from exc
+        except TimeoutError as exc:
+            raise AgentAPIError(self.agent.id, 503, f"agent request failed: {exc}",
+                                code="agent_timeout") from exc
+        except ssl.SSLError as exc:
+            raise AgentAPIError(self.agent.id, 503, f"agent request failed: {exc}",
+                                code="agent_tls_error") from exc
+        except (OSError, http.client.HTTPException) as exc:
+            raise AgentAPIError(self.agent.id, 503, f"agent request failed: {exc}",
+                                code="agent_unreachable") from exc
         finally:
             conn.close()
         if response.status >= 400:
-            raise AgentAPIError(self.agent.id, response.status, _response_detail(raw))
+            raise AgentAPIError(self.agent.id, response.status, _response_detail(raw),
+                                code="agent_http_error", params={"status": response.status})
         if not raw:
             return None
         try:
             return json.loads(raw)
         except ValueError as exc:
             raise AgentAPIError(self.agent.id, 502,
-                                f"agent returned invalid JSON: {exc}") from exc
+                                f"agent returned invalid JSON: {exc}",
+                                code="agent_invalid_response") from exc
 
 def _response_detail(raw: bytes) -> str:
     try:

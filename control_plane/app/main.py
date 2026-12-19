@@ -17,6 +17,7 @@ from . import pki
 from .admin import routes_config as config_status
 from .admin import routes_operations as operations
 from .admin import routes_settings as settings
+from .admin import routes_status as status
 from .auth import (audit, bootstrap_exchange, cert_bootstrap, users)
 from .auth import middleware
 from .auth import routes_session as session
@@ -26,6 +27,7 @@ from .boot import conf
 from .boot import nginx_reload
 from .boot import routes
 from .boot import routes_assets
+from .boot import routes_checks
 from .boot.dnsmasq import DnsmasqHosts
 from .core import (config, maintenance, runtime_status, utils)
 from .storage import audit as audit_store
@@ -78,6 +80,7 @@ middleware.install(app)
 # boot 域最先挂载：/devices/report、/devices/challenge 必须先于 devices 域 /devices/{mac} 匹配
 app.include_router(routes.router)
 app.include_router(routes_assets.router)
+app.include_router(routes_checks.router)
 app.include_router(devices.router)
 app.include_router(settings.router)
 app.include_router(agents.router)
@@ -86,6 +89,7 @@ app.include_router(worker_disks.router)
 app.include_router(credentials_routes.router)
 app.include_router(storage_resources_routes.router)
 app.include_router(operations.router)
+app.include_router(status.router)
 app.include_router(tokens.router)
 app.include_router(certs.router)
 app.include_router(session.router)

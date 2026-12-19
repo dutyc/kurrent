@@ -16,6 +16,7 @@ from ..storage.tx import tx
 from ..storage import devices as devices_repo
 from ..storage import workers as workers_repo
 from ..core.utils import canonical_mac, clean_str, client_host, now_iso
+from .bind_rules import BindError, bind_preconditions, bind_problem_item, device_bound_to_worker, duplicate_problem, invalid_mac_problem
 
 log = logging.getLogger("control-plane")
 
@@ -111,7 +112,7 @@ def update_device_mac(mac: str, req: UpdateDeviceMacRequest, request: Request):
         if dev.get("state") == "bound" and dev.get("bound_worker_id"):
             worker = workers_repo.get(dev["bound_worker_id"], conn)
             if worker:
-                hostname = str(worker["hostname"])
+                hostname = str(worker.get("hostname") or "")
         moved = copy.deepcopy(dev)
         moved["mac"] = new_mac
         devices_repo.upsert(moved, conn)
@@ -252,38 +253,18 @@ def batch_bind_preview(req: BatchBindRequest):
             try:
                 mac = canonical_mac(raw_mac)
             except HTTPException:
-                not_found.append({"mac": raw_mac, "worker_id": worker_id, "reason": "invalid mac"})
+                problem = invalid_mac_problem(raw_mac)
+                not_found.append(bind_problem_item(problem, mac=raw_mac, worker_id=worker_id))
                 continue
             if mac in seen:
-                conflicts.append({"mac": mac, "worker_id": worker_id, "reason": "duplicate in manifest"})
+                conflicts.append(bind_problem_item(duplicate_problem(mac, worker_id), mac=mac, worker_id=worker_id))
                 continue
             seen.add(mac)
             dev = devs.get(mac)
-            if not dev:
-                not_found.append({"mac": mac, "worker_id": worker_id, "reason": "device not in pool"})
-                continue
-            if dev.get("state") == "revoked":
-                not_found.append({"mac": mac, "worker_id": worker_id, "reason": "device revoked"})
-                continue
-            if dev.get("state") == "bound":
-                conflicts.append({"mac": mac, "worker_id": worker_id,
-                                  "reason": f"device already bound to {dev.get('bound_worker_id')}"})
-                continue
-            if not (dev.get("identity") or {}).get("ak_public"):
-                conflicts.append({"mac": mac, "worker_id": worker_id,
-                                  "reason": "device has no TPM identity; boot once to claim it before binding"})
-                continue
-            if not (dev.get("identity") or {}).get("tpm_fingerprint"):
-                conflicts.append({"mac": mac, "worker_id": worker_id,
-                                  "reason": "device has no pinned TPM fingerprint; boot once during enrollment window"})
-                continue
-            if worker_id not in workers:
-                conflicts.append({"mac": mac, "worker_id": worker_id, "reason": f"worker not found: {worker_id}"})
-                continue
-            bound = _device_bound_to_worker(devs, worker_id)
-            if bound:
-                conflicts.append({"mac": mac, "worker_id": worker_id,
-                                  "reason": f"worker already bound to {bound}"})
+            problem = bind_preconditions(mac, worker_id, dev, workers, devs, context="preview")
+            if problem:
+                target = not_found if problem.bucket == "not_found" else conflicts
+                target.append(bind_problem_item(problem, mac=mac, worker_id=worker_id))
                 continue
             mismatch = _fingerprint_mismatch(dev, pair)
             matched.append({
@@ -320,25 +301,31 @@ def batch_bind(req: BatchBindRequest, request: Request):
         try:
             mac = canonical_mac(raw_mac)
         except HTTPException:
-            failed.append({"mac": raw_mac, "worker_id": worker_id, "reason": "invalid mac"})
+            failed.append(bind_problem_item(invalid_mac_problem(raw_mac), mac=raw_mac, worker_id=worker_id))
             continue
         if mac in seen:
-            skipped.append({"mac": mac, "worker_id": worker_id, "reason": "duplicate in manifest"})
+            skipped.append(bind_problem_item(duplicate_problem(mac, worker_id), mac=mac, worker_id=worker_id))
             continue
         seen.add(mac)
         # 幂等预检：已绑定目标 worker → skipped
         devs = devices_repo.load()
         dev = devs.get(mac)
         if dev and dev.get("state") == "bound" and dev.get("bound_worker_id") == worker_id:
-            skipped.append({"mac": mac, "worker_id": worker_id, "reason": "already bound"})
+            item = {"mac": mac, "worker_id": worker_id, "reason": "already bound", "code": "already_bound"}
+            skipped.append(item)
             continue
         try:
             _bind_device(mac, worker_id, force=False)
         except HTTPException as exc:
+            code = getattr(exc, "code", "bind_failed")
+            params = getattr(exc, "params", None) or {}
+            item = {"mac": mac, "worker_id": worker_id, "reason": str(exc.detail), "code": code}
+            if params:
+                item["params"] = params
             if exc.status_code == 404:
-                failed.append({"mac": mac, "worker_id": worker_id, "reason": str(exc.detail)})
+                failed.append(item)
             else:
-                skipped.append({"mac": mac, "worker_id": worker_id, "reason": str(exc.detail)})
+                skipped.append(item)
             continue
         item: dict[str, Any] = {"mac": mac, "worker_id": worker_id}
         dev = devices_repo.get(mac)
@@ -460,7 +447,7 @@ def set_device_boot_firmware(mac: str, req: SetDeviceBootFirmwareRequest, reques
             worker = workers_repo.get(worker_id, conn)
             if not worker:
                 raise HTTPException(409, f"device bound to unknown worker: {mac} (worker={worker_id})")
-            hostname = str(worker["hostname"])
+            hostname = str(worker.get("hostname") or "")
         previous = dev.get("boot_firmware", "snponly")
         dev["boot_firmware"] = req.boot_firmware
         devices_repo.upsert(dev, conn)
@@ -495,32 +482,27 @@ def _bind_device(mac: str, worker_id: str, force: bool) -> dict[str, Any]:
     with tx() as conn:
         workers = workers_repo.load(conn)
         record_ = workers.get(worker_id)
-        if not record_:
-            raise HTTPException(404, f"worker not found: {worker_id}")
-        hostname = str(record_["hostname"])
         devs = devices_repo.load(conn)
         dev = devs.get(mac)
-        if not dev:
-            raise HTTPException(404, f"device not found: {mac}")
-        if dev.get("state") == "revoked":
-            raise HTTPException(409, f"device revoked: {mac}")
-        # 身份前置：绑定即授权（凭据按绑定下发），设备必须先建立 TPM 身份
-        # （窗口期匿名认领只对池中设备开放），否则已绑定盘可被匿名换 AK 冒领
-        if not (dev.get("identity") or {}).get("ak_public"):
-            raise HTTPException(409, f"device has no TPM identity: {mac}; "
-                                     "boot once to claim it before binding")
-        if not (dev.get("identity") or {}).get("tpm_fingerprint"):
-            raise HTTPException(409, f"device has no pinned TPM fingerprint: {mac}; "
-                                     "boot once during enrollment window before binding")
+        problem = bind_preconditions(mac, worker_id, dev, workers, devs, context="bind")
+        if problem:
+            raise BindError(problem.status_code, problem.message, code=problem.code,
+                            params=problem.params)
+        if not record_:
+            raise BindError(404, f"worker not found: {worker_id}", code="worker_not_found",
+                            params={"worker_id": worker_id})
+        hostname = str(record_.get("hostname") or "")
 
         old_worker = dev.get("bound_worker_id") if dev.get("state") == "bound" else None
-        old_device = _device_bound_to_worker(devs, worker_id)
+        old_device = device_bound_to_worker(devs, worker_id)
         if old_worker == worker_id and old_device == mac:
             return {"old_worker_id": old_worker, "old_device_mac": old_device}  # 幂等
         if old_worker and not force:
-            raise HTTPException(409, f"device already bound to {old_worker}: {mac}")
+            raise BindError(409, f"device already bound to {old_worker}: {mac}",
+                            code="device_already_bound", params={"worker_id": old_worker})
         if old_device and not force:
-            raise HTTPException(409, f"worker already bound to {old_device}: {worker_id}")
+            raise BindError(409, f"worker already bound to {old_device}: {worker_id}",
+                            code="worker_already_bound", params={"mac": old_device})
 
         # dnsmasq 预校验（台账与 dhcp 一致性）：非 force 要求双空闲；force 允许旧绑定存在、拒绝第三方占用
         try:
@@ -529,9 +511,12 @@ def _bind_device(mac: str, worker_id: str, force: bool) -> dict[str, Any]:
             else:
                 dnsmasq.ensure_free(mac, hostname)
         except ValueError as exc:
-            raise HTTPException(409, str(exc)) from exc
+            raise BindError(409, str(exc), code="dnsmasq_conflict") from exc
 
         # 1) 新绑定写库（未提交）+ 旧设备回池
+        original_devs = {mac: copy.deepcopy(dev)}
+        if old_device and old_device != mac:
+            original_devs[old_device] = copy.deepcopy(devs[old_device])
         dev["state"] = "bound"
         dev["bound_worker_id"] = worker_id
         devices_repo.upsert(dev, conn)
@@ -542,24 +527,28 @@ def _bind_device(mac: str, worker_id: str, force: bool) -> dict[str, Any]:
             devices_repo.upsert(old_dev, conn)
 
         # 2) dnsmasq：清旧绑定 + 加新绑定（dnsmasq 自己监听 dhcp-hostsfile，无需通知）；
-        #    文件写失败 → 抛错回滚事务，并尽力恢复 dnsmasq 投影
+        #    文件写失败 → 恢复本次已写的设备台账并尽力恢复 dnsmasq 投影
         try:
             if old_worker and old_worker != worker_id:
                 old_hostname = _hostname_of(workers, old_worker)
                 if old_hostname:
                     dnsmasq.remove_hostname(old_hostname)
-            if old_device and old_device != mac:
-                dnsmasq.remove_hostname(hostname)
-            dnsmasq.add_binding(mac, hostname, _boot_tag(dev.get("boot_firmware")))
+            if hostname:
+                if old_device and old_device != mac:
+                    dnsmasq.remove_hostname(hostname)
+                dnsmasq.add_binding(mac, hostname, _boot_tag(dev.get("boot_firmware")))
         except Exception as exc:
+            for original in original_devs.values():
+                devices_repo.upsert(original, conn)
             try:
-                dnsmasq.remove_hostname(hostname)
+                if hostname:
+                    dnsmasq.remove_hostname(hostname)
                 if old_worker and old_worker != worker_id:
                     old_hostname = _hostname_of(workers, old_worker)
                     if old_hostname:
                         dnsmasq.add_binding(mac, old_hostname, _boot_tag(
                             (devs.get(mac) or {}).get("boot_firmware")))
-                if old_device and old_device != mac:
+                if hostname and old_device and old_device != mac:
                     dnsmasq.add_binding(old_device, hostname, _boot_tag(
                         (devs.get(old_device) or {}).get("boot_firmware")))
             except Exception:
@@ -591,29 +580,31 @@ def _check_swap_bindings(
 
 
 def _device_bound_to_worker(devs: dict[str, Any], worker_id: str) -> str | None:
-    """反查绑定到该 worker 的设备 mac（设备台账权威面；devs 为已加载的 devices dict）。"""
-    for mac, dev in devs.items():
-        if dev.get("bound_worker_id") == worker_id:
-            return mac
-    return None
+    """兼容现有调用点的生命周期辅助：委托 bind_rules 的统一反查。"""
+    return device_bound_to_worker(devs, worker_id)
 
 
 def _hostname_of(workers: dict[str, Any], worker_id: str | None) -> str | None:
     if not worker_id:
         return None
     record_ = workers.get(worker_id)
-    return str(record_["hostname"]) if record_ else None
+    if not record_:
+        return None
+    return str(record_.get("hostname") or "") or None
 
 
 def _ensure_device_poolable(mac: str) -> dict[str, Any]:
     """设备池预校验：设备存在、未吊销、未绑定（pooled）→ 返回设备记录；否则 409。"""
     dev = devices_repo.get(mac)
     if not dev:
-        raise HTTPException(409, f"device not in pool, register first: {mac}")
+        raise BindError(409, f"device not in pool, register first: {mac}",
+                        code="device_not_registered", params={"mac": mac})
     if dev.get("state") == "revoked":
-        raise HTTPException(409, f"device revoked: {mac}")
+        raise BindError(409, f"device revoked: {mac}", code="device_revoked", params={"mac": mac})
     if dev.get("state") == "bound":
-        raise HTTPException(409, f"device already bound to {dev.get('bound_worker_id')}: {mac}")
+        worker_id = str(dev.get("bound_worker_id") or "")
+        raise BindError(409, f"device already bound to {worker_id}: {mac}",
+                        code="device_already_bound", params={"worker_id": worker_id})
     return dev
 
 
