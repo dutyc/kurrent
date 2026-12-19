@@ -71,12 +71,56 @@ func TestAgentsNvmeofHostGenerateDoesNotEchoSecret(t *testing.T) {
 		t.Fatalf("API calls = %+v", calls)
 	}
 	body := decodeBody(t, calls[0])
-	secret, _ := body["secret"].(string)
-	if !strings.HasPrefix(secret, "DHHC-1:01:") {
-		t.Fatalf("generated secret missing from request: %v", body)
+	if body["generate_secret"] != true {
+		t.Fatalf("create --generate must ask the control plane to generate: %v", body)
 	}
-	if strings.Contains(stdout, secret) || strings.Contains(stderr, secret) {
-		t.Fatalf("secret echoed in output: stdout=%q stderr=%q", stdout, stderr)
+	if _, ok := body["secret"]; ok {
+		t.Fatalf("create --generate must not send a client secret: %v", body)
+	}
+	if strings.Contains(stdout, "DHHC-1") || strings.Contains(stderr, "DHHC-1") {
+		t.Fatalf("create --generate echoed a secret: stdout=%q stderr=%q", stdout, stderr)
+	}
+}
+
+func TestAgentsNvmeofHostGenerateRejectsWorkerCredentialSource(t *testing.T) {
+	isolateCLI(t)
+	stub := newAPIStub(t, 201, `{"status":"ok"}`)
+	code, _, stderr := captureCLI(t, func() {
+		cmdAgentsNvmeof([]string{"hosts", "create", "a1b2c3d4e5f6",
+			"--hostnqn", "nqn.2026-07.com.test:host.client",
+			"--credential-source", "worker:0a1b2c3d4e5f", "--generate"})
+	})
+	if code != 2 {
+		t.Fatalf("code=%d want 2 (stderr=%s)", code, stderr)
+	}
+	if !strings.Contains(stderr, "--credential-source local") {
+		t.Fatalf("stderr = %q", stderr)
+	}
+	if stub.HitCount() != 0 {
+		t.Fatalf("usage error triggered an API call: %+v", stub.Calls())
+	}
+}
+
+func TestAgentsNvmeofHostSetCredentialGenerateUsesGenerateEndpoint(t *testing.T) {
+	isolateCLI(t)
+	stub := newAPIStub(t, 200, `{"status":"ok","operation_id":"op-5"}`)
+	code, _, stderr := captureCLI(t, func() {
+		cmdAgentsNvmeof([]string{"hosts", "set-credential", "a1b2c3d4e5f6",
+			"nqn.2026-07.com.test:host.client", "--generate"})
+	})
+	if code != 0 {
+		t.Fatalf("code=%d stderr=%s", code, stderr)
+	}
+	calls := stub.Calls()
+	if len(calls) != 1 {
+		t.Fatalf("API calls = %+v", calls)
+	}
+	want := "/agents/a1b2c3d4e5f6/nvmeof/hosts/nqn.2026-07.com.test:host.client/credential/generate"
+	if calls[0].Method != "POST" || calls[0].Path != want {
+		t.Fatalf("want POST %s, got %s %s", want, calls[0].Method, calls[0].Path)
+	}
+	if len(calls[0].Body) != 0 {
+		t.Fatalf("generate request must have no body, got %s", calls[0].Body)
 	}
 }
 

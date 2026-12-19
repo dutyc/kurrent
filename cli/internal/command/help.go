@@ -112,8 +112,8 @@ Commands:
   workers credential show <id> [-o table|json] Show the NVMe-oF authentication key and push status
   workers credential set <id> (--secret-file PATH | --secret-stdin | --generate)
                                               Rotate the authentication key (no plaintext in argv;
-                                              --generate creates a 32-byte key in place without
-                                              printing it)
+                                              --generate asks the control plane to generate and set
+                                              a new key; the API must be reachable)
   workers credential revoke <id>              Revoke the authentication key (the next boot is
                                               refused; failed pushes are retried by reconciliation)
   devices set-mac <old> <new>                 Change a device MAC (NIC replacement): the TPM
@@ -462,7 +462,8 @@ const workersCredentialSetUsage = `Usage: kurrent workers credential set <id> (-
   --secret-file PATH   Read the DHHC-1 key from a file (group/other read
                        permission is rejected)
   --secret-stdin       Read the key from stdin (avoids argv leakage)
-  --generate           Create a 32-byte random key in place without printing it
+  --generate           Ask the control plane to generate and set a new key
+                       (the API must be reachable; no plaintext is printed)
 
   Exactly one source is required.
 `
