@@ -13,8 +13,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: security-${{ github.ref }}
-  cancel-in-progress: true
+  group: security-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   GOVULNCHECK_VERSION: v1.11.0
@@ -201,6 +201,8 @@ jobs:
           check govulncheck-results "${{ steps.govulncheck_gate.outcome }}"
           check npm-audit "${{ steps.npm_audit.outcome }}"
           check trivy-fs "${{ steps.trivy_fs.outcome }}"
+          check osv-scanner "${{ steps.osv.outcome }}"
+          check npm-docs-audit "${{ steps.npm_docs.outcome }}"
           exit "$failed"
 
   images:

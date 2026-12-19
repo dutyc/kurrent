@@ -2,5 +2,6 @@ __pycache__/
 *.pyc
 .pytest_cache/
 .venv/
-state/operations.jsonl
-
+state/
+kurrent.yaml
+config/agents.yml
