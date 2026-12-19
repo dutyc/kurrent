@@ -22,9 +22,11 @@ ARTIFACT_CERT="$2"
 SIGNED="$3"
 BOOT_CA="$4"
 MANIFEST="${5:-$(dirname "$SIGNED")/manifest.json}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 command -v openssl >/dev/null || { echo "ERROR: openssl not found" >&2; exit 1; }
 command -v sbverify >/dev/null || { echo "ERROR: sbverify not found (sbsigntool)" >&2; exit 1; }
+command -v python3 >/dev/null || { echo "ERROR: python3 not found" >&2; exit 1; }
 
 [[ -d "$USB_ROOT" ]] || { echo "ERROR: $USB_ROOT is not a directory" >&2; exit 1; }
 [[ -f "$SIGNED" ]] || { echo "ERROR: signed artifact not found: $SIGNED" >&2; exit 1; }
@@ -34,6 +36,9 @@ command -v sbverify >/dev/null || { echo "ERROR: sbverify not found (sbsigntool)
 
 sbverify --cert "$ARTIFACT_CERT" "$SIGNED" >/dev/null \
   || { echo "ERROR: artifact is not signed by $ARTIFACT_CERT" >&2; exit 1; }
+
+python3 "$SCRIPT_DIR/verify_manifest.py" "$MANIFEST" "$SIGNED" "$BOOT_CA" \
+  || { echo "ERROR: manifest verification failed" >&2; exit 1; }
 
 DEST="$USB_ROOT/kurrent-secureboot"
 mkdir -p "$DEST"
