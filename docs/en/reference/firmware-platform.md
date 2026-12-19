@@ -181,13 +181,16 @@ Keys are never embedded in firmware. Device identity is a TPM 2.0 AK whose priva
 
 ```ipxe
 dhcp || goto failed
-chain --autofree https://<control-plane>/devices/challenge?mac=${net0/mac} || goto failed
+set q-mac ${net0/mac}
+set q-hostname ${hostname}
+chain --autofree https://<control-plane>/devices/challenge?mac=${q-mac:uristring} || goto failed
 isset ${nonce} || goto failed
 quote ${nonce} || goto failed
+set q-nonce ${nonce}
 set sigalg ecdsa-sha256-p256
 iseq ${ak-type} rsa2048 && set sigalg rsassa-pkcs1v15-sha256-2048 ||
 set attestation {"version":2,"ak":{"type":"${ak-type}","public":"${ak-public}"},"signature":{"alg":"${sigalg}","value":"${quote-sig}"},"quote":"${quote}","pcr":{"bank":"sha256","selection":[0,2,4,7]}}
-chain --autofree https://<control-plane>/boot-vars?mac=${net0/mac}&hostname=${hostname}&nonce=${nonce}&attestation=${attestation:uristring} \
+chain --autofree https://<control-plane>/boot-vars?mac=${q-mac:uristring}&hostname=${q-hostname:uristring}&nonce=${q-nonce:uristring}&attestation=${attestation:uristring} \
   || goto failed
 sanboot nvme://<traddr>:<trsvcid>/<nqn>?secret=${nbft-secret}
 :failed

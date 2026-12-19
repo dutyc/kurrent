@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 from pathlib import Path
 
 from control_plane.app.boot import assets as boot_assets
@@ -194,7 +195,8 @@ def test_repo_boot_chain_keeps_tftp_to_pointer():
 
     # 设备身份随引导脚本一起交付：缺任一步都会让设备拿不到凭据
     for token in ("akgen", "akpub", "quote ${nonce}",
-                  "ak_public=${ak-public}", "ak_name=${ak-name}", "sb=${sb}",
+                  "ak_public=${q-ak-public:uristring}", "ak_name=${q-ak-name:uristring}",
+                  "sb=${q-sb:uristring}",
                   "attestation=${attestation:uristring}",
                   '"version":2', '"pcr":{"bank":"sha256","selection":[0,2,4,7]}'):
         assert token in cfg_code, token
@@ -209,7 +211,82 @@ def test_repo_boot_chain_keeps_tftp_to_pointer():
     assert len(reports) == 2
     assert "ak_public=" in reports[0]
     assert "ak_public=" not in reports[1]
-    assert "sb=${sb}" in reports[1]
+    assert "sb=${q-sb:uristring}" in reports[1]
+
+
+def test_repo_boot_chain_stages_typed_settings_before_uri_encoding():
+    """iPXE 的 :uristring 会覆盖原设置类型：非字符串设置须先 set 成字符串再编码。"""
+    root = Path(__file__).resolve().parents[2]
+    cfg = (root / "tftp/boot.ipxe.cfg").read_text(encoding="utf-8")
+    cfg_code = "\n".join(line.split("#", 1)[0] for line in cfg.splitlines())
+
+    snapshots = {
+        "q-mac": "${mac}",
+        "q-net-mac": "${netX/mac}",
+        "q-uuid": "${uuid}",
+        "q-manufacturer": "${manufacturer}",
+        "q-product": "${product}",
+        "q-serial": "${serial}",
+        "q-cpumodel": "${cpumodel}",
+        "q-mem-total": "${mem-total}",
+        "q-mem-type": "${mem-type}",
+        "q-mem-speed": "${mem-speed}",
+        "q-chip": "${netX/chip}",
+        "q-busid": "${netX/busid}",
+        "q-hostname": "${hostname}",
+        "q-sb": "${sb}",
+        "q-ak-public": "${ak-public}",
+        "q-ak-name": "${ak-name}",
+        "q-ak-type": "${ak-type}",
+        "q-ek-public": "${ek-public-fingerprint}",
+        "q-ek-cert": "${ek-cert-fingerprint}",
+        "q-nonce": "${nonce}",
+    }
+    for var, source in snapshots.items():
+        assert f"set {var} {source}" in cfg_code, var
+        assert f"${{{var}:uristring}}" in cfg_code, var
+        assert f"{source[:-1]}:uristring}}" not in cfg_code, source
+
+
+def test_repo_boot_chain_stages_sb_after_akpub():
+    """sb 由 akpub 读取并写入设置，快照必须在 akpub 之后且覆盖两条上报分支。"""
+    root = Path(__file__).resolve().parents[2]
+    cfg = (root / "tftp/boot.ipxe.cfg").read_text(encoding="utf-8")
+    cfg_code = "\n".join(line.split("#", 1)[0] for line in cfg.splitlines())
+
+    assert cfg_code.count("set q-sb ${sb}") == 2
+    akpub = cfg_code.index("akpub || goto report-fingerprint")
+    report = cfg_code.index("devices/report?")
+    no_tpm = cfg_code.index(":report-fingerprint")
+    assert akpub < cfg_code.index("set q-sb ${sb}") < report
+    assert no_tpm < cfg_code.index("set q-sb ${sb}", no_tpm) < cfg_code.index("devices/report?", no_tpm)
+
+
+def test_repo_boot_chain_uri_encodes_all_query_values():
+    root = Path(__file__).resolve().parents[2]
+    cfg = (root / "tftp/boot.ipxe.cfg").read_text(encoding="utf-8")
+    cfg_code = "\n".join(line.split("#", 1)[0] for line in cfg.splitlines())
+
+    query_lines = [line for line in cfg_code.splitlines()
+                   if "chain " in line and "?" in line]
+    assert len(query_lines) == 6
+    prebuilt_fragments = {"ek-report-params"}
+    for line in query_lines:
+        query = line.split("?", 1)[1].split(" ", 1)[0]
+        for name in re.findall(r"\$\{([^}]+)\}", query):
+            if name in prebuilt_fragments:
+                continue
+            assert name.endswith(":uristring"), (line, name)
+
+    fragment_lines = [line for line in cfg_code.splitlines()
+                      if "set ek-report-params" in line]
+    assert len(fragment_lines) == 2
+    for line in fragment_lines:
+        fragment = line.split("set ek-report-params", 1)[1]
+        for name in re.findall(r"\$\{([^}]+)\}", fragment):
+            if name in prebuilt_fragments:
+                continue
+            assert name.endswith(":uristring"), (line, name)
 
 
 def test_boot_assets_endpoint(tmp_path, client, auth_headers, monkeypatch):

@@ -166,9 +166,13 @@ disk=<os_tag> -> menu_default=boot-os, os=<该盘 os>, os-version=<该盘 os_ver
 
 `mac` 和 `hostname` 至少建议传一个。iPXE 端推荐两个都传：
 
-```text
-/boot-vars?mac=${mac}&hostname=${hostname}
+```ipxe
+set q-mac ${mac}
+set q-hostname ${hostname}
+/boot-vars?mac=${q-mac:uristring}&hostname=${q-hostname:uristring}
 ```
+
+查询参数值须经 URL 编码。iPXE 的 `:uristring` 会覆盖设置的原生类型，`mac`、`uuid` 等非字符串设置须先 `set` 为字符串变量再编码。
 
 > **说明：** 规范上 `${mac:hexraw}` 与 `${mac}` 等价（后端统一归一化），但部分真实 iPXE 固件对 `hexraw` 修饰符展开异常（可能为空）。实测必须使用带冒号的 `${mac}`。
 
@@ -266,21 +270,25 @@ curl -s "$BASE_URL/boot-vars?mac=000c29b98b2d&hostname=worker-01&format=json"
 
 ```ipxe
 # 阶段 3：挑战-证明——非秘密 nonce 绑定本次引导
+# 原生设置先 set 为字符串变量，再使用 :uristring 编码查询参数
+set q-mac ${mac}
+set q-hostname ${hostname}
 :challenge
-chain --autofree ${https-url}devices/challenge?mac=${mac} && goto quoted || goto bootvars
+chain --autofree ${https-url}devices/challenge?mac=${q-mac:uristring} && goto quoted || goto bootvars
 
 :quoted
 quote ${nonce} || goto bootvars
+set q-nonce ${nonce}
 set sigalg ecdsa-sha256-p256
 iseq ${ak-type} rsa2048 && set sigalg rsassa-pkcs1v15-sha256-2048 ||
 set attestation {"version":2,"ak":{"type":"${ak-type}","public":"${ak-public}"},"signature":{"alg":"${sigalg}","value":"${quote-sig}"},"quote":"${quote}","pcr":{"bank":"sha256","selection":[0,2,4,7]}}
-chain --autofree ${https-url}boot-vars?mac=${mac}&hostname=${hostname}&nonce=${nonce}&attestation=${attestation:uristring} || goto vars-done
+chain --autofree ${https-url}boot-vars?mac=${q-mac:uristring}&hostname=${q-hostname:uristring}&nonce=${q-nonce:uristring}&attestation=${attestation:uristring} || goto vars-done
 goto vars-done
 
 # 降级路径（challenge 失败：设备未登记 AK，或旧固件）：
 # 证明强制默认开启，无 quote 会被 quote_invalid 拒绝；仅在显式关闭时放行
 :bootvars
-chain --autofree ${https-url}boot-vars?mac=${mac}&hostname=${hostname} || goto vars-done
+chain --autofree ${https-url}boot-vars?mac=${q-mac:uristring}&hostname=${q-hostname:uristring} || goto vars-done
 
 :vars-done
 isset ${iscsi-sep} || set iscsi-sep :::1:
