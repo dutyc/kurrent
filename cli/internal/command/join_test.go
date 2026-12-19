@@ -252,6 +252,134 @@ spec:
     url: https://192.168.1.10
 `
 
+func TestJoinAdoptStateAllowsColocatedControlPlaneState(t *testing.T) {
+	repo, _, storager, _ := newFakeRepo(t)
+	stateRoot := nodeStateRoot(t, storager)
+	controlState := filepath.Join(stateRoot, "control-plane", "state")
+	if err := os.MkdirAll(controlState, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(controlState, "kurrent.db"), []byte("existing"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	legacyState := filepath.Join(storager, "state")
+	legacyBootstrap := filepath.Join(storager, "bootstrap")
+	for _, dir := range []string{legacyState, legacyBootstrap} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(legacyState, "agent.id"),
+		[]byte(nodeAgentID+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacyBootstrap, "agent.token"),
+		[]byte("legacy.token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := joinRun(joinOpts{
+		dir:        storager,
+		configFile: filepath.Join(storager, "kurrent.yaml"),
+		cpURL:      "https://192.168.1.10",
+		token:      "abc123.def456",
+		adoptState: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(controlState, "kurrent.db")); err != nil {
+		t.Fatalf("co-located control-plane state was disturbed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(stateRoot, "storager", "state", "agent.id")); err != nil {
+		t.Fatalf("legacy storage state was not adopted: %v", err)
+	}
+	if _, err := os.Stat(legacyState); !os.IsNotExist(err) {
+		t.Fatalf("legacy state should be removed after adoption: %v", err)
+	}
+	marker := filepath.Join(stateRoot, "storager", ".adopt-state.json")
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("migration marker should be cleared after completion: %v", err)
+	}
+	_ = repo
+}
+
+func TestJoinSkipsCompletedCopyDuringCleanupRetry(t *testing.T) {
+	_, _, storager, _ := newFakeRepo(t)
+	if err := os.WriteFile(filepath.Join(storager, "kurrent.yaml"), []byte(nodeYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeStateID(t, storager, nodeAgentID)
+	opts := joinOpts{
+		dir:        storager,
+		configFile: filepath.Join(storager, "kurrent.yaml"),
+		cpURL:      "https://192.168.1.10",
+		token:      "abc123.def456",
+	}
+	if err := joinRun(opts); err != nil {
+		t.Fatal(err)
+	}
+	stateRoot := nodeStateRoot(t, storager)
+	legacyState := filepath.Join(storager, "state")
+	if err := os.MkdirAll(legacyState, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacyState, "legacy-only.txt"), []byte("stale\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	q, err := deploy.ResolveDeployment(storager, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := deploy.MarkStorageMigration(q); err != nil {
+		t.Fatal(err)
+	}
+	if err := deploy.CommitStorageMigration(q); err != nil {
+		t.Fatal(err)
+	}
+	opts.adoptState = true
+	if err := joinRun(opts); err != nil {
+		t.Fatalf("cleanup retry failed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(stateRoot, "storager", "state", "legacy-only.txt")); !os.IsNotExist(err) {
+		t.Fatalf("completed migration was re-copied during cleanup retry: %v", err)
+	}
+	if _, err := os.Stat(legacyState); !os.IsNotExist(err) {
+		t.Fatalf("legacy storage state should be removed on cleanup retry: %v", err)
+	}
+	if deploy.StorageMigrationCommitted(q) {
+		t.Fatal("storage migration marker should be cleared on cleanup retry")
+	}
+}
+
+func TestJoinClearsStaleStorageMigrationMarker(t *testing.T) {
+	_, _, storager, _ := newFakeRepo(t)
+	if err := os.WriteFile(filepath.Join(storager, "kurrent.yaml"), []byte(nodeYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeStateID(t, storager, nodeAgentID)
+	q, err := deploy.ResolveDeployment(storager, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := deploy.MarkStorageMigration(q); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(nodeStateRoot(t, storager), "storager", ".adopt-state.json")
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("marker fixture missing: %v", err)
+	}
+	if err := joinRun(joinOpts{
+		dir:        storager,
+		configFile: filepath.Join(storager, "kurrent.yaml"),
+		cpURL:      "https://192.168.1.10",
+		token:      "abc123.def456",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("successful rerun should clear a stale migration marker: %v", err)
+	}
+}
+
 func TestJoinBasic(t *testing.T) {
 	_, _, storager, logFile := newFakeRepo(t)
 	// 预写旧版派生凭据（模拟历史部署：join 曾代写 nvmet-host.token）→ nvmet 后端重跑应清除

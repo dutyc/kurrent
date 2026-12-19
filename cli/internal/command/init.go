@@ -230,15 +230,35 @@ func initRun(o initOpts) error {
 	}
 
 	if o.adoptState && legacy.Present() {
-		fmt.Println("==> kurrent init: stopping the legacy stacks (state migration)")
-		stopLegacyDeployment(q)
-		fmt.Printf("==> kurrent init: migrating legacy state into %s\n", q.StateDir)
-		if err := deploy.AdoptControlPlaneState(q.RepoRoot, q); err != nil {
-			return fmt.Errorf("migrate legacy state: %w", err)
-		}
-		if storagerDir := filepath.Join(q.RepoRoot, "storager"); deploy.DetectLegacyStorageState(storagerDir).Present() {
-			if err := deploy.AdoptStorageState(storagerDir, q); err != nil {
-				return fmt.Errorf("migrate legacy node state: %w", err)
+		storagerDir := filepath.Join(q.RepoRoot, "storager")
+		legacyStorage := deploy.DetectLegacyStorageState(storagerDir).Present()
+		cpCommitted := deploy.ControlPlaneMigrationCommitted(q)
+		storageCommitted := !legacyStorage || deploy.StorageMigrationCommitted(q)
+		if !cpCommitted || !storageCommitted {
+			fmt.Println("==> kurrent init: stopping the legacy stacks (state migration)")
+			stopLegacyDeployment(q)
+			fmt.Printf("==> kurrent init: migrating legacy state into %s\n", q.StateDir)
+			if !cpCommitted {
+				if err := deploy.MarkControlPlaneMigration(q); err != nil {
+					return fmt.Errorf("mark control-plane migration: %w", err)
+				}
+				if err := deploy.AdoptControlPlaneState(q.RepoRoot, q); err != nil {
+					return fmt.Errorf("migrate legacy state: %w", err)
+				}
+				if err := deploy.CommitControlPlaneMigration(q); err != nil {
+					return fmt.Errorf("commit control-plane migration: %w", err)
+				}
+			}
+			if legacyStorage && !storageCommitted {
+				if err := deploy.MarkStorageMigration(q); err != nil {
+					return fmt.Errorf("mark storage migration: %w", err)
+				}
+				if err := deploy.AdoptStorageState(storagerDir, q); err != nil {
+					return fmt.Errorf("migrate legacy node state: %w", err)
+				}
+				if err := deploy.CommitStorageMigration(q); err != nil {
+					return fmt.Errorf("commit storage migration: %w", err)
+				}
 			}
 		}
 	}
@@ -309,15 +329,21 @@ func initRun(o initOpts) error {
 		return err
 	}
 	if o.adoptState && legacy.Present() {
-		if err := deploy.RemoveLegacyControlPlaneState(q.RepoRoot); err != nil {
-			return fmt.Errorf("deployment migrated, but removing the legacy state failed: %w", err)
-		}
 		if storagerDir := filepath.Join(q.RepoRoot, "storager"); deploy.DetectLegacyStorageState(storagerDir).Present() {
 			if err := deploy.RemoveLegacyStorageState(storagerDir); err != nil {
 				return fmt.Errorf("deployment migrated, but removing the legacy node state failed: %w", err)
 			}
 		}
+		if err := deploy.RemoveLegacyControlPlaneState(q.RepoRoot); err != nil {
+			return fmt.Errorf("deployment migrated, but removing the legacy state failed: %w", err)
+		}
 		fmt.Println("==> kurrent init: legacy in-repository state removed")
+	}
+	if err := deploy.ClearControlPlaneMigration(q); err != nil {
+		return fmt.Errorf("deployment migrated, but clearing the control-plane migration marker failed: %w", err)
+	}
+	if err := deploy.ClearStorageMigration(q); err != nil {
+		return fmt.Errorf("deployment migrated, but clearing the storage migration marker failed: %w", err)
 	}
 
 	credentialsPath := fsx.UserCredentialsPath()

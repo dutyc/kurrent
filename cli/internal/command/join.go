@@ -242,13 +242,21 @@ func joinRun(o joinOpts) error {
 		if err := deploy.AssertLegacyOwnership(legacy.Paths()); err != nil {
 			return err
 		}
-		if err := deploy.AssertStateTargetEmpty(q.StateDir); err != nil {
+		if err := deploy.AssertStorageTargetAdoptable(o.dir, q); err != nil {
 			return err
 		}
-		fmt.Println("==> kurrent join: stopping the legacy storage stack (state migration)")
-		stopLegacyStorage(q, o.dir)
-		if err := deploy.AdoptStorageState(o.dir, q); err != nil {
-			return fmt.Errorf("migrate legacy node state: %w", err)
+		if !deploy.StorageMigrationCommitted(q) {
+			fmt.Println("==> kurrent join: stopping the legacy storage stack (state migration)")
+			stopLegacyStorage(q, o.dir)
+			if err := deploy.MarkStorageMigration(q); err != nil {
+				return fmt.Errorf("mark storage migration: %w", err)
+			}
+			if err := deploy.AdoptStorageState(o.dir, q); err != nil {
+				return fmt.Errorf("migrate legacy node state: %w", err)
+			}
+			if err := deploy.CommitStorageMigration(q); err != nil {
+				return fmt.Errorf("commit storage migration: %w", err)
+			}
 		}
 	}
 
@@ -436,6 +444,9 @@ func joinRun(o joinOpts) error {
 			return fmt.Errorf("node joined, but removing the legacy state failed: %w", err)
 		}
 		fmt.Println("==> kurrent join: legacy in-repository node state removed")
+	}
+	if err := deploy.ClearStorageMigration(q); err != nil {
+		return fmt.Errorf("node joined, but clearing the storage migration marker failed: %w", err)
 	}
 	fmt.Println("==> kurrent join: done. On first start the containers bootstrap their certificates automatically;")
 	fmt.Println("    verify from the control plane: kurrent agents list (or the WebUI Agents page, health=ok)")
