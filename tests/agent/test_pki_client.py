@@ -50,6 +50,12 @@ def captured():
     return {}
 
 
+@pytest.fixture()
+def pki_dir(tmp_path):
+    """本模块 enroll 会写入证书/锚/策略；使用用例级目录，避免污染会话共享 PKI。"""
+    return tmp_path / "pki"
+
+
 def test_enroll_payload_carries_advertise_url(monkeypatch, pki_dir, captured):
     """enroll 请求体携带 base_url 与数据面 IP（声明 advertiseUrl / storagerIp → 自动登记）。"""
     c = _client(monkeypatch, pki_dir, captured,

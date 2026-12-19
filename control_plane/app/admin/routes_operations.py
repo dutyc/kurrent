@@ -21,13 +21,14 @@ def get_operations(since: int = 0, limit: int = Query(1000, ge=0), mac: str | No
                    op: str | None = None, order: Literal["asc", "desc"] = "asc",
                    operation_id: str | None = None, agent_id: str | None = None,
                    resource_kind: str | None = None, resource_id: str | None = None,
-                   actor: str | None = None, status: str | None = None):
+                   actor: str | None = None, status: str | None = None,
+                   before: int | None = Query(None, ge=0)):
     """审计日志（游标分页）；mac/op 可选：规范化/精确匹配后仅返回对应记录，
-    过滤在计数 limit 之前完成。order=desc 只取最新一页（新到旧），用于概览类查询。"""
+    过滤在计数 limit 之前完成。order=desc 取最新一页（新到旧），before 用于向更早记录分页。"""
     if mac is not None:
         mac = canonical_mac(mac)
     return operations.read(
         since=since, limit=limit, desc=order == "desc", mac=mac, op=op,
         operation_id=operation_id, agent_id=agent_id,
         resource_kind=resource_kind, resource_id=resource_id,
-        actor=actor, status=status)
+        actor=actor, status=status, before=before)

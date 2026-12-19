@@ -252,6 +252,13 @@ def test_unreachable_node_stale_retry_and_audit(client, auth_headers, nvmet_agen
         "resource_kind": "volume", "resource_id": "late.img"}, headers=auth_headers).json()
     assert filtered["entries"] and all(e.get("resource_kind") == "volume"
                                        for e in filtered["entries"])
+    paged = client.get(f"{_path()}/operations", params={
+        "order": "desc", "limit": 1}, headers=auth_headers).json()
+    assert len(paged["entries"]) == 1
+    older = client.get(f"{_path()}/operations", params={
+        "order": "desc", "limit": 1, "before": paged["entries"][0]["id"]},
+        headers=auth_headers).json()
+    assert older["entries"] and older["entries"][0]["id"] < paged["entries"][0]["id"]
 
 
 def test_disk_delete_removes_system_resources(client, auth_headers, nvmet_agent_client):

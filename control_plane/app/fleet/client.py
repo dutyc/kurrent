@@ -135,11 +135,18 @@ class AgentClient:
         ctx.load_cert_chain(str(self.client_cert), str(self.client_key))
         return ctx
 
+    def _get_object(self, path: str, label: str) -> dict[str, Any]:
+        payload = self._request("GET", path)
+        if not isinstance(payload, dict):
+            raise AgentAPIError(self.agent.id, 502,
+                                f"agent {label} response must be a JSON object")
+        return payload
+
     def healthz(self) -> dict[str, Any]:
-        return self._request("GET", "/healthz")
+        return self._get_object("/healthz", "healthz")
 
     def capabilities(self) -> dict[str, Any]:
-        return self._request("GET", "/capabilities")
+        return self._get_object("/capabilities", "capabilities")
 
     def create_disk(self, iqn: str, filename: str, *, master: str | None = None, size: str | None = None) -> dict[str, Any]:
         payload: dict[str, Any] = {"iqn": iqn, "filename": filename}
@@ -241,7 +248,11 @@ class AgentClient:
             raise AgentAPIError(self.agent.id, response.status, _response_detail(raw))
         if not raw:
             return None
-        return json.loads(raw)
+        try:
+            return json.loads(raw)
+        except ValueError as exc:
+            raise AgentAPIError(self.agent.id, 502,
+                                f"agent returned invalid JSON: {exc}") from exc
 
 def _response_detail(raw: bytes) -> str:
     try:

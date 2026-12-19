@@ -80,9 +80,13 @@ def read(since: int = 0, limit: int = 1000, desc: bool = False,
          mac: str | None = None, op: str | None = None, conn=None,
          operation_id: str | None = None, agent_id: str | None = None,
          resource_kind: str | None = None, resource_id: str | None = None,
-         actor: str | None = None, status: str | None = None) -> dict:
+         actor: str | None = None, status: str | None = None,
+         before: int | None = None) -> dict:
     where = ["id > ?"]
     args: list = [since]
+    if before is not None:
+        where.append("id < ?")
+        args.append(before)
     for col, value in (
         ("mac", mac), ("op", op), ("operation_id", operation_id),
         ("agent_id", agent_id), ("resource_kind", resource_kind),

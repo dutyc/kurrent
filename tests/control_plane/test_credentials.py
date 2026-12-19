@@ -19,12 +19,6 @@ def make_secret(key: bytes = b"0123456789abcdef0123456789abcdef") -> str:
     return "DHHC-1:01:" + base64.b64encode(key + zlib.crc32(key).to_bytes(4, "little")).decode()
 
 
-def _ok_push(w, s, subs, hosts, tls_psk=None):
-    expected = len(subs) * len(hosts) if (tls_psk or s is None) else 0
-    return {"worker_id": w, "tls_applied": expected if s else 0,
-            "tls_expected": expected, "tls_revoked": expected if s is None else 0}
-
-
 def _create_worker(client, auth_headers, worker_id: str = "worker-01") -> None:
     res = client.post("/workers", json={"worker_id": worker_id}, headers=auth_headers)
     assert res.status_code == 201

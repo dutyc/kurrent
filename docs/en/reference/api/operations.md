@@ -17,6 +17,7 @@ Reads the Control Plane operation audit log. This endpoint provides an increment
 | Parameter | Required | Default | Description |
 |---|---:|---|---|
 | `since` | No | `0` | Only return records with `id > since`. |
+| `before` | No | — | Only return records with `id < before`; used with `order=desc` to read an older page. |
 | `limit` | No | `1000` | Maximum number of records to return. |
 | `mac` | No | — | Only return operations of this device (MAC, normalized then filtered by the `mac` field before `limit` is applied); used for viewing device binding history. |
 | `op` | No | — | Only return the given operation type (e.g. `platform.enroll`, `storage.resource.create.namespace`), filtered before `limit` is applied. |
@@ -26,7 +27,7 @@ Reads the Control Plane operation audit log. This endpoint provides an increment
 | `resource_id` | No | — | Filter by storage resource identifier. |
 | `actor` | No | — | Filter by principal. |
 | `status` | No | — | Filter by operation status (e.g. `ok` / `pending` / `partial` / `failed` / `skipped`). |
-| `order` | No | `asc` | `asc` returns records in write order; `desc` returns only the latest page, newest first (for overview queries), with `next_cursor` set to the newest record's `id`. |
+| `order` | No | `asc` | `asc` returns records in write order; `desc` returns the latest page newest first, with `next_cursor` set to the newest record's `id`; pass the oldest record's `id` from the page as `before` to read older records. |
 
 ### curl
 
@@ -48,6 +49,13 @@ Latest page (newest first):
 
 ```bash
 curl -s "$BASE_URL/operations?limit=10&order=desc" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+Older page (pass the oldest record's `id` from the previous page):
+
+```bash
+curl -s "$BASE_URL/operations?limit=10&order=desc&before=42" \
   -H "Authorization: Bearer $TOKEN"
 ```
 

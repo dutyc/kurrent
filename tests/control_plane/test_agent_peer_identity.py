@@ -76,10 +76,9 @@ def _pem_key(key) -> bytes:
 
 
 class _Server:
-    def __init__(self, ctx: ssl.SSLContext):
+    def __init__(self, ctx: ssl.SSLContext, body: bytes = b"{}"):
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
-                body = b"{}"
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
@@ -133,7 +132,7 @@ def pki(tmp_path, monkeypatch):
     }
 
 
-def _serve(pki, cn: str) -> _Server:
+def _serve(pki, cn: str, body: bytes = b"{}") -> _Server:
     key, cert = _leaf(pki["nodes_key"], pki["nodes_cert"], cn,
                       ExtendedKeyUsageOID.SERVER_AUTH, ips=("127.0.0.1",))
     cert_path = _write(settings.pki_dir / "peer" / "serving.crt",
@@ -143,7 +142,7 @@ def _serve(pki, cn: str) -> _Server:
     ctx.load_cert_chain(str(cert_path), str(key_path))
     ctx.load_verify_locations(str(pki["control_ca"]))
     ctx.verify_mode = ssl.CERT_REQUIRED
-    return _Server(ctx)
+    return _Server(ctx, body)
 
 
 def _client(pki, port: int, agent_id: str) -> AgentClient:
@@ -156,6 +155,22 @@ class TestPeerIdentity:
     def test_accepts_matching_cn(self, pki):
         with _serve(pki, "agent-555555555555") as server:
             assert _client(pki, server.port, "555555555555").healthz() == {}
+
+    def test_rejects_non_json_success_response(self, pki):
+        with _serve(pki, "agent-555555555555", body=b"not-json") as server:
+            with pytest.raises(AgentAPIError) as exc:
+                _client(pki, server.port, "555555555555").healthz()
+        assert exc.value.status_code == 502
+        assert "invalid JSON" in exc.value.detail
+
+    def test_rejects_non_object_success_response(self, pki):
+        with _serve(pki, "agent-555555555555", body=b"[]") as server:
+            client = _client(pki, server.port, "555555555555")
+            for call, label in ((client.healthz, "healthz"), (client.capabilities, "capabilities")):
+                with pytest.raises(AgentAPIError) as exc:
+                    call()
+                assert exc.value.status_code == 502
+                assert f"{label} response must be a JSON object" in exc.value.detail
 
     def test_rejects_certificate_for_another_agent(self, pki):
         with _serve(pki, "agent-666666666666") as server:

@@ -52,7 +52,6 @@ def fake_agents(monkeypatch):
                 create_cd=lambda iso, iqn: {"iqn": iqn, "backing": iso},
                 delete_lun=lambda iqn, delete_file=False: {"deleted": iqn},
                 scan=lambda: {"created": [], "skipped": []},
-                set_credential=lambda worker_id, secret, sub_nqns, host_nqns: {"worker_id": worker_id},
             )
         return cache[agent.id]
 

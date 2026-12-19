@@ -160,6 +160,10 @@ def probe_agent(req: ProbeAgentRequest, request: Request):
     except AgentAPIError as exc:
         record("agent.probe", "failed", agent=base_url, client=client_host(request), error=exc.detail)
         raise HTTPException(502, {"agent": base_url, "error": exc.detail}) from exc
+    if not isinstance(caps, dict):
+        detail = "agent capabilities response must be a JSON object"
+        record("agent.probe", "failed", agent=base_url, client=client_host(request), error=detail)
+        raise HTTPException(502, {"agent": base_url, "error": detail})
 
     backend = str(caps.get("backend", "stgt")).lower()
     record("agent.probe", "ok", agent=base_url, client=client_host(request), backend=backend)

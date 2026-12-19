@@ -43,6 +43,16 @@ def test_desc_returns_latest_page_newest_first():
     assert page["next_cursor"] == ids[-1]
 
 
+def test_desc_before_cursor_pages_older_records():
+    ids = _seed(5)
+    page1 = operations.read(limit=2, desc=True)
+    page2 = operations.read(limit=2, desc=True, before=page1["entries"][-1]["id"])
+    assert [e["id"] for e in page2["entries"]] == [ids[2], ids[1]]
+    page3 = operations.read(limit=2, desc=True, before=page2["entries"][-1]["id"])
+    assert [e["id"] for e in page3["entries"]] == [ids[0]]
+    assert operations.read(limit=2, desc=True, before=page3["entries"][-1]["id"])["entries"] == []
+
+
 def test_mac_filter_applies_before_limit():
     db.initialize()
     operations.record("test.op", "ok", mac="00:11:22:33:44:55")
