@@ -7,6 +7,7 @@ port/subsystem/namespace/host/grant/port_link，deleted 表示删除墓碑），
 """
 
 import datetime as _dt
+import hashlib
 import ipaddress
 import json
 import logging
@@ -30,6 +31,14 @@ _PSK_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 
 def _now() -> str:
     return _dt.datetime.now(_dt.timezone.utc).isoformat()
+
+
+def _grant_tls_key(nqn: str, hostnqn: str) -> str:
+    return f"{nqn}\x00{hostnqn}"
+
+
+def _psk_digest(psk: str) -> str:
+    return hashlib.sha256(str(psk).encode("utf-8")).hexdigest()
 
 
 def _boot_id() -> str:
@@ -94,6 +103,7 @@ class NvmeofExecutor:
         self._last_sync_at = ""
         self._last_error = ""
         self._host_generations: dict[str, int] = {}
+        self._grant_tls: dict[str, dict[str, Any]] = {}
         self._load()
 
     def _volume_path(self, name: str) -> str:
@@ -113,6 +123,13 @@ class NvmeofExecutor:
             hg = doc.get("host_generations") or {}
             if isinstance(hg, dict):
                 self._host_generations = {str(k): int(v) for k, v in hg.items()}
+            gt = doc.get("grant_tls") or {}
+            if isinstance(gt, dict):
+                self._grant_tls = {
+                    str(k): {"generation": int(v.get("generation") or 0),
+                             "psk_sha256": str(v.get("psk_sha256") or "")}
+                    for k, v in gt.items() if isinstance(v, dict)
+                }
             self._cache_loaded = True
         except Exception as exc:
             log.warning("ignoring invalid NVMe-oF desired cache %s: %s", path, exc)
@@ -125,6 +142,7 @@ class NvmeofExecutor:
             "revision": self._accepted_revision,
             "applied_revision": self._applied_revision,
             "host_generations": self._host_generations,
+            "grant_tls": self._grant_tls,
             "desired": self._snapshot,
         }
         fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -380,9 +398,9 @@ class NvmeofExecutor:
             if result["status"] == "ok":
                 self._applied_revision = self._accepted_revision
                 self._last_error = ""
-                self._save()
             else:
                 self._last_error = result.get("error", "reconcile partially failed")
+            self._save()
             if result["steps"] or result["status"] != "ok":
                 oplog.record(
                     "nvmeof_reconcile", {"revision": self._accepted_revision},
@@ -683,17 +701,28 @@ class NvmeofExecutor:
                     continue
                 step("grant", rid, "grant",
                      lambda nqn=nqn, hn=hn: self.host.grant_host(nqn, hn))
+            grant_key = _grant_tls_key(nqn, hn)
+            applied_tls = self._grant_tls.get(grant_key) or {}
+            psk_matches = (
+                int(applied_tls.get("generation") or 0) == int(host_spec["generation"])
+                and applied_tls.get("psk_sha256") == _psk_digest(host_spec["tls_psk"])
+            )
             need_psk = (
                 not actual_host_tls.get((nqn, hn), False)
                 or hn in rotated_hosts
                 or self._host_generations.get(hn) != host_spec["generation"]
                 or prev_hosts.get(hn, {}).get("tls_psk") != host_spec["tls_psk"]
                 or not prev_hosts.get(hn)
+                or not psk_matches
             )
             if need_psk:
-                step("grant", rid, "set-tls-key",
-                     lambda nqn=nqn, hn=hn, psk=host_spec["tls_psk"]:
-                     self.host.set_tls_key(nqn, hn, psk))
+                if step("grant", rid, "set-tls-key",
+                        lambda nqn=nqn, hn=hn, psk=host_spec["tls_psk"]:
+                        self.host.set_tls_key(nqn, hn, psk)):
+                    self._grant_tls[grant_key] = {
+                        "generation": int(host_spec["generation"]),
+                        "psk_sha256": _psk_digest(host_spec["tls_psk"]),
+                    }
 
         # 7. 端口挂载
         for link in active_links:
@@ -738,6 +767,7 @@ class NvmeofExecutor:
             rid = f"{nqn}/{hn}"
             if nqn not in actual_subs:
                 remaining_grants.discard((nqn, hn))
+                self._grant_tls.pop(_grant_tls_key(nqn, hn), None)
                 continue
             if (nqn, hn) in actual_grants:
                 ok = True
@@ -749,6 +779,7 @@ class NvmeofExecutor:
                               lambda nqn=nqn, hn=hn: self.host.revoke_host(nqn, hn))
                 if ok:
                     remaining_grants.discard((nqn, hn))
+                    self._grant_tls.pop(_grant_tls_key(nqn, hn), None)
 
         for link in (x for x in snap["port_links"] if x["deleted"]):
             pid, nqn = link["port_id"], link["nqn"]
@@ -855,6 +886,12 @@ class NvmeofExecutor:
                         raise OSError(f"failed to remove volume file: {os.path.basename(p)}")
                 step("volume", name, "delete", remove_volume)
 
+        active_grant_keys = {_grant_tls_key(g["nqn"], g["hostnqn"])
+                             for g in active_grants}
+        for key in list(self._grant_tls):
+            if key not in active_grant_keys:
+                self._grant_tls.pop(key, None)
+
         error = ""
         if failed:
             bad = [s for s in steps if s.get("status") == "failed"]
@@ -885,10 +922,16 @@ class NvmeofExecutor:
                 err = ""
                 err_status = 200
             except NvmetHostError as exc:
-                res = {}
-                status = "failed"
-                err = exc.detail
-                err_status = 503 if exc.status == 0 else (404 if exc.status == 404 else 502)
+                if exc.status == 404:
+                    res = {"nqn": nqn, "kicked_ports": []}
+                    status = "ok"
+                    err = ""
+                    err_status = 200
+                else:
+                    res = {}
+                    status = "failed"
+                    err = exc.detail
+                    err_status = 503 if exc.status == 0 else 502
             oplog.record("nvmeof_action", {
                 "action": action, "subsystem": nqn, "operation_id": operation_id,
             }, status, "control-plane", error=err)

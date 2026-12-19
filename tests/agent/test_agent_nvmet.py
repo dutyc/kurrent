@@ -1,5 +1,6 @@
 """Agent nvmet 后端单测：宿主客户端、全局期望快照执行器、缓存恢复与资源 HTTP 接口。"""
 
+import hashlib
 import json
 import os
 import stat
@@ -276,9 +277,13 @@ def test_executor_kick_error_status_mapping(backend, fake_host):
 
     b, ex, calls = backend
     host, _ = fake_host
+    res = b.action("kick", {"subsystem": NQN}, "op-missing")
+    assert res["status"] == "ok"
+    assert res["subsystem"] == NQN
+    assert res["result"].get("kicked_ports") == []
     with pytest.raises(HTTPException) as exc:
-        b.action("kick", {"subsystem": NQN}, "op-missing")
-    assert exc.value.status_code == 404
+        b.action("boom", {}, "op")
+    assert exc.value.status_code == 400
     host.unreachable = True
     with pytest.raises(HTTPException) as exc:
         b.action("kick", {"subsystem": NQN}, "op-down")
@@ -338,6 +343,104 @@ def test_verify_client_cert_requires_tls():
         routes_mod.verify_client_cert(_Plain())
     assert exc.value.status_code == 401
     routes_mod.verify_client_cert(_TLS())
+
+
+def test_executor_retries_tls_psk_after_partial_credential_rotation(backend, fake_host, monkeypatch):
+    """host key 已更新但 TLS-PSK 失败时，下一次对账必须重试失败的目标 PSK。"""
+    from app.nvmet import NvmetHostError
+
+    b, ex, calls = backend
+    host, _ = fake_host
+    assert b.apply(_snapshot())["status"] == "ok"
+    secret2 = "DHHC-1:01:" + "B" * 48
+    psk2 = "cd" * 32
+    snap = _snapshot(revision=2, hosts=[{
+        "hostnqn": HOST_NQN, "secret": secret2, "tls_psk": psk2,
+        "generation": 2, "deleted": False,
+    }])
+    original = host.set_tls_key
+    attempts: list[str] = []
+
+    def flaky(nqn, hostnqn, psk):
+        attempts.append(psk)
+        if len(attempts) == 1:
+            raise NvmetHostError(500, "keyring temporary failure")
+        return original(nqn, hostnqn, psk)
+
+    monkeypatch.setattr(host, "set_tls_key", flaky)
+    res = b.apply(snap)
+    assert res["status"] == "partial"
+    assert attempts == [psk2]
+    res = b.reconcile()
+    assert res["status"] == "ok", res
+    assert attempts == [psk2, psk2]
+
+
+def test_executor_persists_grant_tls_digest_across_restart(backend, fake_host):
+    from app.nvmeof import NvmeofExecutor, NvmetBackend
+
+    b, ex, calls = backend
+    host, _ = fake_host
+    assert b.apply(_snapshot())["status"] == "ok"
+    cache_text = open(ex.cache_file, encoding="utf-8").read()
+    cached = json.loads(cache_text)
+    assert TLS_PSK not in json.dumps(cached["grant_tls"])
+    entry = cached["grant_tls"][f"{NQN}\x00{HOST_NQN}"]
+    assert entry["generation"] == 1
+    assert entry["psk_sha256"] == hashlib.sha256(TLS_PSK.encode()).hexdigest()
+    assert sum(1 for c in calls if c[0] == "set_tls_key") == 1
+
+    ex2 = NvmeofExecutor(host, b.disk_dir, ex.cache_file, default_port_id="1")
+    b2 = NvmetBackend(host, ex2, b.disk_dir, BASE_NQN)
+    res = b2.reconcile()
+    assert res["status"] == "ok", res
+    assert sum(1 for c in calls if c[0] == "set_tls_key") == 1
+
+
+def test_executor_reconcile_persists_grant_tls_digest_on_partial(
+        backend, fake_host, monkeypatch):
+    from app.nvmeof import NvmeofExecutor, NvmetBackend
+    from app.nvmet import NvmetHostError
+
+    b, ex, calls = backend
+    host, _ = fake_host
+    assert b.apply(_snapshot())["status"] == "ok"
+    cached = json.loads(open(ex.cache_file, encoding="utf-8").read())
+    cached["grant_tls"] = {}
+    open(ex.cache_file, "w", encoding="utf-8").write(json.dumps(cached))
+
+    host.tls_keys.clear()
+    host.subsystems[NQN]["ports"].clear()
+    host.ports["1"]["subsystems"].clear()
+
+    def fail_attach(nqn, port_id):
+        raise NvmetHostError(500, "temporary attach failure")
+
+    monkeypatch.setattr(host, "attach_port", fail_attach)
+    ex2 = NvmeofExecutor(host, b.disk_dir, ex.cache_file, default_port_id="1")
+    b2 = NvmetBackend(host, ex2, b.disk_dir, BASE_NQN)
+    res = b2.reconcile()
+    assert res["status"] == "partial", res
+    saved = json.loads(open(ex.cache_file, encoding="utf-8").read())
+    entry = saved["grant_tls"][f"{NQN}\x00{HOST_NQN}"]
+    assert entry["generation"] == 1
+    assert entry["psk_sha256"] == hashlib.sha256(TLS_PSK.encode()).hexdigest()
+
+
+def test_executor_prunes_grant_tls_for_removed_grants(backend, fake_host):
+    b, ex, calls = backend
+    host, _ = fake_host
+    assert b.apply(_snapshot())["status"] == "ok"
+    assert f"{NQN}\x00{HOST_NQN}" in json.loads(
+        open(ex.cache_file, encoding="utf-8").read())["grant_tls"]
+
+    host.subsystems[NQN]["hosts"].discard(HOST_NQN)
+    snap = _snapshot(revision=2)
+    snap["grants"][0]["deleted"] = True
+    res = b.apply(snap)
+    assert res["status"] == "ok", res
+    assert f"{NQN}\x00{HOST_NQN}" not in json.loads(
+        open(ex.cache_file, encoding="utf-8").read())["grant_tls"]
 
 
 def test_executor_reapplies_tls_key_on_credential_rotation(backend):

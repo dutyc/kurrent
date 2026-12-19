@@ -42,7 +42,7 @@ def _startup() -> None:
         try:
             backend.wait_ready()
             result = backend.startup()
-            if result is not None:                       # stgt/nvmet 返回 scan 结果，lio 返回 None
+            if result is not None:                       # stgt 返回 scan 结果，lio/nvmet 返回 None
                 oplog.record("auto_scan", {}, "ok", "local",
                              created=len(result.get("created", [])),
                              skipped=len(result.get("skipped", [])))
