@@ -115,6 +115,40 @@ def test_derived_token_written_when_present(monkeypatch, pki_dir, captured, tmp_
     assert (derived.stat().st_mode & 0o777) == 0o600
 
 
+def test_policy_write_is_atomic_and_does_not_follow_symlink(monkeypatch, captured, tmp_path):
+    pki = tmp_path / "pki"
+    victim = tmp_path / "victim"
+    victim.write_text("safe")
+    (tmp_path / "policy-placeholder").write_text("")
+    pki.mkdir()
+    (pki / "policy.json").symlink_to(victim)
+    payload = _FakeResp()._payload
+    payload["renew_threshold"] = 0.5
+    c = _client(monkeypatch, pki, captured, resp_payload=payload,
+                bootstrap_token="tok.123")
+    c._enroll(renew=False)
+    assert victim.read_text() == "safe"
+    assert (pki / "policy.json").is_file() and not (pki / "policy.json").is_symlink()
+    assert json.loads((pki / "policy.json").read_text())["renew_threshold"] == 0.5
+
+
+def test_derived_token_write_does_not_follow_predictable_tmp_symlink(
+        monkeypatch, captured, tmp_path):
+    pki = tmp_path / "pki"
+    pki.mkdir()
+    victim = tmp_path / "victim"
+    victim.write_text("safe")
+    derived = pki / "nvmet-host.token"
+    derived.with_suffix(derived.suffix + ".tmp").symlink_to(victim)
+    payload = _FakeResp()._payload
+    payload["nvmet_token"] = "abc123.def4567890123456"
+    c = _client(monkeypatch, pki, captured, resp_payload=payload,
+                bootstrap_token="tok.123", derived_token_file=derived)
+    c._enroll(renew=False)
+    assert victim.read_text() == "safe"
+    assert derived.read_text().strip() == "abc123.def4567890123456"
+
+
 def test_derived_token_skipped_when_absent(monkeypatch, pki_dir, captured, tmp_path):
     """响应无 nvmet_token（stgt/lio 后端或旧控制面）→ 不写文件、不报错。"""
     derived = tmp_path / "nvmet-host.token"

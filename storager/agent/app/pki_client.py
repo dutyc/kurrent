@@ -21,6 +21,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import ssl
 import urllib.error
 import urllib.request
@@ -76,41 +77,86 @@ def _gen_key() -> rsa.RSAPrivateKey:
     return rsa.generate_private_key(public_exponent=65537, key_size=2048)
 
 
+def _atomic_write_bytes(path: Path, data: bytes, mode: int = 0o600) -> None:
+    """同目录随机临时文件 + O_EXCL/O_NOFOLLOW + replace，拒绝跟随可预测 symlink。"""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(tmp, flags, mode)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    try:
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def _write_pem(path: Path, data: bytes) -> None:
     """原子写 PEM；私钥从创建瞬间就是 0600（不留写后 chmod 的宽权限窗口）。"""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    try:
-        os.write(fd, data)
-    finally:
-        os.close(fd)
-    os.replace(tmp, path)
+    _atomic_write_bytes(path, data, 0o600)
     os.chmod(path, 0o600 if path.name.endswith(".key") else 0o644)
 
 
 def _renew_threshold(pki_dir: Path) -> float:
     """控制面下发的轮换阈值（policy.json）；缺失/非法回落内置默认。"""
     try:
-        value = float(json.loads(
-            (Path(pki_dir) / POLICY_FILENAME).read_text(encoding="utf-8")).get("renew_threshold"))
+        doc = json.loads((Path(pki_dir) / POLICY_FILENAME).read_text(encoding="utf-8"))
+        if not isinstance(doc, dict):
+            return RENEW_THRESHOLD
+        value = float(doc.get("renew_threshold"))
     except (OSError, ValueError, TypeError):
         return RENEW_THRESHOLD
     return value if 0 < value <= 1 else RENEW_THRESHOLD
 
 
 def _cert_remaining_ratio(cert_path: Path) -> float | None:
-    """证书剩余生命周期比例；文件缺失/损坏返回 None。"""
+    """证书剩余生命周期比例；文件缺失/损坏/未生效返回 None。"""
     try:
         cert = x509.load_pem_x509_certificate(cert_path.read_bytes())
     except (OSError, ValueError):
         return None
     now = _dt.datetime.now(_dt.timezone.utc)
+    if now < cert.not_valid_before_utc or now >= cert.not_valid_after_utc:
+        return None
     total = (cert.not_valid_after_utc - cert.not_valid_before_utc).total_seconds()
     left = (cert.not_valid_after_utc - now).total_seconds()
     if total <= 0:
         return None
     return left / total
+
+
+def _cert_key_matches(cert_path: Path, key_path: Path) -> bool:
+    """证书与私钥存在、可解析且公钥一致。"""
+    try:
+        cert = x509.load_pem_x509_certificate(Path(cert_path).read_bytes())
+        key = serialization.load_pem_private_key(Path(key_path).read_bytes(), password=None)
+        cert_pub = cert.public_key().public_bytes(
+            serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+        key_pub = key.public_key().public_bytes(
+            serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+    except Exception:
+        return False
+    return cert_pub == key_pub
+
+
+def _cert_key_pair_ready(cert_path: Path, key_path: Path, threshold: float) -> bool:
+    ratio = _cert_remaining_ratio(cert_path)
+    return (ratio is not None and ratio > threshold
+            and _cert_key_matches(cert_path, key_path))
 
 
 class PkiClient:
@@ -138,9 +184,12 @@ class PkiClient:
         self.derived_token_file = Path(derived_token_file) if derived_token_file else None
 
     def ready(self) -> bool:
-        """证书就绪、剩余生命周期高于阈值，且两个信任锚都已落盘。"""
-        ratio = _cert_remaining_ratio(self.pki_dir / "client.crt")
-        return (ratio is not None and ratio > _renew_threshold(self.pki_dir)
+        """四件套存在、可解析、证书/私钥配对且剩余生命周期高于阈值，并有两个信任锚。"""
+        threshold = _renew_threshold(self.pki_dir)
+        return (_cert_key_pair_ready(self.pki_dir / "client.crt",
+                                     self.pki_dir / "client.key", threshold)
+                and _cert_key_pair_ready(self.pki_dir / "serving.crt",
+                                         self.pki_dir / "serving.key", threshold)
                 and (self.pki_dir / "ca-control.crt").is_file()
                 and (self.pki_dir / "ca-nodes.crt").is_file())
 
@@ -164,13 +213,23 @@ class PkiClient:
             if revoked:
                 self._bootstrap_after_revocation()
                 return
-            if self._cert_expired():
-                log.warning("pki: client cert expired; bootstrap enrolling (cn=%s)", self.cn)
+            if not self._cert_unusable() and not _cert_key_matches(
+                    self.pki_dir / "client.crt", self.pki_dir / "client.key"):
+                log.warning("pki: client certificate/key mismatch; bootstrap enrolling (cn=%s)", self.cn)
                 try:
                     self._enroll(renew=False)
                 except RuntimeError as exc:
                     raise RuntimeError(
-                        f"component certificate expired; issue a new bootstrap token and "
+                        "component certificate material is inconsistent; issue a new bootstrap "
+                        f"token and re-join: {exc}") from None
+                return
+            if self._cert_unusable():
+                log.warning("pki: client cert expired or not yet valid; bootstrap enrolling (cn=%s)", self.cn)
+                try:
+                    self._enroll(renew=False)
+                except RuntimeError as exc:
+                    raise RuntimeError(
+                        f"component certificate is expired or not yet valid; issue a new bootstrap token and "
                         f"re-join: {exc}") from None
                 return
             log.warning("pki: renewing client cert (cn=%s, force=%s)", self.cn, force_renew)
@@ -198,12 +257,8 @@ class PkiClient:
                 f"(kurrent token create --agent-id {self.agent_id}) and run "
                 "kurrent join with that token: " + str(exc)) from None
 
-    def _cert_expired(self) -> bool:
-        try:
-            cert = x509.load_pem_x509_certificate((self.pki_dir / "client.crt").read_bytes())
-        except (OSError, ValueError):
-            return False
-        return cert.not_valid_after_utc <= _dt.datetime.now(_dt.timezone.utc)
+    def _cert_unusable(self) -> bool:
+        return _cert_remaining_ratio(self.pki_dir / "client.crt") is None
 
     def _self_revoked(self) -> bool:
         """读公开 nodes.crl，判断本组件任一本证书的序列号是否已被吊销。
@@ -314,8 +369,10 @@ class PkiClient:
         # 轮换阈值随 enroll/renew 下发（控制面 spec.pki.renewThreshold）：供后续启动判定
         threshold = data.get("renew_threshold")
         if isinstance(threshold, (int, float)) and 0 < float(threshold) <= 1:
-            (self.pki_dir / POLICY_FILENAME).write_text(
-                json.dumps({"renew_threshold": float(threshold)}) + "\n", encoding="utf-8")
+            _atomic_write_bytes(
+                self.pki_dir / POLICY_FILENAME,
+                (json.dumps({"renew_threshold": float(threshold)}) + "\n").encode("utf-8"),
+                0o644)
         # nvmet-host 派生凭据落盘（agent 组件）：控制面按 backend=nvmet 能力签发随响应
         # 下发；写入共享凭据目录供 nvmet-host 容器引导（缺失响应 = 非 nvmet 后端/旧控制面）
         if self.derived_token_file and data.get("nvmet_token"):
@@ -367,14 +424,7 @@ def _read_bootstrap_token(path: Path) -> str | None:
 
 def _write_token(path: Path, token: str) -> None:
     """原子写引导凭据文件（0600 从创建瞬间生效，与 join 写入权限一致）。"""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    try:
-        os.write(fd, (token.strip() + "\n").encode("utf-8"))
-    finally:
-        os.close(fd)
-    os.replace(tmp, path)
+    _atomic_write_bytes(Path(path), (token.strip() + "\n").encode("utf-8"), 0o600)
 
 
 def build_client() -> PkiClient:

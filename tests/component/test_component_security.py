@@ -179,6 +179,33 @@ def test_write_crls_merges_multiple_roots(mod, tmp_path):
 
 
 @pytest.mark.parametrize("mod", [agent_security, nvmet_security])
+def test_write_text_does_not_follow_predictable_tmp_symlink(mod, tmp_path):
+    victim = tmp_path / "victim"
+    victim.write_text("safe")
+    target = tmp_path / "nodes.crl"
+    legacy_tmp = target.with_suffix(target.suffix + ".tmp")
+    legacy_tmp.symlink_to(victim)
+    mod._write_text(target, "new-content", tmp_path)
+    assert victim.read_text() == "safe"
+    assert target.read_text() == "new-content"
+
+
+@pytest.mark.parametrize("mod", [agent_security, nvmet_security])
+def test_write_text_replace_failure_cleans_temp(mod, tmp_path, monkeypatch):
+    target = tmp_path / "nodes.crl"
+    target.write_text("old")
+
+    def broken_replace(src, dst):
+        raise OSError("rename failed")
+
+    monkeypatch.setattr(mod.os, "replace", broken_replace)
+    with pytest.raises(OSError):
+        mod._write_text(target, "new-content", tmp_path)
+    assert target.read_text() == "old"
+    assert list(tmp_path.glob(".*.tmp")) == []
+
+
+@pytest.mark.parametrize("mod", [agent_security, nvmet_security])
 def test_write_crls_rejects_untrusted_root(mod, tmp_path):
     key1, ca1 = _ca("kurrent-ca-nodes")
     rogue_key, rogue_ca = _ca("kurrent-ca-nodes")
