@@ -260,15 +260,17 @@ func NewControlPlanePaths(stateRoot string) ControlPlanePaths {
 
 // StoragerPaths 存储节点状态、引导凭据与组件 PKI 的宿主路径。
 type StoragerPaths struct {
-	Root      string // <state>/storager
-	State     string // 节点身份（agent.id）
-	Bootstrap string // 一次性引导凭据（agent.token / nvmet-host.token）
-	PKI       string
-	AgentPKI  string // pki/agent-<id>
-	NvmetPKI  string // pki/nvmet-<id>
-	Logs      string
-	Certs     string
-	CPCA      string // certs/cp-ca.crt
+	Root          string // <state>/storager
+	State         string // 节点身份（agent.id）
+	Bootstrap     string // 一次性引导凭据（agent.token / nvmet-host.token）
+	PKI           string
+	AgentPKI      string // pki/agent-<id>
+	NvmetPKI      string // pki/nvmet-<id>
+	Logs          string
+	Certs         string
+	CPCA          string // certs/cp-ca.crt
+	LioTarget     string // LIO 运行态目录
+	LioSaveconfig string // LIO 保存配置（挂载到 /etc/rtslib-fb-target/saveconfig.json）
 }
 
 func NewStoragerPaths(stateRoot, agentID string) StoragerPaths {
@@ -276,13 +278,15 @@ func NewStoragerPaths(stateRoot, agentID string) StoragerPaths {
 	pki := filepath.Join(root, "pki")
 	certs := filepath.Join(root, "certs")
 	paths := StoragerPaths{
-		Root:      root,
-		State:     filepath.Join(root, "state"),
-		Bootstrap: filepath.Join(root, "bootstrap"),
-		PKI:       pki,
-		Logs:      filepath.Join(root, "logs"),
-		Certs:     certs,
-		CPCA:      filepath.Join(certs, "cp-ca.crt"),
+		Root:          root,
+		State:         filepath.Join(root, "state"),
+		Bootstrap:     filepath.Join(root, "bootstrap"),
+		PKI:           pki,
+		Logs:          filepath.Join(root, "logs"),
+		Certs:         certs,
+		CPCA:          filepath.Join(certs, "cp-ca.crt"),
+		LioTarget:     filepath.Join(root, "lio-target"),
+		LioSaveconfig: filepath.Join(root, "lio-target", "saveconfig.json"),
 	}
 	if agentID != "" {
 		paths.AgentPKI = filepath.Join(pki, "agent-"+agentID)

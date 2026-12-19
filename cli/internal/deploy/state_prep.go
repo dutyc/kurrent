@@ -410,6 +410,16 @@ func PrepareStoragerState(paths StoragerPaths) error {
 	if err := ensureDir(paths.Root, 0o755); err != nil {
 		return err
 	}
+	if paths.LioTarget != "" {
+		if err := ensureDir(paths.LioTarget, 0o755); err != nil {
+			return err
+		}
+	}
+	if paths.LioSaveconfig != "" {
+		if err := seedFile(paths.LioSaveconfig, []byte("{}\n"), 0o600); err != nil {
+			return err
+		}
+	}
 	if err := fsx.EnsurePrivateDir(paths.PKI); err != nil {
 		return err
 	}

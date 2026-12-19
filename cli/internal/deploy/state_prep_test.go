@@ -58,6 +58,23 @@ func TestPrepareStoragerState(t *testing.T) {
 	if paths.AgentPKI != filepath.Join(paths.PKI, "agent-aabbccddeeff") {
 		t.Fatalf("agentPKI = %s", paths.AgentPKI)
 	}
+	lio, err := os.Stat(paths.LioTarget)
+	if err != nil {
+		t.Fatalf("lio-target: %v", err)
+	}
+	if lio.Mode().Perm() != 0o755 {
+		t.Errorf("lio-target mode = %04o, want 0755", lio.Mode().Perm())
+	}
+	saveconfig, err := os.Stat(paths.LioSaveconfig)
+	if err != nil {
+		t.Fatalf("lio saveconfig: %v", err)
+	}
+	if saveconfig.Mode().Perm() != 0o600 {
+		t.Errorf("lio saveconfig mode = %04o, want 0600", saveconfig.Mode().Perm())
+	}
+	if data, err := os.ReadFile(paths.LioSaveconfig); err != nil || string(data) != "{}\n" {
+		t.Errorf("lio saveconfig = %q, err = %v", data, err)
+	}
 }
 
 func TestAssertRecordedStatePresent(t *testing.T) {

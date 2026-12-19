@@ -66,6 +66,7 @@ var legacyStateSources = []string{
 	"../bootstrap",
 	"../agent/logs",
 	"../../control_plane/state/certs",
+	"./lio/etc/target",
 }
 
 func TestRootComposePinsProjectAndStateRoot(t *testing.T) {
@@ -176,6 +177,18 @@ func TestStorageComposePinsProjectAndNodeState(t *testing.T) {
 			}
 			if !strings.Contains(source, "${KURRENT_NODE_STATE_DIR") {
 				t.Errorf("%s: %s is not sourced from KURRENT_NODE_STATE_DIR: %s", file, dest, source)
+			}
+		}
+		if strings.Contains(file, "iscsi") {
+			source, ok := destinations["/etc/rtslib-fb-target/saveconfig.json"]
+			if !ok {
+				t.Errorf("%s: missing mount for /etc/rtslib-fb-target/saveconfig.json", file)
+			} else if !strings.Contains(source, "${KURRENT_NODE_STATE_DIR") ||
+				!strings.HasSuffix(source, "/lio-target/saveconfig.json") {
+				t.Errorf("%s: /etc/rtslib-fb-target/saveconfig.json is not sourced from the node state root: %s", file, source)
+			}
+			if _, ok := destinations["/etc/rtslib-fb-target"]; ok {
+				t.Errorf("%s: /etc/rtslib-fb-target directory must not be mounted", file)
 			}
 		}
 	}
