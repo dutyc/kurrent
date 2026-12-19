@@ -14,5 +14,6 @@ RUN set -eux; \
 RUN apt-get update \
     && apt-get upgrade -y \
     && apt-get install -y --no-install-recommends \
-        targetcli-fb dbus ca-certificates procps \
+        targetcli-fb dbus ca-certificates procps kmod \
+    && mkdir -p /etc/rtslib-fb-target \
     && rm -rf /var/lib/apt/lists/*

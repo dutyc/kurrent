@@ -215,7 +215,8 @@ class LioBackend(Backend):
         self._exec("targetcli saveconfig")
 
     def capabilities(self) -> dict:
-        return {"backend": "lio", "cd": False, "persistent": "saveconfig (auto-load on start)"}
+        return {"backend": "lio", "cd": False,
+                "persistent": "saveconfig (restored on start)"}
 
     def wait_ready(self, retries: int = 30, interval: int = 2) -> None:
         for i in range(retries):
@@ -253,7 +254,7 @@ class LioBackend(Backend):
         return {"created": created, "skipped": skipped}
 
     def startup(self) -> Optional[dict]:
-        log.info("lio backend: targets auto-loaded from saveconfig, no startup scan needed")
+        log.info("lio backend: targets restored from saveconfig by container start; no startup scan")
         return None
 
 

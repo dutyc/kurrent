@@ -33,7 +33,6 @@ import ipaddress
 import logging
 import os
 import re
-import shutil
 import stat
 import struct
 from contextlib import contextmanager
@@ -85,6 +84,10 @@ class NotFound(ValueError):
 
 class Conflict(ValueError):
     """资源状态冲突（已存在/受保护/仍被引用，路由层映射 409）。"""
+
+
+class OperationError(RuntimeError):
+    """内核/configfs 操作失败（路由层映射 500）。"""
 
 
 _SAFE_NQN_RE = re.compile(r"^nqn\.[a-z0-9._:-]+$")
@@ -369,11 +372,13 @@ class NvmetManager:
     def __init__(self, root: str = CONFIGFS_NVMET, tls_port_id: str = TLS_PORT_ID,
                  tls_trsvcid: str = TLS_TRSVCID,
                  legacy_plain_port_id: str = LEGACY_PLAIN_PORT_ID,
+                 legacy_plain_trsvcid: str = LEGACY_PLAIN_TRSVCID,
                  keyring: "NvmePskKeyring | None" = None):
         self.root = root
         self.tls_port_id = tls_port_id
         self.tls_trsvcid = tls_trsvcid
         self.legacy_plain_port_id = legacy_plain_port_id
+        self.legacy_plain_trsvcid = legacy_plain_trsvcid
         self.keyring = keyring if keyring is not None else NvmePskKeyring()
         # 默认数据面端口是否就绪：由 ensure_tls_port() 置位（失败则不置位，
         # /capabilities 如实报 false，控制面据此拒绝引导）
@@ -465,7 +470,7 @@ class NvmetManager:
             self._write(port, "addr_trtype", "tcp")
             self._write(port, "addr_tsas", "tls1.3")
         except Exception:
-            shutil.rmtree(port, ignore_errors=True)
+            self._remove_dir_best_effort(port)
             raise
         return self._read_port_attrs(port_id)
 
@@ -504,14 +509,46 @@ class NvmetManager:
         subs = os.path.join(port, "subsystems")
         if os.path.isdir(subs) and os.listdir(subs):
             raise Conflict(f"port {pid} still has attached subsystems")
-        os.rmdir(port)
+        self._remove_dir_required(port, f"port {pid}")
         return pid
+
+    def _remove_dir_best_effort(self, path: str) -> None:
+        try:
+            os.rmdir(path)
+        except OSError as exc:
+            log.warning("failed to remove incomplete configfs directory %s: %s",
+                        path, exc)
+
+    def _remove_dir_required(self, path: str, what: str) -> None:
+        if os.path.isdir(path):
+            try:
+                os.rmdir(path)
+            except OSError as exc:
+                raise OperationError(f"failed to remove {what}: {exc}") from exc
+        if os.path.exists(path):
+            raise OperationError(f"failed to remove {what}")
+
+    def _replace_protected_port(self, pid: str, trsvcid: str, traddr: str,
+                                adrfam: str) -> None:
+        """拆除属性不符的受保护端口及其挂载，重建 TLS 1.3 口并恢复挂载。"""
+        port = self._port_path(pid)
+        subs = self._port_subsystems(pid)
+        for nqn in subs:
+            link = os.path.join(port, "subsystems", nqn)
+            if os.path.islink(link):
+                os.unlink(link)
+        self._remove_dir_required(port, f"protected port {pid}")
+        self._configure_tls_port(pid, trsvcid, traddr, adrfam)
+        for nqn in subs:
+            if os.path.isdir(self._sub_path(nqn)):
+                self.attach_port(nqn, pid)
 
     def ensure_tls_port(self) -> dict[str, Any]:
         """创建/确认默认数据面端口（NVMe/TCP TLS 1.3）并置位 tls_ready。
 
         未配置（空 port id）时为 no-op 且不置位——控制面据此拒绝引导。
-        已存在但属性不符（例如无 tsas 的明文口）时拒绝并保持未就绪。"""
+        属性不符（例如无 tsas 的明文口）时拆除旧挂载与端口并重建 TLS 1.3 口，
+        不让明文端口继续生效。"""
         if not self.tls_enabled:
             self.tls_ready = False
             return {"enabled": False, "reason": "NVMET_TLS_PORT_ID is empty"}
@@ -525,8 +562,9 @@ class NvmetManager:
             actual = self._read_port_attrs(pid)
             if any(actual.values()):
                 if actual != desired:
-                    raise Conflict(
-                        f"protected port {pid} exists with unexpected attributes")
+                    log.warning("protected port %s has unexpected attributes %s; "
+                                "replacing with TLS 1.3", pid, actual)
+                    self._replace_protected_port(pid, trsvcid, "0.0.0.0", "ipv4")
             else:
                 self._configure_tls_port(pid, trsvcid, "0.0.0.0", "ipv4")
         else:
@@ -546,15 +584,25 @@ class NvmetManager:
         }
 
     def remove_legacy_plain_port(self) -> str | None:
-        """拆除历史明文口（4420）：先摘子系统挂载再删口，幂等。
+        """拆除历史明文口（4420）：仅处理明文 legacy 口，先摘子系统挂载再删口。
 
-        返回被删除的端口 id，未存在则返回 None。升级后的宿主由启动流程调用一次，
-        使残留的明文数据面收敛掉；纯明文访问随之消失。"""
+        返回被删除的端口 id，未存在/受保护/属性不符则返回 None。"""
         pid = self.legacy_plain_port_id
-        if not pid:
+        if not pid or pid == self.tls_port_id:
             return None
-        port = os.path.join(self.root, "ports", pid)
+        try:
+            pid = _safe_port_id(pid)
+        except InvalidInput:
+            return None
+        port = self._port_path(pid)
         if not os.path.isdir(port):
+            return None
+        attrs = self._read_port_attrs(pid)
+        if attrs["tsas"] == "tls1.3":
+            return None
+        if attrs["trtype"] not in ("", "tcp"):
+            return None
+        if attrs["trsvcid"] and attrs["trsvcid"] != self.legacy_plain_trsvcid:
             return None
         subs = os.path.join(port, "subsystems")
         if os.path.isdir(subs):
@@ -562,7 +610,7 @@ class NvmetManager:
                 link = os.path.join(subs, nqn)
                 if os.path.islink(link):
                     os.unlink(link)
-        os.rmdir(port)
+        self._remove_dir_required(port, f"legacy plaintext port {pid}")
         return pid
 
     def attach_port(self, nqn: str, port_id: str | None = None) -> None:
@@ -671,7 +719,7 @@ class NvmetManager:
         try:
             self._write(sub, "attr_allow_any_host", "0")
         except Exception:
-            shutil.rmtree(sub, ignore_errors=True)
+            self._remove_dir_best_effort(sub)
             raise
 
     def ensure_strict(self, nqn: str) -> None:
@@ -693,9 +741,11 @@ class NvmetManager:
         self._detach_all_ports(nqn)
         self._remove_namespaces(sub)
         host_names = self._revoke_subsystem_hosts(sub)
-        shutil.rmtree(sub, ignore_errors=True)
-        for name in host_names:
-            self._gc_host(name)
+        try:
+            self._remove_dir_required(sub, f"subsystem {nqn}")
+        finally:
+            for name in host_names:
+                self._gc_host(name)
 
     def _delete_subsystem_keys(self, nqn: str) -> None:
         try:
@@ -713,7 +763,7 @@ class NvmetManager:
             if not os.path.isdir(ns):
                 continue
             self._disable_namespace(ns)
-            shutil.rmtree(ns, ignore_errors=True)
+            self._remove_dir_required(ns, f"namespace {os.path.basename(ns)}")
 
     def _revoke_subsystem_hosts(self, sub: str) -> list[str]:
         allowed = os.path.join(sub, "allowed_hosts")
@@ -789,7 +839,7 @@ class NvmetManager:
             self._write(ns, "device_path", device_path)
             self._write(ns, "enable", "1")
         except Exception:
-            shutil.rmtree(ns, ignore_errors=True)
+            self._remove_dir_best_effort(ns)
             raise
         return {"nsid": nsid, "device_path": device_path, "enable": True}
 
@@ -820,7 +870,7 @@ class NvmetManager:
         if not os.path.isdir(ns):
             raise NotFound(f"namespace not found: {nqn}/{nsid}")
         self._disable_namespace(ns)
-        shutil.rmtree(ns, ignore_errors=True)
+        self._remove_dir_required(ns, f"namespace {nqn}/{nsid}")
 
     # ------------------------------ 全局 host ------------------------------
 
@@ -835,7 +885,7 @@ class NvmetManager:
             self._write(host_dir, "dhchap_key", secret, newline=False)
         except Exception:
             if created:
-                shutil.rmtree(host_dir, ignore_errors=True)
+                self._remove_dir_best_effort(host_dir)
             raise
 
     def grant_host(self, nqn: str, hostnqn: str) -> None:
@@ -877,7 +927,7 @@ class NvmetManager:
         if refs:
             raise Conflict(
                 f"host {hostnqn} is still granted to subsystems: {', '.join(refs)}")
-        os.rmdir(host_dir)
+        self._remove_dir_required(host_dir, f"host {hostnqn}")
         return True
 
     def _gc_host(self, hostnqn: str) -> None:
@@ -1151,6 +1201,8 @@ def _http_errors():
         raise HTTPException(404, str(exc)) from exc
     except Conflict as exc:
         raise HTTPException(409, str(exc)) from exc
+    except OperationError as exc:
+        raise HTTPException(500, str(exc)) from exc
 
 
 @app.get("/healthz")
@@ -1395,7 +1447,7 @@ if __name__ == "__main__":
         info = manager.ensure_tls_port()
         if info.get("enabled"):
             log.info("data-plane port ready: %s (tsas=tls1.3)", info)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, OperationError) as exc:
         # 创建失败不阻断管理面：tls_ready 保持 false，/capabilities 如实上报，
         # 控制面据此拒绝引导（默认全链路加密，不做明文降级）
         manager.tls_ready = False
@@ -1414,7 +1466,7 @@ if __name__ == "__main__":
         if removed:
             log.warning("removed the legacy plaintext data-plane port ports/%s (trsvcid=%s)",
                         removed, LEGACY_PLAIN_TRSVCID)
-    except OSError as exc:
+    except (OSError, OperationError) as exc:
         log.error("failed to remove the legacy plaintext port (manual fix: detach ports/%s/subsystems/* then rmdir): %s",
                   LEGACY_PLAIN_PORT_ID, exc)
     # mTLS：serving cert + nodes CA 校验客户端证书链（CERT_REQUIRED；只信同伴组件）；

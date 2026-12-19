@@ -60,11 +60,14 @@ def _ca(cn: str = "kurrent-ca-nodes"):
     return key, cert
 
 
-def _leaf(ca_key, ca_cert, cn: str, serial: int, *, expired: bool = False):
+def _leaf(ca_key, ca_cert, cn: str, serial: int, *, expired: bool = False,
+          not_yet_valid: bool = False):
     key = _key()
     now = dt.datetime.now(dt.timezone.utc)
     if expired:
         before, after = now - dt.timedelta(days=30), now - dt.timedelta(days=1)
+    elif not_yet_valid:
+        before, after = now + dt.timedelta(days=1), now + dt.timedelta(days=365)
     else:
         before, after = now - dt.timedelta(days=1), now + dt.timedelta(days=365)
     cert = (x509.CertificateBuilder()
@@ -106,12 +109,13 @@ def _pem(cert) -> bytes:
 
 
 def _make_pki(tmp_path: Path, *, revoked=(), expired_client=False,
-              crl_override=None) -> dict:
+              not_yet_valid_client=False, crl_override=None) -> dict:
     pki = tmp_path / "pki"
     pki.mkdir(parents=True)
     ca_key, ca_cert = _ca()
     client_key, client_cert = _leaf(ca_key, ca_cert, "agent-23456789abcd", CLIENT_SERIAL,
-                                    expired=expired_client)
+                                    expired=expired_client,
+                                    not_yet_valid=not_yet_valid_client)
     serving_key, serving_cert = _leaf(ca_key, ca_cert, "agent-23456789abcd", SERVING_SERIAL)
     (pki / "ca-nodes.crt").write_bytes(_pem(ca_cert))
     (pki / "ca-control.crt").write_bytes(_pem(ca_cert))
@@ -259,6 +263,16 @@ def test_ensure_expired_cert_bootstraps(mod, tmp_path, monkeypatch):
     assert calls == [False]
 
 
+@pytest.mark.parametrize("mod", MODULES)
+def test_ensure_not_yet_valid_client_cert_bootstraps(mod, tmp_path, monkeypatch):
+    pki = _make_pki(tmp_path, not_yet_valid_client=True)
+    client = _client(mod, pki["dir"], token="tok.123")
+    calls = []
+    monkeypatch.setattr(client, "_enroll", lambda renew: calls.append(renew))
+    client.ensure()
+    assert calls == [False]
+
+
 def test_self_revoked_over_real_https(tmp_path, monkeypatch):
     """真实 TLS：公开 CRL 以 https 取回，组件验签后判定本机序列号已吊销。"""
     pki = _make_pki(tmp_path, revoked=[CLIENT_SERIAL])
@@ -302,6 +316,98 @@ def test_self_revoked_over_real_https(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("mod", MODULES)
+def test_ready_requires_both_matching_cert_key_pairs(mod, tmp_path):
+    cases = {
+        "missing-serving-key": lambda pki: (pki / "serving.key").unlink(),
+        "mismatched-client-key": lambda pki: (pki / "client.key").write_bytes(
+            _pem_key(_key())),
+        "corrupt-serving-cert": lambda pki: (pki / "serving.crt").write_bytes(b"bad"),
+        "missing-client-key": lambda pki: (pki / "client.key").unlink(),
+    }
+    for name, mutate in cases.items():
+        pki = _make_pki(tmp_path / name)
+        mutate(pki["dir"])
+        assert _client(mod, pki["dir"]).ready() is False, name
+
+
+@pytest.mark.parametrize("mod", MODULES)
+def test_ready_rejects_expired_serving_cert(mod, tmp_path):
+    pki = _make_pki(tmp_path)
+    ca_key, ca_cert = pki["ca_key"], pki["ca_cert"]
+    serving_key, serving_cert = _leaf(ca_key, ca_cert, "agent-23456789abcd",
+                                      SERVING_SERIAL, expired=True)
+    (pki["dir"] / "serving.crt").write_bytes(_pem(serving_cert))
+    (pki["dir"] / "serving.key").write_bytes(_pem_key(serving_key))
+    assert _client(mod, pki["dir"]).ready() is False
+
+
+@pytest.mark.parametrize("mod", MODULES)
+def test_ready_rejects_not_yet_valid_serving_cert(mod, tmp_path):
+    pki = _make_pki(tmp_path)
+    ca_key, ca_cert = pki["ca_key"], pki["ca_cert"]
+    serving_key, serving_cert = _leaf(ca_key, ca_cert, "agent-23456789abcd",
+                                      SERVING_SERIAL, not_yet_valid=True)
+    (pki["dir"] / "serving.crt").write_bytes(_pem(serving_cert))
+    (pki["dir"] / "serving.key").write_bytes(_pem_key(serving_key))
+    assert _client(mod, pki["dir"]).ready() is False
+
+
+@pytest.mark.parametrize("mod", MODULES)
+def test_ensure_corrupt_client_cert_bootstraps(mod, tmp_path, monkeypatch):
+    pki = _make_pki(tmp_path)
+    (pki["dir"] / "client.crt").write_bytes(b"corrupt")
+    client = _client(mod, pki["dir"], token="tok.123")
+    monkeypatch.setattr(client, "_self_revoked", lambda: False)
+    calls = []
+    monkeypatch.setattr(client, "_enroll", lambda renew: calls.append(renew))
+    client.ensure()
+    assert calls == [False]
+
+
+@pytest.mark.parametrize("mod", MODULES)
+def test_ensure_mismatched_client_pair_bootstraps_enroll(mod, tmp_path, monkeypatch):
+    pki = _make_pki(tmp_path)
+    (pki["dir"] / "client.key").write_bytes(_pem_key(_key()))
+    client = _client(mod, pki["dir"], token="tok.123")
+    monkeypatch.setattr(client, "_self_revoked", lambda: False)
+    calls = []
+    monkeypatch.setattr(client, "_enroll", lambda renew: calls.append(renew))
+    client.ensure()
+    assert calls == [False]
+
+
+@pytest.mark.parametrize("mod", MODULES)
+def test_ensure_serving_pair_mismatch_renews(mod, tmp_path, monkeypatch):
+    pki = _make_pki(tmp_path)
+    (pki["dir"] / "serving.key").write_bytes(_pem_key(_key()))
+    client = _client(mod, pki["dir"])
+    monkeypatch.setattr(client, "_self_revoked", lambda: False)
+    calls = []
+    monkeypatch.setattr(client, "_enroll", lambda renew: calls.append(renew))
+    client.ensure()
+    assert calls == [True]
+
+
+@pytest.mark.parametrize("mod", MODULES)
+def test_renew_threshold_ignores_non_object_policy_json(mod, tmp_path):
+    (tmp_path / mod.POLICY_FILENAME).write_text("[]\n", encoding="utf-8")
+    assert mod._renew_threshold(tmp_path) == mod.RENEW_THRESHOLD
+
+
+@pytest.mark.parametrize("mod", MODULES)
+def test_write_pem_does_not_follow_predictable_tmp_symlink(mod, tmp_path):
+    victim = tmp_path / "victim"
+    victim.write_text("safe")
+    target = tmp_path / "client.key"
+    legacy_tmp = target.with_suffix(target.suffix + ".tmp")
+    legacy_tmp.symlink_to(victim)
+    mod._write_pem(target, b"new-secret")
+    assert victim.read_text() == "safe"
+    assert target.read_bytes() == b"new-secret"
+    assert target.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.parametrize("mod", MODULES)
 def test_write_pem_creates_files_restricted_before_replace(mod, tmp_path, monkeypatch):
     """临时文件在 replace 前就受限：私钥不能出现 umask 宽权限窗口。"""
     import os
@@ -320,3 +426,32 @@ def test_write_pem_creates_files_restricted_before_replace(mod, tmp_path, monkey
     assert seen[key] == 0o600 and seen[crt] == 0o600
     assert key.stat().st_mode & 0o777 == 0o600
     assert crt.stat().st_mode & 0o777 == 0o644
+
+
+@pytest.mark.parametrize("mod", MODULES)
+def test_atomic_write_cleans_temp_when_replace_fails(mod, tmp_path, monkeypatch):
+    target = tmp_path / "client.key"
+    target.write_bytes(b"old")
+
+    def broken_replace(src, dst):
+        raise OSError("rename failed")
+
+    monkeypatch.setattr(mod.os, "replace", broken_replace)
+    with pytest.raises(OSError):
+        mod._write_pem(target, b"new")
+    assert target.read_bytes() == b"old"
+    assert list(tmp_path.glob(".*.tmp")) == []
+
+
+@pytest.mark.parametrize("mod", MODULES)
+def test_atomic_write_cleans_temp_when_write_fails(mod, tmp_path, monkeypatch):
+    target = tmp_path / "client.key"
+
+    def broken_fsync(fd):
+        raise OSError("fsync failed")
+
+    monkeypatch.setattr(mod.os, "fsync", broken_fsync)
+    with pytest.raises(OSError):
+        mod._write_pem(target, b"new")
+    assert not target.exists()
+    assert list(tmp_path.glob(".*.tmp")) == []

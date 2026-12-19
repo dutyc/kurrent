@@ -10,6 +10,7 @@
 set -uo pipefail
 
 CERT="${1:-}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FAIL=0
 WARN=0
 
@@ -52,16 +53,31 @@ else
   warn "mokutil not installed; cannot print a summary"
 fi
 
+if [[ -n "$CERT" ]]; then
+  if [[ ! -f "$CERT" ]]; then
+    fail "certificate not found: $CERT"
+    CERT=""
+  else
+    FP="$(openssl x509 -in "$CERT" -noout -fingerprint -sha256 2>/dev/null | cut -d= -f2 || true)"
+    if [[ -z "$FP" ]]; then
+      fail "certificate could not be parsed: $CERT"
+      CERT=""
+    fi
+  fi
+fi
+
 if command -v efi-readvar >/dev/null; then
   if [[ -n "$CERT" ]]; then
-    [[ -f "$CERT" ]] || { fail "certificate not found: $CERT"; CERT=""; }
-  fi
-  if [[ -n "$CERT" ]]; then
-    FP="$(openssl x509 -in "$CERT" -noout -fingerprint -sha256 2>/dev/null | cut -d= -f2)"
-    if efi-readvar -v db 2>/dev/null | grep -qi "${FP//:/}"; then
-      ok "signing certificate present in db"
+    if ! command -v python3 >/dev/null; then
+      fail "python3 not installed; cannot parse db signature lists"
     else
-      fail "signing certificate not found in db (fingerprint ${FP})"
+      DB_RESULT="$(python3 "$SCRIPT_DIR/db_contains_cert.py" "$CERT" 2>&1)"
+      DB_RC=$?
+      case "$DB_RC" in
+        0) ok "signing certificate present in db" ;;
+        1) fail "signing certificate not found in db (sha256 ${FP})" ;;
+        *) fail "cannot verify signing certificate in db: ${DB_RESULT}" ;;
+      esac
     fi
   else
     echo "  info  db entries:"

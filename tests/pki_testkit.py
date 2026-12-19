@@ -43,6 +43,17 @@ def gen_pki_dir(target: Path) -> Path:
         encoding=serialization.Encoding.PEM,
         format=serialization.PrivateFormat.TraditionalOpenSSL,
         encryption_algorithm=serialization.NoEncryption()))
+    serving_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    serving = (x509.CertificateBuilder().subject_name(cli_name).issuer_name(name)
+               .public_key(serving_key.public_key()).serial_number(x509.random_serial_number())
+               .not_valid_before(now - datetime.timedelta(days=1))
+               .not_valid_after(now + datetime.timedelta(days=365))
+               .sign(key, hashes.SHA256()))
+    (target / "serving.crt").write_bytes(serving.public_bytes(serialization.Encoding.PEM))
+    (target / "serving.key").write_bytes(serving_key.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.TraditionalOpenSSL,
+        encryption_algorithm=serialization.NoEncryption()))
     # 空 CRL：出站客户端（Agent → nvmet-host、控制面 → Agent）启动即要求 CRL 存在
     crl = (x509.CertificateRevocationListBuilder().issuer_name(name)
            .last_update(now - datetime.timedelta(minutes=5))

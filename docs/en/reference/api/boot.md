@@ -140,9 +140,13 @@ When a request carries a `mac`, the Control Plane verifies the Worker that the d
 
 It is recommended to pass at least one of `mac` or `hostname`. From iPXE, it is best to pass both:
 
-```text
-/boot-vars?mac=${mac}&hostname=${hostname}
+```ipxe
+set q-mac ${mac}
+set q-hostname ${hostname}
+/boot-vars?mac=${q-mac:uristring}&hostname=${q-hostname:uristring}
 ```
+
+Query parameter values must be URL-encoded. iPXE's `:uristring` overrides the setting's native type, so non-string settings such as `mac` and `uuid` must first be stored in string variables with `set` before encoding.
 
 > **Note**: Although `${mac:hexraw}` is technically equivalent to `${mac}` (both are normalized), some real iPXE firmware expands the `hexraw` modifier incorrectly (possibly empty). In practice, you must use colon-separated `${mac}` — do not change it back to `hexraw`.
 
@@ -240,22 +244,26 @@ In `tftp/boot.ipxe.cfg`, the trust chain of the unsigned debugging scripts fetch
 
 ```ipxe
 # Stage 3: challenge-attest — a non-secret nonce binds this boot
+# Snapshot native settings into string variables before :uristring encoding
+set q-mac ${mac}
+set q-hostname ${hostname}
 :challenge
-chain --autofree ${https-url}devices/challenge?mac=${mac} && goto quoted || goto bootvars
+chain --autofree ${https-url}devices/challenge?mac=${q-mac:uristring} && goto quoted || goto bootvars
 
 :quoted
 quote ${nonce} || goto bootvars
+set q-nonce ${nonce}
 set sigalg ecdsa-sha256-p256
 iseq ${ak-type} rsa2048 && set sigalg rsassa-pkcs1v15-sha256-2048 ||
 set attestation {"version":2,"ak":{"type":"${ak-type}","public":"${ak-public}"},"signature":{"alg":"${sigalg}","value":"${quote-sig}"},"quote":"${quote}","pcr":{"bank":"sha256","selection":[0,2,4,7]}}
-chain --autofree ${https-url}boot-vars?mac=${mac}&hostname=${hostname}&nonce=${nonce}&attestation=${attestation:uristring} || goto vars-done
+chain --autofree ${https-url}boot-vars?mac=${q-mac:uristring}&hostname=${q-hostname:uristring}&nonce=${q-nonce:uristring}&attestation=${attestation:uristring} || goto vars-done
 goto vars-done
 
 # Degraded path (challenge failed: no registered AK, or legacy firmware):
 # enforcement is on by default, so a missing quote is rejected as quote_invalid;
 # served only when enforcement is explicitly off
 :bootvars
-chain --autofree ${https-url}boot-vars?mac=${mac}&hostname=${hostname} || goto vars-done
+chain --autofree ${https-url}boot-vars?mac=${q-mac:uristring}&hostname=${q-hostname:uristring} || goto vars-done
 
 :vars-done
 isset ${iscsi-sep} || set iscsi-sep :::1:

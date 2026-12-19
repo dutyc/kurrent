@@ -38,16 +38,20 @@ services:
       - /lib/modules:/lib/modules:ro
       # 盘镜像目录：宿主路径经 KURRENT_DISK_DIR 插值（kurrent.yaml spec.agent.diskDir 权威，join 注入）
       - ${KURRENT_DISK_DIR:?run kurrent join to provide the disk directory}:/home/iscsi_img
-      - ./lio/etc/target:/etc/rtslib-fb-target
+      # LIO 运行态 saveconfig：只挂载状态根下的配置文件（join 预先创建），持久化且不写入工作区；
+      # targetcli 会把 /etc/rtslib-fb-target 目录设为 0600，不能挂载整个目录到状态根
+      - ${KURRENT_NODE_STATE_DIR:?run kurrent join to provide the node state root}/lio-target/saveconfig.json:/etc/rtslib-fb-target/saveconfig.json
     command:
       - sh
       - -c
       - |
-        mkdir -p /run/dbus
-        dbus-uuidgen --ensure || true      # 补 machine-id，
+        set -eu
+        mkdir -p /run/dbus /etc/rtslib-fb-target
+        rm -f /run/dbus/pid /run/dbus/system_bus_socket
+        dbus-uuidgen --ensure
         dbus-daemon --system --fork        # 起总线
-        targetclid                         # 起管理守
-        sleep infinity                     # 占住前台
+        targetctl restore                  # 从状态根 saveconfig 恢复 target
+        exec targetclid                    # 起管理守并占住前台
 
   # ── 存储节点 Agent（控制面数据面接口）──
   # 经 docker.sock 调度 storager-iscsi 容器；配置来源：../kurrent.yaml（kurrent join 生成/更新）

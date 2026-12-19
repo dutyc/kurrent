@@ -114,6 +114,8 @@ The nonce is single-use, short-lived, and bound to the MAC. The challenge endpoi
 GET /devices/report?mac=<MAC>&ak_public=<hex>&ak_name=<hex>&ak_type=ecc_p256&ek_public_fingerprint=<64-hex>&ek_cert_fingerprint=<64-hex>&sb=1&uuid=...&manufacturer=...
 ```
 
+Query parameter values must be URL-encoded; iPXE scripts first store native settings in string variables with `set`, then encode them with `:uristring` (`:uristring` overrides the setting type).
+
 | Field | Meaning |
 | --- | --- |
 | `mac` | Required; the device NIC MAC |
@@ -146,6 +148,8 @@ Reporting is unauthenticated and rate-limited by source IP.
 GET /boot-vars?mac=<MAC>&hostname=<name>&nonce=<nonce>&quote=<hex>&quote_sig=<hex>
 GET /boot-vars?mac=<MAC>&hostname=<name>&nonce=<nonce>&attestation=<url-encoded JSON>
 ```
+
+Query parameter values must be URL-encoded; iPXE scripts first store native settings in string variables with `set`, then encode them with `:uristring` (`:uristring` overrides the setting type).
 
 The first form is the v1 four-field encoding; the second is the v2 envelope encoding (structure under [Challenge-attestation](#challenge-attestation)). The response is a `#!ipxe` script by default; `format=json` returns the same fields as JSON (snake_case). The encoding does not change admission.
 

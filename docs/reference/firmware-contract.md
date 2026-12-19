@@ -116,6 +116,8 @@ nonce 一次性使用、短 TTL、绑定 MAC。设备不存在、未认领或已
 GET /devices/report?mac=<MAC>&ak_public=<hex>&ak_name=<hex>&ak_type=ecc_p256&ek_public_fingerprint=<64-hex>&ek_cert_fingerprint=<64-hex>&sb=1&uuid=...&manufacturer=...
 ```
 
+查询参数值须经 URL 编码；iPXE 脚本先把原生设置 `set` 为字符串变量，再使用 `:uristring` 编码（`:uristring` 会覆盖设置的原生类型）。
+
 | 字段 | 说明 |
 | --- | --- |
 | `mac` | 必填，设备网卡 MAC |
@@ -148,6 +150,8 @@ GET /devices/report?mac=<MAC>&ak_public=<hex>&ak_name=<hex>&ak_type=ecc_p256&ek_
 GET /boot-vars?mac=<MAC>&hostname=<name>&nonce=<nonce>&quote=<hex>&quote_sig=<hex>
 GET /boot-vars?mac=<MAC>&hostname=<name>&nonce=<nonce>&attestation=<url-encoded JSON>
 ```
+
+查询参数值须经 URL 编码；iPXE 脚本先把原生设置 `set` 为字符串变量，再使用 `:uristring` 编码（`:uristring` 会覆盖设置的原生类型）。
 
 第一条为 v1 四字段编码，第二条为 v2 信封编码（结构见[挑战-证明](#挑战-证明)）。响应默认为 `#!ipxe` 脚本；加 `format=json` 返回同字段的 JSON（snake_case）。编码方式不改变准入条件。
 

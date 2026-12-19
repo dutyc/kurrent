@@ -14,6 +14,7 @@ import inspect
 import logging
 import os
 import re
+import secrets
 import ssl
 import sys
 import threading
@@ -199,11 +200,38 @@ def _load_local_ca_bundle(path: Path) -> list:
         return []
 
 
+def _atomic_write_bytes(path: Path, data: bytes, mode: int = 0o600) -> None:
+    """同目录随机临时文件 + O_EXCL/O_NOFOLLOW + replace，拒绝跟随可预测 symlink。"""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(tmp, flags, mode)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    try:
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def _write_text(path: Path, text: str, ref: Path) -> None:
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.chmod(tmp, 0o644)
-    os.replace(tmp, path)
+    path = Path(path)
+    _atomic_write_bytes(path, text.encode("utf-8"), 0o644)
+    os.chmod(path, 0o644)
     _align_owner(path, ref)
 
 
