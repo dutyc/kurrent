@@ -179,9 +179,12 @@ def _default_port_id(agent_id: str) -> str:
     try:
         agent = _ensure_agent(agent_id)
         caps = agent_registry.registry.client(agent).capabilities()
-        return str((caps.get("port") or {}).get("port_id") or "")
+        port_id = str((caps.get("port") or {}).get("port_id") or "")
+        if port_id:
+            return port_id
     except Exception:
-        return ""
+        pass
+    return ""
 
 
 def _validate_spec(agent_id: str, kind: str, spec: dict, *,
@@ -217,8 +220,13 @@ def _validate_spec(agent_id: str, kind: str, spec: dict, *,
         if (adrfam == "ipv4" and addr.version != 4) or (adrfam == "ipv6" and addr.version != 6):
             raise StorageError(400, "traddr does not match adrfam")
         traddr = str(addr)
-        if owner_kind != "system" and pid == _default_port_id(agent_id):
-            raise StorageError(409, "default data-plane port is protected")
+        if owner_kind != "system":
+            default_port = _default_port_id(agent_id)
+            if not default_port:
+                raise StorageError(409, "default data-plane port is not observable; "
+                                        "refresh node state before managing ports")
+            if pid == default_port:
+                raise StorageError(409, "default data-plane port is protected")
         clean = {"port_id": pid, "trsvcid": trsvcid, "traddr": traddr,
                  "adrfam": adrfam, "trtype": "tcp", "tsas": "tls1.3"}
     elif kind == "subsystem":
@@ -268,6 +276,9 @@ def _check_parent(agent_id: str, kind: str, spec: dict, owner_kind: str,
             raise StorageError(409, f"host {spec['hostnqn']} is system-managed")
     if kind == "port_link":
         pid = spec["port_id"]
+        if owner_kind == "operator" and not default_port:
+            raise StorageError(409, "default data-plane port is not observable; "
+                                    "refresh node state before managing ports")
         if pid != default_port:
             port = repo.get_resource(agent_id, "port", pid, conn)
             if not port or port["deleted"]:
@@ -284,7 +295,8 @@ def _check_owner(row: dict, internal_owner: tuple[str, str] | None) -> None:
                      "change it through the owning Worker/system-disk workflow")
 
 
-def _resource_view(row: dict, observed: dict, node: dict, steps: list[dict]) -> dict:
+def _resource_view(row: dict, observed: dict, node: dict, steps: list[dict],
+                   default_port: str = "") -> dict:
     kind, rid, spec = row["kind"], row["resource_id"], row["spec"]
     actual = _observed_for(observed, kind, rid, spec)
     failed = [s for s in steps if s.get("kind") == kind and s.get("id") == rid
@@ -315,6 +327,8 @@ def _resource_view(row: dict, observed: dict, node: dict, steps: list[dict]) -> 
         "foreign": False,
         "desired": True,
     }
+    if kind == "port":
+        view["protected"] = bool(default_port and rid == default_port)
     if kind == "host":
         source = spec.get("credential_source", "local")
         view["credential_source"] = source
@@ -523,12 +537,12 @@ def topology_view(agent_id: str) -> dict:
         "namespace": "namespaces", "host": "hosts", "grant": "grants",
         "port_link": "port_links",
     }
+    default_port = _default_port_id(agent_id)
     for row in rows:
         resources[kind_key[row["kind"]]].append(
-            _resource_view(row, observed, node, steps))
+            _resource_view(row, observed, node, steps, default_port=default_port))
 
     # 实际存在但无对应期望记录的对象：foreign（默认端口为系统内置，不作为 foreign）
-    default_port = str(((observed.get("capabilities") or {}).get("port") or {}).get("port_id") or "")
     for v in observed.get("volumes", []):
         if ("volume", v.get("name", "")) not in desired_ids:
             resources["volumes"].append({
@@ -676,10 +690,11 @@ def _cleanup_tombstones(agent_id: str, observed: dict) -> None:
         if not row["deleted"]:
             continue
         if row["resource_id"] not in ids[key_map[row["kind"]]]:
-            if (row["kind"] == "host"
-                    and row["spec"].get("credential_source", "local") == "local"):
-                repo.delete_host_credential(agent_id, row["resource_id"])
-            repo.delete_resource(agent_id, row["kind"], row["resource_id"])
+            delete_cred = (row["kind"] == "host"
+                           and row["spec"].get("credential_source", "local") == "local")
+            repo.delete_resource_if_tombstone(
+                agent_id, row["kind"], row["resource_id"], row["generation"],
+                delete_host_credential=delete_cred)
 
 
 def _resolve_host(agent_id: str, row: dict, overrides: dict | None) -> tuple[str, int] | None:
@@ -783,13 +798,20 @@ def refresh_node_state(agent_id: str) -> dict:
             repo.upsert_node_state(agent_id, reachable=False, last_error=detail)
             raise StorageError(503, detail) from None
         executor = state.get("executor") or {}
-        node = repo.upsert_node_state(
-            agent_id,
-            observed=state,
-            observed_at=state.get("observed_at") or _now(),
-            observed_revision=int(executor.get("applied_revision") or 0),
-            reachable=True,
-        )
+        observed_rev = int(executor.get("applied_revision") or 0)
+        previous = repo.get_node_state(agent_id) or {}
+        desired_rev = int(previous.get("desired_revision") or 0)
+        last_status = (executor.get("last_result") or {}).get("status")
+        fields = {
+            "observed": state,
+            "observed_at": state.get("observed_at") or _now(),
+            "observed_revision": observed_rev,
+            "reachable": True,
+        }
+        if (observed_rev >= desired_rev and last_status == "ok"
+                and not previous.get("reachable")):
+            fields.update(last_error="", retry_count=0, next_retry_at="")
+        node = repo.upsert_node_state(agent_id, **fields)
         return node
 
 
@@ -998,7 +1020,7 @@ def create_resource(agent_id: str, kind: str, spec: dict, *,
             "error": result.get("error", ""), "steps": result.get("steps", []),
             "resource": _resource_view(
                 row, node_state.get("observed") or {}, node_state,
-                result.get("steps") or [])}
+                result.get("steps") or [], default_port=_default_port_id(agent_id))}
 
 
 def delete_resource(agent_id: str, kind: str, rid: str, *,
@@ -1006,8 +1028,13 @@ def delete_resource(agent_id: str, kind: str, rid: str, *,
                     trigger: str = "api", record: bool = True) -> dict:
     _ensure_agent(agent_id)
     rid = _canonical_rid(kind, rid)
-    if kind == "port" and rid == _default_port_id(agent_id):
-        raise StorageError(409, "default data-plane port is protected")
+    if kind == "port":
+        default_port = _default_port_id(agent_id)
+        if not default_port:
+            raise StorageError(409, "default data-plane port is not observable; "
+                                    "refresh node state before managing ports")
+        if rid == default_port:
+            raise StorageError(409, "default data-plane port is protected")
     opid = operation_id or new_operation_id()
     with tx_mod.tx() as conn:
         row = repo.get_resource(agent_id, kind, rid, conn)

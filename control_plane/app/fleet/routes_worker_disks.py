@@ -82,13 +82,24 @@ def _nvmet_disk_resources(worker_id: str, agent, caps: dict[str, Any], *,
         raise HTTPException(exc.status_code, {"agent": agent.id, "error": exc.detail}) from None
     if result.get("status") != "ok":
         detail = result.get("error") or "nvmet resource provisioning failed"
+        iqn = nqn_to_iqn(disk_nqn)
         try:
-            storage_svc.remove_system_disk_by_nqn(
+            cleanup = storage_svc.remove_system_disk_by_nqn(
                 agent.id, disk_nqn, delete_file=True, volume_name=disk_filename)
-        except Exception:
-            pass
+            if cleanup.get("status") in ("ok", "skipped"):
+                record("agent.discard_disk", "ok", worker_id=worker_id,
+                       agent=agent.id, iqn=iqn)
+            else:
+                cleanup_err = (cleanup.get("error")
+                               or f"delete resources failed: {cleanup.get('status')}")
+                record("agent.discard_disk", "failed", worker_id=worker_id,
+                       agent=agent.id, iqn=iqn, error=cleanup_err)
+        except Exception as exc:
+            log.warning("failed to discard nvmet disk resources %s: %s", iqn, exc)
+            record("agent.discard_disk", "failed", worker_id=worker_id,
+                   agent=agent.id, iqn=iqn, error=str(exc))
         record("agent.create_disk", "failed", worker_id=worker_id, agent=agent.id,
-               iqn=nqn_to_iqn(disk_nqn), error=detail)
+               iqn=iqn, error=detail)
         raise HTTPException(502, {"agent": agent.id, "error": detail})
     return {"backing": disk_filename, "hostnqn": hostnqn, "backend": "nvmet"}
 
@@ -214,14 +225,18 @@ def _create_worker_disk_locked(worker_id: str, os_name: str, os_version: str,
                     current["state"] = "ready"
                 workers_repo.upsert(worker_id, current, conn)
                 record("workers.disk.write", "ok", worker_id=worker_id, iqn=disk_record["iqn"])
-        except HTTPException:
+        except Exception:
             _discard_disk_resources(disk_client, disk_result, disk_nqn, disk_iqn, worker_id, disk_agent.id)
             raise
 
         record("worker.disk.create", "succeeded", worker_id=worker_id, client=client_ip)
         # 建盘即签发：nvmet 子系统与其认证密钥同时就位（已有密钥保留，不轮换）
-        _issue_credential(worker_id, disk_caps.get("backend", ""))
-        _push_credentials(worker_id)  # 新子系统须登记 hosts（有密钥即注入）
+        try:
+            _issue_credential(worker_id, disk_caps.get("backend", ""))
+            _push_credentials(worker_id)  # 新子系统须登记 hosts（有密钥即注入）
+        except Exception as exc:
+            log.warning("credential step failed after disk commit for %s: %s", worker_id, exc)
+            record("credential.push", "failed", worker_id=worker_id, error=str(exc))
         return _enrich_worker(worker_id, workers_repo.get(worker_id) or record_)
     except HTTPException:
         raise  # 校验类错误（agent 角色/排空 4xx）原样透出，不落 500
@@ -403,7 +418,7 @@ def batch_create_worker_disks(req: BatchCreateWorkerDiskRequest, request: Reques
                             client=client_ip,
                             changes=f"default_disk:{os_tag}",
                         )
-                except HTTPException:
+                except Exception:
                     _discard_disk_resources(disk_client, disk_result, disk_nqn, disk_iqn, worker_id, disk_agent.id)
                     raise
                 backend = disk_caps.get("backend", "")

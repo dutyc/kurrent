@@ -385,6 +385,197 @@ def test_system_host_tombstone_revived_for_next_disk(client, auth_headers, nvmet
     assert any(h["hostnqn"] == hostnqn and not h.get("deleted") for h in snap["hosts"])
 
 
+def test_tombstone_cleanup_does_not_delete_revived_resource(
+        client, auth_headers, nvmet_agent_client, monkeypatch):
+    from control_plane.app.fleet import storage_resources as storage_svc
+    from control_plane.app.storage import storage_resources as repo
+
+    _agent(client, auth_headers)
+    spec = {"name": "revived.img", "size": "1G", "master": ""}
+    repo.upsert_resource(AGENT_ID, "volume", "revived.img", spec,
+                         owner_kind="operator", deleted=True)
+    original_list = repo.list_resources
+
+    def racing_list(*args, **kwargs):
+        rows = original_list(*args, **kwargs)
+        # 快照取得后，另一个流程复活了该墓碑行
+        repo.upsert_resource(AGENT_ID, "volume", "revived.img", spec,
+                             owner_kind="operator", deleted=False)
+        return rows
+
+    monkeypatch.setattr(storage_svc.repo, "list_resources", racing_list)
+    storage_svc._cleanup_tombstones(AGENT_ID, {
+        "volumes": [], "ports": [], "subsystems": [], "namespaces": [],
+        "hosts": [], "grants": [], "port_links": [],
+    })
+    row = repo.get_resource(AGENT_ID, "volume", "revived.img")
+    assert row is not None and row["deleted"] is False
+
+
+def test_refresh_node_state_success_clears_old_error_and_retry(
+        client, auth_headers, nvmet_agent_client):
+    from control_plane.app.storage import storage_resources as repo
+
+    _agent(client, auth_headers)
+    repo.upsert_node_state(AGENT_ID, reachable=False, last_error="old failure",
+                           retry_count=3,
+                           next_retry_at="2026-12-16T00:00:00+00:00")
+    view = _resources(client, auth_headers)
+    node = view["node"]
+    assert node["reachable"] is True
+    assert node["last_error"] == ""
+    assert node["retry_count"] == 0
+    assert node["next_retry_at"] == ""
+
+
+def test_refresh_node_state_preserves_error_while_not_converged(
+        client, auth_headers, nvmet_agent_client):
+    from control_plane.app.storage import storage_resources as repo
+
+    _agent(client, auth_headers)
+    nvmet_agent_client.accepted_revision = 5
+    nvmet_agent_client.applied_revision = 4
+    repo.upsert_node_state(AGENT_ID, desired_revision=5, observed_revision=4,
+                           reachable=False, last_error="reconcile pending",
+                           retry_count=2,
+                           next_retry_at="2099-01-01T00:00:00+00:00")
+    view = _resources(client, auth_headers)
+    node = view["node"]
+    assert node["reachable"] is True
+    assert node["observed_revision"] == 4
+    assert node["desired_revision"] == 5
+    assert node["last_error"] == "reconcile pending"
+    assert node["retry_count"] == 2
+    assert node["next_retry_at"] == "2099-01-01T00:00:00+00:00"
+
+
+def test_refresh_node_state_preserves_error_when_agent_last_result_partial(
+        client, auth_headers, nvmet_agent_client):
+    from control_plane.app.storage import storage_resources as repo
+
+    _agent(client, auth_headers)
+    nvmet_agent_client.accepted_revision = 3
+    nvmet_agent_client.applied_revision = 3
+    nvmet_agent_client.last_result_status = "partial"
+    repo.upsert_node_state(AGENT_ID, desired_revision=3, observed_revision=3,
+                           reachable=False, last_error="apply partially failed",
+                           retry_count=2,
+                           next_retry_at="2099-01-01T00:00:00+00:00")
+    view = _resources(client, auth_headers)
+    node = view["node"]
+    assert node["last_error"] == "apply partially failed"
+    assert node["retry_count"] == 2
+    assert node["next_retry_at"] == "2099-01-01T00:00:00+00:00"
+
+
+def test_refresh_node_state_preserves_reachable_side_error(
+        client, auth_headers, nvmet_agent_client):
+    """已接受快照但控制面步骤失败（如 kick）时，refresh 不得吞掉错误。"""
+    from control_plane.app.storage import storage_resources as repo
+
+    _agent(client, auth_headers)
+    nvmet_agent_client.accepted_revision = 2
+    nvmet_agent_client.applied_revision = 2
+    repo.upsert_node_state(AGENT_ID, desired_revision=2, observed_revision=2,
+                           reachable=True, last_error=f"kick subsystem {NQN} failed: timeout",
+                           retry_count=1,
+                           next_retry_at="2099-01-01T00:00:00+00:00")
+    view = _resources(client, auth_headers)
+    node = view["node"]
+    assert node["last_error"] == f"kick subsystem {NQN} failed: timeout"
+    assert node["retry_count"] == 1
+    assert node["next_retry_at"] == "2099-01-01T00:00:00+00:00"
+
+
+def test_protected_default_port_projection_for_desired_row(
+        client, auth_headers, nvmet_agent_client):
+    from control_plane.app.storage import storage_resources as repo
+
+    _agent(client, auth_headers)
+    nvmet_agent_client.default_port["port_id"] = "2"
+    repo.upsert_resource(AGENT_ID, "port", "2", {
+        "port_id": "2", "trsvcid": "4421", "traddr": "0.0.0.0",
+        "adrfam": "ipv4", "trtype": "tcp", "tsas": "tls1.3",
+    }, owner_kind="operator")
+    view = _resources(client, auth_headers)
+    port = next(p for p in view["resources"]["ports"] if p["id"] == "2")
+    assert port["protected"] is True
+
+
+def test_tombstone_conditional_delete_checks_generation_and_credential(
+        client, auth_headers):
+    from control_plane.app.storage import storage_resources as repo
+
+    _agent(client, auth_headers)
+    spec = {"name": "gen.img", "size": "1G", "master": ""}
+    row = repo.upsert_resource(AGENT_ID, "volume", "gen.img", spec, deleted=True)
+    assert repo.delete_resource_if_tombstone(
+        AGENT_ID, "volume", "gen.img", row["generation"] + 1) is False
+    assert repo.get_resource(AGENT_ID, "volume", "gen.img") is not None
+    assert repo.delete_resource_if_tombstone(
+        AGENT_ID, "volume", "gen.img", row["generation"]) is True
+    assert repo.get_resource(AGENT_ID, "volume", "gen.img") is None
+
+    repo.upsert_host_credential(AGENT_ID, HOST_NQN, SECRET)
+    host = repo.upsert_resource(
+        AGENT_ID, "host", HOST_NQN,
+        {"hostnqn": HOST_NQN, "credential_source": "local"}, deleted=True)
+    assert repo.delete_resource_if_tombstone(
+        AGENT_ID, "host", HOST_NQN, host["generation"],
+        delete_host_credential=True) is True
+    assert repo.get_host_credential(AGENT_ID, HOST_NQN) is None
+
+    worker_source_host = BASE + ":host.worker-02"
+    repo.upsert_host_credential(AGENT_ID, worker_source_host, SECRET)
+    try:
+        host = repo.upsert_resource(
+            AGENT_ID, "host", worker_source_host,
+            {"hostnqn": worker_source_host, "credential_source": "worker:worker-01"},
+            deleted=True)
+        assert repo.delete_resource_if_tombstone(
+            AGENT_ID, "host", worker_source_host, host["generation"],
+            delete_host_credential=True) is True
+        assert repo.get_host_credential(AGENT_ID, worker_source_host) is not None
+    finally:
+        repo.delete_host_credential(AGENT_ID, worker_source_host)
+
+
+def test_port_management_rejected_when_default_port_unobservable(
+        client, auth_headers, nvmet_agent_client):
+    _agent(client, auth_headers)
+
+    def offline():
+        raise RuntimeError("agent offline")
+
+    nvmet_agent_client.capabilities = offline
+    for pid in ("2", "3"):
+        res = client.post(f"{_path()}/ports", json={
+            "port_id": pid, "trsvcid": "4421"}, headers=auth_headers)
+        assert res.status_code == 409, pid
+        assert "not observable" in res.json()["detail"]
+    res = client.delete(f"{_path()}/ports/2", headers=auth_headers)
+    assert res.status_code == 409
+    assert "not observable" in res.json()["detail"]
+
+    nvmet_agent_client.capabilities = lambda: {}
+    res = client.post(f"{_path()}/ports", json={
+        "port_id": "2", "trsvcid": "4421"}, headers=auth_headers)
+    assert res.status_code == 409
+
+
+def test_custom_default_port_uses_observed_port_id(
+        client, auth_headers, nvmet_agent_client):
+    _agent(client, auth_headers)
+    nvmet_agent_client.default_port["port_id"] = "4"
+    res = client.post(f"{_path()}/ports", json={
+        "port_id": "4", "trsvcid": "4421"}, headers=auth_headers)
+    assert res.status_code == 409
+    assert "protected" in res.json()["detail"]
+    res = client.post(f"{_path()}/ports", json={
+        "port_id": "2", "trsvcid": "4422"}, headers=auth_headers)
+    assert res.status_code == 201, res.text
+
+
 def test_background_reconcile_audits_only_on_change(client, auth_headers, nvmet_agent_client):
     import datetime as dt
 

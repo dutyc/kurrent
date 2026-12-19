@@ -228,6 +228,7 @@ class FakeNvmetAgentClient:
         self.apply_error: str = ""
         self.psk_present: bool = True
         self.steps: list[dict] = []
+        self.last_result_status: str = "ok"
         self.apply_count = 0
         self.default_port = {"port_id": "1", "trsvcid": "4421", "traddr": "0.0.0.0",
                              "adrfam": "ipv4", "tsas": "tls1.3"}
@@ -299,7 +300,7 @@ class FakeNvmetAgentClient:
                 "cache_loaded": bool(self.snapshot),
                 "last_sync_at": "2026-12-16T00:00:00+00:00",
                 "last_error": "",
-                "last_result": {"status": "ok", "steps": self.steps},
+                "last_result": {"status": self.last_result_status, "steps": self.steps},
             },
         }
 

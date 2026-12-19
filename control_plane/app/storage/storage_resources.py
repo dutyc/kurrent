@@ -116,6 +116,36 @@ def delete_resource(agent_id: str, kind: str, resource_id: str, conn=None) -> No
             "DELETE FROM storage_resources WHERE agent_id=? AND kind=? AND resource_id=?",
             (agent_id, kind, resource_id))
 
+def delete_resource_if_tombstone(agent_id: str, kind: str, resource_id: str,
+                                 generation: int, *, delete_host_credential: bool = False,
+                                 conn=None) -> bool:
+    """仅当行仍处于同一代墓碑状态时删除；并发复活后条件不满足返回 False。"""
+    with tx(conn) as c:
+        row = c.execute(
+            "SELECT generation, deleted, spec FROM storage_resources "
+            "WHERE agent_id=? AND kind=? AND resource_id=?",
+            (agent_id, kind, resource_id)).fetchone()
+        if not row or not row["deleted"] or int(row["generation"]) != int(generation):
+            return False
+        cur = c.execute(
+            "DELETE FROM storage_resources WHERE agent_id=? AND kind=? AND resource_id=? "
+            "AND deleted=1 AND generation=?",
+            (agent_id, kind, resource_id, int(generation)))
+        if cur.rowcount != 1:
+            return False
+        if delete_host_credential:
+            try:
+                spec = json.loads(row["spec"] or "{}")
+            except ValueError:
+                spec = {}
+            if isinstance(spec, dict) and spec.get("credential_source", "local") == "local":
+                c.execute(
+                    "DELETE FROM storage_host_credentials WHERE agent_id=? AND hostnqn=?",
+                    (agent_id, resource_id))
+        return True
+
+
+
 
 def bump_desired_revision(agent_id: str, conn=None) -> int:
     now = _now()

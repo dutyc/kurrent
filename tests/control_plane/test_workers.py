@@ -885,6 +885,151 @@ class TestDiskCreateSerialization:
         assert len(client.get("/workers/worker-01", headers=auth_headers).json()["disks"]) == 1
 
 
+def _register_nvmet_agent(client, auth_headers):
+    res = client.post("/agents", json={
+        "id": "a1b2c3d4e5f6", "base_url": "http://a1b2c3d4e5f6:8000",
+        "role": {"disk": True, "cd": False}}, headers=auth_headers)
+    assert res.status_code == 201, res.text
+
+
+def test_single_disk_create_non_http_tx_error_compensates(client, auth_headers,
+                                                           nvmet_agent_client, monkeypatch):
+    from control_plane.app.fleet import routes_worker_disks as rwd
+
+    _register_nvmet_agent(client, auth_headers)
+    client.post("/workers", json={"worker_id": "worker-01"}, headers=auth_headers)
+
+    def broken_add(*args, **kwargs):
+        raise RuntimeError("sqlite database is locked")
+
+    monkeypatch.setattr(rwd, "add_worker_disk", broken_add)
+    res = client.post("/workers/worker-01/luns/disk", json={
+        "type": "master", "os": "ubuntu", "name": "ubuntu-24.04-master",
+    }, headers=auth_headers)
+    assert res.status_code == 500
+    snap = nvmet_agent_client.snapshot
+    assert [s for s in snap["subsystems"] if not s.get("deleted")] == []
+    assert [v for v in snap["volumes"] if not v.get("deleted")] == []
+
+
+def test_batch_disk_create_non_http_tx_error_compensates(client, auth_headers,
+                                                          nvmet_agent_client, monkeypatch):
+    from control_plane.app.fleet import routes_worker_disks as rwd
+
+    _register_nvmet_agent(client, auth_headers)
+    client.post("/workers", json={"worker_id": "worker-01"}, headers=auth_headers)
+
+    def broken_add(*args, **kwargs):
+        raise RuntimeError("sqlite database is locked")
+
+    monkeypatch.setattr(rwd, "add_worker_disk", broken_add)
+    res = client.post("/workers/luns/disk/batch", json={
+        "targets": [{"worker_id": "worker-01", "agent": "a1b2c3d4e5f6"}],
+        "type": "master", "os": "ubuntu", "name": "ubuntu-24.04-master",
+    }, headers=auth_headers)
+    assert res.status_code == 200
+    assert res.json()["succeeded"] == []
+    assert res.json()["failed"]
+    snap = nvmet_agent_client.snapshot
+    assert [s for s in snap["subsystems"] if not s.get("deleted")] == []
+    assert [v for v in snap["volumes"] if not v.get("deleted")] == []
+
+
+def test_single_disk_create_credential_failure_keeps_committed_disk(
+        client, auth_headers, nvmet_agent_client, monkeypatch):
+    from control_plane.app.fleet import routes_worker_disks as rwd
+
+    _register_nvmet_agent(client, auth_headers)
+    client.post("/workers", json={"worker_id": "worker-01"}, headers=auth_headers)
+
+    def broken_push(worker_id):
+        raise RuntimeError("credential push exploded")
+
+    monkeypatch.setattr(rwd, "_push_credentials", broken_push)
+    res = client.post("/workers/worker-01/luns/disk", json={
+        "type": "master", "os": "ubuntu", "name": "ubuntu-24.04-master",
+    }, headers=auth_headers)
+    assert res.status_code == 201, res.text
+    worker = client.get("/workers/worker-01", headers=auth_headers).json()
+    assert len(worker["disks"]) == 1
+    # 审计里记录凭据步骤失败，而不是把已建盘报成失败
+    from db_helpers import operations_text
+    text = operations_text()
+    assert "credential.push" in text
+    assert "credential push exploded" in text
+    failed = [e for e in text.splitlines() if "worker.disk.create" in e and '"failed"' in e]
+    assert failed == []
+
+
+def test_nvmet_disk_provision_failure_cleanup_error_is_audited(
+        client, auth_headers, nvmet_agent_client, monkeypatch):
+    from control_plane.app.fleet import storage_resources as storage_svc
+    from db_helpers import operations_text
+
+    _register_nvmet_agent(client, auth_headers)
+    client.post("/workers", json={"worker_id": "worker-01"}, headers=auth_headers)
+    monkeypatch.setattr(storage_svc, "provision_system_disk",
+                        lambda *a, **k: {"status": "partial", "error": "provision failed"})
+
+    def broken_remove(*args, **kwargs):
+        raise RuntimeError("cleanup backend down")
+
+    monkeypatch.setattr(storage_svc, "remove_system_disk_by_nqn", broken_remove)
+    res = client.post("/workers/worker-01/luns/disk", json={
+        "type": "master", "os": "ubuntu", "name": "ubuntu-24.04-master",
+    }, headers=auth_headers)
+    assert res.status_code == 502
+    text = operations_text()
+    assert "agent.discard_disk" in text
+    assert "cleanup backend down" in text
+
+
+def test_nvmet_disk_provision_failure_cleanup_status_error_is_audited(
+        client, auth_headers, nvmet_agent_client, monkeypatch):
+    from control_plane.app.fleet import storage_resources as storage_svc
+    from db_helpers import operations_text
+
+    _register_nvmet_agent(client, auth_headers)
+    client.post("/workers", json={"worker_id": "worker-01"}, headers=auth_headers)
+    monkeypatch.setattr(storage_svc, "provision_system_disk",
+                        lambda *a, **k: {"status": "partial", "error": "provision failed"})
+    monkeypatch.setattr(storage_svc, "remove_system_disk_by_nqn",
+                        lambda *a, **k: {"status": "failed", "error": "cleanup refused"})
+    res = client.post("/workers/worker-01/luns/disk", json={
+        "type": "master", "os": "ubuntu", "name": "ubuntu-24.04-master",
+    }, headers=auth_headers)
+    assert res.status_code == 502
+    text = operations_text()
+    assert "agent.discard_disk" in text
+    assert "cleanup refused" in text
+    assert "agent.create_disk" in text and "provision failed" in text
+
+
+def test_batch_disk_create_credential_failure_keeps_committed_disk(
+        client, auth_headers, nvmet_agent_client, monkeypatch):
+    from control_plane.app.fleet import routes_worker_disks as rwd
+    from db_helpers import operations_text
+
+    _register_nvmet_agent(client, auth_headers)
+    client.post("/workers", json={"worker_id": "worker-01"}, headers=auth_headers)
+
+    def broken_push(worker_id):
+        raise RuntimeError("batch credential push exploded")
+
+    monkeypatch.setattr(rwd, "_push_credentials", broken_push)
+    res = client.post("/workers/luns/disk/batch", json={
+        "type": "master", "os": "ubuntu", "name": "ubuntu-24.04-master",
+        "targets": [{"worker_id": "worker-01", "agent": "a1b2c3d4e5f6"}],
+    }, headers=auth_headers)
+    assert res.status_code == 200
+    assert len(res.json()["succeeded"]) == 1
+    worker = client.get("/workers/worker-01", headers=auth_headers).json()
+    assert len(worker["disks"]) == 1
+    text = operations_text()
+    assert "credential.push" in text
+    assert "batch credential push exploded" in text
+
+
 def test_discard_failure_is_recorded(client, auth_headers, monkeypatch):
     """补偿删 target 失败不能只有日志：孤儿盘要进运营审计。"""
     from db_helpers import operations_text
