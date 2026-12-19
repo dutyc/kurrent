@@ -190,21 +190,65 @@ def test_ensure_tls_port_writes_tsas(client, configfs, nvmet):
     assert not (configfs / "ports" / nvmet.manager.legacy_plain_port_id).exists()
 
 
-def test_ensure_tls_port_rejects_plaintext_default(client, configfs, nvmet):
-    """默认口若残留为无 tsas 的明文配置，ensure_tls_port 拒绝并保持未就绪。"""
+def test_ensure_tls_port_replaces_plaintext_default_and_detaches(client, configfs, nvmet):
+    """受保护口若残留明文配置：拆除旧挂载与端口后重建 TLS 1.3 口并恢复挂载。"""
     port = configfs / "ports" / nvmet.manager.tls_port_id
     port.mkdir(parents=True)
     (port / "addr_trtype").write_text("tcp")
     (port / "addr_traddr").write_text("0.0.0.0")
     (port / "addr_adrfam").write_text("ipv4")
     (port / "addr_trsvcid").write_text("4421")
-    with pytest.raises(nvmet.Conflict):
-        nvmet.manager.ensure_tls_port()
-    assert nvmet.manager.tls_ready is False
-    topo = client.get("/topology").json()
-    assert topo["ports"][0]["protected"] is True
-    assert topo["ports"][0]["tsas"] == "none"
-    assert topo["ports"][0]["ready"] is False
+    (port / "subsystems").mkdir()
+    sub = configfs / "subsystems" / NQN
+    sub.mkdir(parents=True)
+    link = port / "subsystems" / NQN
+    os.symlink(sub, link)
+    unlinked, attached = [], []
+    real_unlink = os.unlink
+    real_attach = nvmet.manager.attach_port
+
+    def spy_unlink(path):
+        unlinked.append(str(path))
+        return real_unlink(path)
+
+    def spy_attach(nqn, port_id=None):
+        attached.append((nqn, port_id))
+        return real_attach(nqn, port_id)
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(os, "unlink", spy_unlink)
+    monkeypatch.setattr(nvmet.manager, "attach_port", spy_attach)
+    try:
+        info = nvmet.manager.ensure_tls_port()
+    finally:
+        monkeypatch.undo()
+    assert info["enabled"] is True and info["tsas"] == "tls1.3"
+    assert nvmet.manager.tls_ready is True
+    assert any(path.endswith(os.path.join("ports", nvmet.manager.tls_port_id,
+                                          "subsystems", NQN)) for path in unlinked)
+    assert attached == [(NQN, nvmet.manager.tls_port_id)]
+    assert (port / "addr_tsas").read_text().strip() == "tls1.3"
+    assert os.path.islink(link)
+
+
+def test_ensure_tls_port_replace_rmdir_failure_raises_operation_error(
+        client, configfs, nvmet, monkeypatch):
+    port = configfs / "ports" / nvmet.manager.tls_port_id
+    port.mkdir(parents=True)
+    (port / "addr_trtype").write_text("tcp")
+    (port / "addr_traddr").write_text("0.0.0.0")
+    (port / "addr_adrfam").write_text("ipv4")
+    (port / "addr_trsvcid").write_text("4421")
+    (port / "subsystems").mkdir()
+
+    def broken_rmdir(path, *args, **kwargs):
+        raise OSError("rmdir failed")
+
+    with monkeypatch.context() as m:
+        m.setattr(nvmet.os, "rmdir", broken_rmdir)
+        with pytest.raises(nvmet.OperationError, match="failed to remove protected port"):
+            nvmet.manager.ensure_tls_port()
+        assert nvmet.manager.tls_ready is False
 
 
 def test_create_port_extra_tls(client, configfs, nvmet):
@@ -290,6 +334,22 @@ def test_delete_port_extra(client, configfs):
     assert client.delete("/ports/3").status_code == 404
 
 
+def test_delete_port_rmdir_failure_is_not_reported_success(
+        client, configfs, nvmet, monkeypatch):
+    client.post("/ports", json={"port_id": "3", "trsvcid": "4422"})
+
+    def broken_rmdir(path, *args, **kwargs):
+        raise OSError("rmdir failed")
+
+    with monkeypatch.context() as m:
+        m.setattr(nvmet.os, "rmdir", broken_rmdir)
+        res = client.delete("/ports/3")
+        assert res.status_code == 500
+        assert "failed to remove port" in res.json()["detail"]
+        assert (configfs / "ports" / "3").is_dir()
+    assert client.delete("/ports/3").status_code == 200
+
+
 def test_delete_port_protected_rejected(client, configfs, nvmet):
     nvmet.manager.ensure_tls_port()
     res = client.delete(f"/ports/{nvmet.manager.tls_port_id}")
@@ -329,6 +389,66 @@ def test_remove_legacy_plain_port(client, configfs, nvmet):
     assert nvmet.manager.remove_legacy_plain_port() == nvmet.manager.legacy_plain_port_id
     assert not plain.exists()
     assert nvmet.manager.remove_legacy_plain_port() is None  # 幂等
+
+
+def test_remove_legacy_plain_port_rmdir_failure_raises_operation_error(
+        client, configfs, nvmet, monkeypatch):
+    plain = configfs / "ports" / nvmet.manager.legacy_plain_port_id
+    (plain / "subsystems").mkdir(parents=True)
+
+    def broken_rmdir(path, *args, **kwargs):
+        raise OSError("rmdir failed")
+
+    with monkeypatch.context() as m:
+        m.setattr(nvmet.os, "rmdir", broken_rmdir)
+        with pytest.raises(nvmet.OperationError, match="failed to remove legacy plaintext port"):
+            nvmet.manager.remove_legacy_plain_port()
+    assert nvmet.manager.remove_legacy_plain_port() == nvmet.manager.legacy_plain_port_id
+
+
+def test_remove_legacy_plain_port_keeps_legal_tls_port_with_same_id(client, configfs, nvmet):
+    """legacy 清理不得删除使用同一 id 的合法 TLS 1.3 端口及挂载。"""
+    tls = configfs / "ports" / nvmet.manager.legacy_plain_port_id
+    tls.mkdir(parents=True)
+    (tls / "addr_trtype").write_text("tcp")
+    (tls / "addr_traddr").write_text("0.0.0.0")
+    (tls / "addr_adrfam").write_text("ipv4")
+    (tls / "addr_trsvcid").write_text("4421")
+    (tls / "addr_tsas").write_text("tls1.3")
+    (tls / "subsystems").mkdir()
+    os.symlink(configfs / "subsystems", tls / "subsystems" / NQN)
+    assert nvmet.manager.remove_legacy_plain_port() is None
+    assert (tls / "addr_tsas").read_text().strip() == "tls1.3"
+    assert os.path.islink(tls / "subsystems" / NQN)
+
+
+@pytest.mark.parametrize("attrs", [
+    {"addr_trtype": "rdma"},
+    {"addr_trsvcid": "4422"},
+])
+def test_remove_legacy_plain_port_ignores_unrelated_port(
+        client, configfs, nvmet, attrs):
+    port = configfs / "ports" / nvmet.manager.legacy_plain_port_id
+    port.mkdir(parents=True)
+    defaults = {"addr_trtype": "tcp", "addr_traddr": "0.0.0.0",
+                "addr_adrfam": "ipv4", "addr_trsvcid": "4420"}
+    defaults.update(attrs)
+    for name, value in defaults.items():
+        (port / name).write_text(value)
+    (port / "subsystems").mkdir()
+    os.symlink(configfs / "subsystems", port / "subsystems" / NQN)
+    assert nvmet.manager.remove_legacy_plain_port() is None
+    assert port.is_dir()
+    assert os.path.islink(port / "subsystems" / NQN)
+
+
+def test_remove_legacy_plain_port_skips_when_id_matches_tls_port(
+        client, configfs, nvmet):
+    nvmet.manager.legacy_plain_port_id = nvmet.manager.tls_port_id
+    info = nvmet.manager.ensure_tls_port()
+    assert info["enabled"] is True
+    assert nvmet.manager.remove_legacy_plain_port() is None
+    assert (configfs / "ports" / nvmet.manager.tls_port_id / "addr_tsas").read_text().strip() == "tls1.3"
 
 
 # ============================ 子系统与 namespace ============================
@@ -653,6 +773,22 @@ def test_delete_global_host_rules(client, configfs):
     assert not (configfs / "hosts" / HOST_NQN).exists()
 
 
+def test_delete_global_host_rmdir_failure_is_not_reported_success(
+        client, configfs, nvmet, monkeypatch):
+    client.post("/hosts", json={"hostnqn": HOST_NQN, "secret": SECRET})
+
+    def broken_rmdir(path, *args, **kwargs):
+        raise OSError("rmdir failed")
+
+    with monkeypatch.context() as m:
+        m.setattr(nvmet.os, "rmdir", broken_rmdir)
+        res = client.delete(f"/hosts/{HOST_NQN}")
+        assert res.status_code == 500
+        assert "failed to remove host" in res.json()["detail"]
+        assert (configfs / "hosts" / HOST_NQN).is_dir()
+    assert client.delete(f"/hosts/{HOST_NQN}").status_code == 200
+
+
 def test_delete_subsystem_gc_host_entry(client, configfs):
     """删除子系统回收其 host 链：全局条目在最后一个引用消失后才删（无引用残留即回收）。"""
     for nqn in (NQN, NQN_B):
@@ -749,6 +885,68 @@ def test_delete_subsystem_cleanup_and_order(client, configfs, nvmet, keyring, tl
     assert not (configfs / "ports" / "3" / "subsystems" / NQN).exists()
     assert not (configfs / "subsystems" / NQN).exists()
     assert not (configfs / "hosts" / HOST_NQN).exists()
+
+
+def test_delete_namespace_rmdir_failure_is_not_reported_success(
+        client, configfs, nvmet, monkeypatch):
+    client.post("/subsystems", json={"nqn": NQN})
+    client.post(f"/subsystems/{NQN}/namespaces", json={"nsid": 1, "backing": BACKING})
+
+    def broken_rmdir(path, *args, **kwargs):
+        raise OSError("rmdir failed")
+
+    with monkeypatch.context() as m:
+        m.setattr(nvmet.os, "rmdir", broken_rmdir)
+        res = client.delete(f"/subsystems/{NQN}/namespaces/1")
+        assert res.status_code == 500
+        assert "failed to remove namespace" in res.json()["detail"]
+        assert (configfs / "subsystems" / NQN / "namespaces" / "1").is_dir()
+    assert client.delete(f"/subsystems/{NQN}/namespaces/1").status_code == 200
+
+
+def test_delete_subsystem_rmdir_failure_is_not_reported_success(
+        client, configfs, nvmet, monkeypatch):
+    client.post("/subsystems", json={"nqn": NQN})
+
+    def broken_rmdir(path, *args, **kwargs):
+        raise OSError("rmdir failed")
+
+    with monkeypatch.context() as m:
+        m.setattr(nvmet.os, "rmdir", broken_rmdir)
+        res = client.delete(f"/subsystems/{NQN}")
+        assert res.status_code == 500
+        assert "failed to remove subsystem" in res.json()["detail"]
+        assert (configfs / "subsystems" / NQN).is_dir()
+    assert client.delete(f"/subsystems/{NQN}").status_code == 200
+
+
+def test_delete_subsystem_failure_still_gc_host(
+        client, configfs, nvmet, monkeypatch):
+    """删子系统本体失败时，已摘除引用的全局 host 条目仍须回收，避免重试后孤儿残留。"""
+    client.post("/subsystems", json={"nqn": NQN})
+    client.post("/hosts", json={"hostnqn": HOST_NQN, "secret": SECRET})
+    assert client.put(f"/subsystems/{NQN}/hosts", json={"hostnqn": HOST_NQN}).status_code == 200
+    assert (configfs / "hosts" / HOST_NQN).is_dir()
+
+    real_rmdir = nvmet.os.rmdir
+    failed = False
+
+    def fail_subsystem_once(path, *args, **kwargs):
+        nonlocal failed
+        if path.endswith(os.path.join("subsystems", NQN)) and not failed:
+            failed = True
+            raise OSError("rmdir failed")
+        return real_rmdir(path, *args, **kwargs)
+
+    with monkeypatch.context() as m:
+        m.setattr(nvmet.os, "rmdir", fail_subsystem_once)
+        res = client.delete(f"/subsystems/{NQN}")
+        assert res.status_code == 500
+        assert failed
+        assert (configfs / "subsystems" / NQN).is_dir()
+        assert not (configfs / "hosts" / HOST_NQN).exists()
+    assert client.delete(f"/subsystems/{NQN}").status_code == 200
+    assert not (configfs / "subsystems" / NQN).exists()
 
 
 def test_delete_subsystem_404(client, configfs):
