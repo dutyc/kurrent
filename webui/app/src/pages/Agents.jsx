@@ -9,6 +9,8 @@ import CodeBlock from '../components/CodeBlock'
 import EmptyState from '../components/EmptyState'
 import Input from '../components/Input'
 import Modal from '../components/Modal'
+import ErrorBanner from '../components/ErrorBanner'
+import { agentHealthLabel } from '../statusLabels'
 import './Agents.css'
 
 function AgentCard({ agent, t, onEdit }) {
@@ -22,17 +24,28 @@ function AgentCard({ agent, t, onEdit }) {
   }
   return (
     <Card className="agent-card">
+      <Link
+        to={`/agents/${agent.id}`}
+        className="agent-card-overlay"
+        aria-label={`${t('agents.title')} ${agent.id}`}
+      />
       <div className="agent-card-header">
         <div className="agent-card-title">
           <span className="agent-name">{agent.id}</span>
           {agent.remark && <span className="agent-remark">{agent.remark}</span>}
         </div>
-        <div className="agent-card-actions">
-          {!agent.enabled && <Badge>{t('agents.disabled')}</Badge>}
-          {agent.health && (
-            <span title={agent.error || undefined}>
-              <Badge>{agent.health}</Badge>
-            </span>
+        <div className="agent-card-controls">
+          {(!agent.enabled || agent.health || agent.error) && (
+            <div className="agent-card-badges">
+              {!agent.enabled && <Badge>{t('agents.disabled')}</Badge>}
+              {(agent.health || agent.error) && (
+                <span title={agent.error || undefined}>
+                  <Badge variant={agent.health === 'ok' ? 'ok' : 'error'}>
+                    {agentHealthLabel(t, agent.health || 'error')}
+                  </Badge>
+                </span>
+              )}
+            </div>
           )}
           <Button
             variant="ghost"
@@ -49,10 +62,12 @@ function AgentCard({ agent, t, onEdit }) {
         </div>
       </div>
       <div className="agent-props">
-        <div className="agent-prop">
-          <span className="ap-label">{t('agents.backend')}</span>
-          <span className="ap-value">{agent.capabilities?.backend || t('agents.unknown')}</span>
-        </div>
+        {agent.capabilities?.backend && (
+          <div className="agent-prop">
+            <span className="ap-label">{t('agents.backend')}</span>
+            <span className="ap-value">{agent.capabilities.backend}</span>
+          </div>
+        )}
         {/* 数据面端口（仅 nvmet）：与 health Badge 分开表达——health=degraded 是存储后端不可达，
             port.ready=false 是数据面 TLS 端口没起来，二者相互独立（见 ENCRYPTION-POSTURE.md R2） */}
         {agent.capabilities?.backend === 'nvmet' && (
@@ -74,40 +89,54 @@ function AgentCard({ agent, t, onEdit }) {
             </span>
           </div>
         )}
-        <div className="agent-prop">
-          <span className="ap-label">{t('agents.fsType')}</span>
-          <span className="ap-value ap-mono">{agent.capabilities?.fs_type || t('agents.unknown')}</span>
-        </div>
-        <div className="agent-prop">
-          <span className="ap-label">{t('agents.baseUrl')}</span>
-          <span className="ap-value ap-mono">{agent.base_url || t('agents.unknown')}</span>
-        </div>
-        <div className="agent-prop">
-          <span className="ap-label">{t('agents.baseNqn')}</span>
-          <span className="ap-value ap-mono">
-            {agent.capabilities?.base_nqn
-              ? `${agent.capabilities.base_nqn}${agent.storager_ip ? ` (${agent.storager_ip})` : ''}`
-              : (agent.storager_ip || t('agents.unknown'))}
-          </span>
-        </div>
+        {agent.capabilities?.fs_type && (
+          <div className="agent-prop">
+            <span className="ap-label">{t('agents.fsType')}</span>
+            <span className="ap-value ap-mono">{agent.capabilities.fs_type}</span>
+          </div>
+        )}
+        {agent.base_url && (
+          <div className="agent-prop">
+            <span className="ap-label">{t('agents.baseUrl')}</span>
+            <span className="ap-value ap-mono">{agent.base_url}</span>
+          </div>
+        )}
+        {agent.capabilities?.base_nqn && (
+          <div className="agent-prop">
+            <span className="ap-label">{t('agents.baseNqn')}</span>
+            <span className="ap-value ap-mono">{agent.capabilities.base_nqn}</span>
+          </div>
+        )}
+        {agent.storager_ip && (
+          <div className="agent-prop">
+            <span className="ap-label">{t('agents.iscsiServer')}</span>
+            <span className="ap-value ap-mono">{agent.storager_ip}</span>
+          </div>
+        )}
         {agent.capabilities?.cd && (
           <div className="agent-prop">
             <span className="ap-label">{t('agents.cdSupport')}</span>
             <span className="ap-value">{t('agents.yes')}</span>
           </div>
         )}
-        <div className="agent-prop">
-          <span className="ap-label">{t('agents.diskRole')}</span>
-          <span className="ap-value">{agent.role?.disk ? t('agents.yes') : t('agents.no')}</span>
-        </div>
-        <div className="agent-prop">
-          <span className="ap-label">{t('agents.clone')}</span>
-          <span className="ap-value">{capLabel('clone')}</span>
-        </div>
-        <div className="agent-prop">
-          <span className="ap-label">{t('agents.emptyDisk')}</span>
-          <span className="ap-value">{capLabel('empty_disk')}</span>
-        </div>
+        {agent.role?.disk === false && (
+          <div className="agent-prop">
+            <span className="ap-label">{t('agents.diskRole')}</span>
+            <span className="ap-value">{t('agents.diskRoleDisabled')}</span>
+          </div>
+        )}
+        {agent.capabilities?.clone && (
+          <div className="agent-prop">
+            <span className="ap-label">{t('agents.clone')}</span>
+            <span className="ap-value">{capLabel('clone')}</span>
+          </div>
+        )}
+        {agent.capabilities?.empty_disk && (
+          <div className="agent-prop">
+            <span className="ap-label">{t('agents.emptyDisk')}</span>
+            <span className="ap-value">{capLabel('empty_disk')}</span>
+          </div>
+        )}
         {agent.tags && agent.tags.length > 0 && (
           <div className="agent-prop">
             <span className="ap-label">{t('agents.tags')}</span>
@@ -130,8 +159,6 @@ function AgentForm({ agentId, initial, onClose, onSaved }) {
     base_url: initial?.base_url || '',
     remark: initial?.remark || '',
     storager_ip: initial?.storager_ip || '',
-    role_disk: initial?.role?.disk ?? true,
-    role_cd: initial?.role?.cd ?? false,
     tags: (initial?.tags || []).join(', '),
     enabled: initial?.enabled ?? true,
   }))
@@ -142,6 +169,10 @@ function AgentForm({ agentId, initial, onClose, onSaved }) {
   const [probeError, setProbeError] = useState(null)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState(null)
+
+  const baselineUrl = initial?.base_url || ''
+  const urlChanged = form.base_url.trim() !== baselineUrl
+  const canSaveWithoutProbe = Boolean(initial) && !urlChanged
 
   const setField = (name) => (e) => {
     const value = e.target.type === 'checkbox' ? e.target.checked : e.target.value
@@ -163,8 +194,6 @@ function AgentForm({ agentId, initial, onClose, onSaved }) {
       setIscsiOpen(true) // 探测推导了数据面地址（base_url 主机名），展开以便确认或改为 Worker 可达的局域网 IP
       setForm((prev) => ({
         ...prev,
-        role_disk: result.role.disk,
-        role_cd: result.role.cd,
         // 探测前已手填的数据面地址优先保留，未被探测推导值覆盖
         storager_ip: prev.storager_ip || result.storager_ip,
         tags: result.tags.join(', '),
@@ -179,13 +208,16 @@ function AgentForm({ agentId, initial, onClose, onSaved }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault()
-    if (!probe) return // 须先探测成功才允许注册 / 保存
+    if (!probe && !canSaveWithoutProbe) {
+      setSaveError(t('agents.probeRequired'))
+      return
+    }
     setSaving(true)
     setSaveError(null)
     const body = {
       base_url: form.base_url.trim(),
       remark: form.remark.trim(),
-      role: { disk: form.role_disk, cd: form.role_cd },
+      role: { disk: initial?.role?.disk ?? true, cd: initial?.role?.cd ?? false },
       enabled: form.enabled,
     }
     if (form.storager_ip.trim()) body.storager_ip = form.storager_ip.trim()
@@ -245,7 +277,30 @@ function AgentForm({ agentId, initial, onClose, onSaved }) {
           </div>
         )}
       </div>
+      <div className="create-form-grid">
+        <Input
+          label={t('agents.tagsInput')}
+          name="tags"
+          value={form.tags}
+          onChange={setField('tags')}
+          placeholder={t('agents.tagsPlaceholder')}
+        />
+      </div>
+      <div className="agent-role-checks">
+        <label className="agent-role-check">
+          <input
+            type="checkbox"
+            checked={form.enabled}
+            onChange={setField('enabled')}
+          />
+          {t('agents.enabled')}
+        </label>
+      </div>
       {probeError && <p className="create-error">{probeError}</p>}
+      {saveError && <p className="create-error">{saveError}</p>}
+      {!probe && urlChanged && (
+        <p className="create-hint">{t('agents.probeRequired')}</p>
+      )}
       <div className="create-actions">
         <Button
           type="button"
@@ -254,6 +309,9 @@ function AgentForm({ agentId, initial, onClose, onSaved }) {
           disabled={probing || !form.base_url.trim()}
         >
           {probing ? t('agents.probing') : t('agents.probe')}
+        </Button>
+        <Button type="submit" disabled={saving || (!probe && !canSaveWithoutProbe)}>
+          {saving ? t('agents.saving') : t('agents.saveBtn')}
         </Button>
         <Button variant="ghost" type="button" onClick={onClose}>
           {t('agents.cancel')}
@@ -278,50 +336,6 @@ function AgentForm({ agentId, initial, onClose, onSaved }) {
             {probe.persistent && <span className="agent-tag">{probe.persistent}</span>}
           </div>
           <p className="create-hint">{t('agents.probeMeta')}</p>
-          <div className="create-form-grid">
-            <Input
-              label={t('agents.tagsInput')}
-              name="tags"
-              value={form.tags}
-              onChange={setField('tags')}
-              placeholder={t('agents.tagsPlaceholder')}
-            />
-          </div>
-          <div className="agent-role-checks">
-            <label className="agent-role-check">
-              <input
-                type="checkbox"
-                checked={form.role_disk}
-                onChange={setField('role_disk')}
-              />
-              {t('agents.roleDisk')}
-            </label>
-            <label className="agent-role-check">
-              <input
-                type="checkbox"
-                checked={form.role_cd}
-                onChange={setField('role_cd')}
-              />
-              {t('agents.roleCd')}
-            </label>
-            <label className="agent-role-check">
-              <input
-                type="checkbox"
-                checked={form.enabled}
-                onChange={setField('enabled')}
-              />
-              {t('agents.enabled')}
-            </label>
-          </div>
-          {saveError && <p className="create-error">{saveError}</p>}
-          <div className="create-actions">
-            <Button type="submit" disabled={saving}>
-              {saving ? t('agents.saving') : t('agents.saveBtn')}
-            </Button>
-            <Button variant="ghost" type="button" onClick={onClose}>
-              {t('agents.cancel')}
-            </Button>
-          </div>
         </div>
       )}
     </form>
@@ -440,10 +454,6 @@ export default function Agents() {
   const [showJoin, setShowJoin] = useState(false)
   const [editAgent, setEditAgent] = useState(null)
 
-  // ===== 页面介绍弹层 =====
-  const [guideOpen, setGuideOpen] = useState(false)
-  const toggleGuide = () => setGuideOpen(!guideOpen)
-
   const fetch = async (liveMode) => {
     setLoading(true)
     setError(null)
@@ -465,6 +475,15 @@ export default function Agents() {
     setShowJoin(false)
     setEditAgent(null)
   }
+
+  useEffect(() => {
+    if (!editAgent) return undefined
+    const onKey = (e) => {
+      if (e.key === 'Escape') closeForms()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [editAgent])
 
   const handleSaved = async () => {
     closeForms()
@@ -492,16 +511,19 @@ export default function Agents() {
           >
             {t('agents.live')}: {live ? t('agents.on') : t('agents.off')}
           </Button>
-          <Button variant="ghost" onClick={toggleGuide}>
-            {t('agents.guide.btn')}
-          </Button>
         </div>
       </div>
 
       {showJoin && <JoinAgentModal onClose={() => setShowJoin(false)} />}
       {editAgent && (
         <div className="agent-modal-overlay" onClick={closeForms}>
-          <div className="agent-modal" onClick={(e) => e.stopPropagation()}>
+          <div
+            className="agent-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label={t('agents.editTitle')}
+            onClick={(e) => e.stopPropagation()}
+          >
             <AgentForm
               agentId={editAgent.id}
               initial={editAgent}
@@ -512,7 +534,7 @@ export default function Agents() {
         </div>
       )}
 
-      {error && <p className="page-error">{error}</p>}
+      {error && <ErrorBanner message={error} onRetry={() => fetch(live)} />}
 
       {loading ? (
         <p className="page-loading">{t('common.loading')}</p>
@@ -521,35 +543,11 @@ export default function Agents() {
       ) : (
         <div className="agents-grid">
           {agents.map((agent) => (
-            <Link key={agent.id} to={`/agents/${agent.id}`} className="agent-card-link">
-              <AgentCard agent={agent} t={t} onEdit={(a) => { setEditAgent(a); setShowJoin(false) }} />
-            </Link>
+            <AgentCard key={agent.id} agent={agent} t={t} onEdit={(a) => { setEditAgent(a); setShowJoin(false) }} />
           ))}
         </div>
       )}
 
-      {guideOpen && (
-        <div className="guide-overlay" onClick={toggleGuide}>
-          <div className="guide-panel" onClick={(e) => e.stopPropagation()}>
-            <div className="guide-panel-title">{t('agents.guide.title')}</div>
-            {[
-              ['toolbarTitle', 'toolbarBody'],
-              ['cardTitle', 'cardBody'],
-              ['rowTitle', 'rowBody'],
-            ].map(([titleKey, bodyKey]) => (
-              <div className="guide-section" key={titleKey}>
-                <div className="guide-section-title">{t(`agents.guide.${titleKey}`)}</div>
-                <p className="guide-section-body">{t(`agents.guide.${bodyKey}`)}</p>
-              </div>
-            ))}
-            <div className="guide-actions">
-              <Button variant="primary" onClick={toggleGuide}>
-                {t('agents.guide.close')}
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   )
 }

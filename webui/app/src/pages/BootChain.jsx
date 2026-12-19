@@ -1,15 +1,23 @@
-import { useEffect, useMemo, useState } from 'react'
-import { getAgents, getBootAssets, getDevices, getWorkers } from '../api/client'
-import { buildBootChecks, evidenceParts, probePaths } from '../api/bootStatus'
+import { useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { evidenceParts } from '../api/bootStatus'
 import { useI18n } from '../i18n'
+import ErrorBanner from '../components/ErrorBanner'
+import Button from '../components/Button'
+import { statusLabel } from '../statusLabels'
+import { useBootChecks } from '../useBootChecks'
 import './BootChain.css'
 
 function nodeReason(node, t) {
   if (node.health && node.health !== 'ok') {
-    return t('assets.nodeReason.health', { health: node.health })
+    return t('assets.nodeReason.health', { health: statusLabel(t, node.health) })
   }
   if (!node.hasPort) return t('assets.nodeReason.noPort')
   return t('assets.nodeReason.portDown', { port: node.port || '—' })
+}
+
+function StateBadge({ status, t }) {
+  return <span className={`boot-badge boot-badge-${status}`}>{t(`assets.status.${status}`)}</span>
 }
 
 function Evidence({ parts }) {
@@ -127,6 +135,11 @@ function Detail({ check, t, locale }) {
       rows.push(t('assets.cause.unreachable', { files: detail.unreachable.join(join) }))
       if (!fix) fix = 'assets.fix.static'
     }
+    if (detail.probe_code) {
+      const key = `assets.probe.${detail.probe_code}`
+      const translated = t(key)
+      if (translated !== key) rows.push(translated)
+    }
   }
 
   if (check.id === 'dataPlane') {
@@ -181,70 +194,51 @@ function Detail({ check, t, locale }) {
         <p className="boot-fix">
           <span className="boot-fix-label">{t('assets.fixLabel')}</span>
           {t(fix)}
+          {fix === 'assets.fix.workers' && (
+            <Link className="boot-fix-link" to="/workers">
+              {t('assets.fixGo.workers')} →
+            </Link>
+          )}
+          {fix === 'assets.fix.dataPlane' && (
+            <Link className="boot-fix-link" to="/agents">
+              {t('assets.fixGo.dataPlane')} →
+            </Link>
+          )}
         </p>
       )}
     </div>
   )
 }
 
+function hasDetailPanel(check) {
+  if (check.status === 'blocked' || check.status === 'degraded') return true
+  return check.status === 'unknown' && check.id === 'service' && Boolean(check.detail?.probe_code)
+}
+
 export default function BootChain() {
   const { t, locale } = useI18n()
-  const [snapshot, setSnapshot] = useState(null)
-  const [probes, setProbes] = useState(null)
-  const [errors, setErrors] = useState([])
-  const [checkedAt, setCheckedAt] = useState(null)
-  const [loading, setLoading] = useState(true)
-  const [nonce, setNonce] = useState(0)
-  const [expanded, setExpanded] = useState(null)
+  const { result, requestError, checkedAt, loading, refreshing, refresh } = useBootChecks()
+  const [expanded, setExpanded] = useState(() => new Set())
+  const initializedRef = useRef(false)
+  const serverErrors = result?.errors || {}
+  const errors = [
+    requestError && { key: 'common.statusLoadFailed', message: requestError },
+    serverErrors.boot_assets && { key: 'assets.loadFailed', message: serverErrors.boot_assets },
+    serverErrors.agents && { key: 'assets.agentsFailed', message: serverErrors.agents },
+    serverErrors.workers && { key: 'assets.workersFailed', message: serverErrors.workers },
+    serverErrors.devices && { key: 'assets.devicesFailed', message: serverErrors.devices },
+    serverErrors.probes && { key: 'assets.probesFailed', message: serverErrors.probes },
+  ].filter(Boolean)
 
   useEffect(() => {
-    let cancelled = false
-    setLoading(true)
-    setErrors([])
-    setProbes(null)
-
-    ;(async () => {
-      const [assetRes, agentRes, workerRes, deviceRes] = await Promise.allSettled([
-        getBootAssets(),
-        getAgents(true),
-        getWorkers(),
-        getDevices('all'),
-      ])
-      if (cancelled) return
-
-      const data = {
-        assets: assetRes.status === 'fulfilled' ? assetRes.value : null,
-        agents: agentRes.status === 'fulfilled' ? agentRes.value : null,
-        workers: workerRes.status === 'fulfilled' ? workerRes.value : null,
-        devices: deviceRes.status === 'fulfilled' ? deviceRes.value : null,
-      }
-      setSnapshot(data)
-
-      const message = (result) => result.reason?.message || ''
-      setErrors([
-        assetRes.status === 'rejected' && { key: 'assets.loadFailed', message: message(assetRes) },
-        agentRes.status === 'rejected' && { key: 'assets.agentsFailed', message: message(agentRes) },
-        workerRes.status === 'rejected' && { key: 'assets.workersFailed', message: message(workerRes) },
-        deviceRes.status === 'rejected' && { key: 'assets.devicesFailed', message: message(deviceRes) },
-      ].filter(Boolean))
-
-      if (data.assets) {
-        const paths = (data.assets.stage2 || []).map((file) => file.path)
-        const result = await probePaths(paths)
-        if (cancelled) return
-        setProbes(result)
-      }
-      setCheckedAt(new Date())
-      setLoading(false)
-    })()
-
-    return () => { cancelled = true }
-  }, [nonce])
-
-  const result = useMemo(
-    () => (snapshot ? buildBootChecks({ ...snapshot, probes }) : null),
-    [snapshot, probes]
-  )
+    if (!result || initializedRef.current) return
+    initializedRef.current = true
+    setExpanded(new Set(
+      result.checks
+        .filter((check) => hasDetailPanel(check))
+        .map((check) => check.id)
+    ))
+  }, [result])
 
   const summary = result
     ? result.overall === 'unknown'
@@ -257,87 +251,114 @@ export default function BootChain() {
         })
     : ''
 
+  const toggleExpanded = (id) => {
+    setExpanded((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
   return (
     <div>
       <div className="boot-head">
-        <div>
-          <h2 className="page-title">{t('assets.title')}</h2>
-          {result && (
-            <p className={`boot-overall boot-overall-${result.overall}`}>
-              <span className="boot-overall-label">{t(`assets.overall.${result.overall}`)}</span>
-              <span className="boot-overall-note">{summary}</span>
-            </p>
-          )}
-        </div>
+        <h2 className="page-title">{t('assets.title')}</h2>
         <div className="boot-actions">
-          {checkedAt && (
-            <span className="boot-checked">
-              {t('assets.checkedAt', { time: checkedAt.toLocaleTimeString(locale) })}
-            </span>
-          )}
-          <button className="boot-refresh" onClick={() => setNonce((n) => n + 1)}>
-            {t('assets.refresh')}
-          </button>
+          <Button variant="ghost" onClick={() => refresh()} disabled={refreshing}>
+            {refreshing ? t('common.refreshing') : t('assets.refresh')}
+          </Button>
         </div>
       </div>
 
-      {errors.map((error) => (
-        <p className="page-error" key={error.key}>
-          {t(error.key, { message: error.message })}
-        </p>
-      ))}
+      {errors.length > 0 && (
+        <ErrorBanner
+          message={errors.map((error) => t(error.key, { message: error.message })).join(' · ')}
+          onRetry={() => refresh()}
+        />
+      )}
       {loading && !result && <p className="page-loading">{t('common.loading')}</p>}
 
       {result && (
         <>
-          <div className="boot-board-head">
-            <span>{t('assets.board.label')}</span>
-            <span className="boot-board-count">
-              {t('assets.board.count', { count: result.counted, normal: result.normal })}
+          <div className="boot-summary-strip">
+            <StateBadge status={result.overall} t={t} />
+            <span className="boot-summary-text">
+              <strong>{t('assets.title')}</strong> · {summary}
             </span>
+            {checkedAt && (
+              <span className="boot-summary-time">
+                {t('assets.checkedAt', { time: checkedAt.toLocaleTimeString(locale) })}
+              </span>
+            )}
           </div>
-          <div className="boot-board">
+
+          <div className="boot-stats">
+            <div className="boot-stat">
+              <div className="boot-stat-label">{t('assets.stats.total')}</div>
+              <div className="boot-stat-val">{result.counted}</div>
+              <div className="boot-stat-sub">{t('assets.stats.totalSub')}</div>
+            </div>
+            <div className="boot-stat">
+              <div className="boot-stat-label">{t('assets.stats.normal')}</div>
+              <div className="boot-stat-val">{result.normal}</div>
+              <div className="boot-stat-sub">{t('assets.stats.normalSub')}</div>
+            </div>
+            <div className="boot-stat">
+              <div className="boot-stat-label">{t('assets.stats.failed')}</div>
+              <div className="boot-stat-val">{result.counted - result.normal}</div>
+              <div className="boot-stat-sub">{t('assets.stats.failedSub')}</div>
+            </div>
+          </div>
+
+          <div className="boot-table">
+            <div className="boot-table-head">
+              <span>{t('assets.board.label')}</span>
+              <span>{t('assets.table.check')}</span>
+              <span>{t('assets.table.evidence')}</span>
+              <span />
+            </div>
             {result.checks.map((check) => {
-              const expandable = check.id === 'firmware' && check.detail?.declared
-              const open = expandable && expanded === check.id
-              const toggle = () => setExpanded(open ? null : check.id)
+              const detail = hasDetailPanel(check)
+              const firmwareCaps = check.id === 'firmware' && Boolean(check.detail?.declared)
+              const expandable = detail || firmwareCaps
+              const open = expandable && expanded.has(check.id)
+              const toggle = () => toggleExpanded(check.id)
               return (
-              <div className="boot-item" key={check.id}>
-                <div
-                  className={`boot-row${expandable ? ' boot-row-expandable' : ''}`}
-                  {...(expandable ? {
-                    role: 'button',
-                    tabIndex: 0,
-                    'aria-expanded': open,
-                    title: t('assets.expandHint'),
-                    onClick: toggle,
-                    onKeyDown: (e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault()
-                        toggle()
-                      }
-                    },
-                  } : {})}
-                >
-                  <span className={`boot-state boot-state-${check.status}`}>
-                    {t(`assets.status.${check.status}`)}
-                  </span>
-                  <span className="boot-stage">{t(`assets.checks.${check.id}`)}</span>
-                  <Evidence parts={evidenceParts(check, t, locale)} />
+                <div className={`boot-row boot-row-${check.status}${open ? ' open' : ''}`} key={check.id}>
+                  <div
+                    className={`boot-row-main${expandable ? ' boot-row-expandable' : ''}`}
+                    {...(expandable ? {
+                      role: 'button',
+                      tabIndex: 0,
+                      'aria-expanded': open,
+                      title: t('assets.expandHint'),
+                      onClick: toggle,
+                      onKeyDown: (e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          toggle()
+                        }
+                      },
+                    } : {})}
+                  >
+                    <StateBadge status={check.status} t={t} />
+                    <div className="boot-check-name">{t(`assets.checks.${check.id}`)}</div>
+                    <Evidence parts={evidenceParts(check, t, locale)} />
+                    <span className="boot-chev">{expandable ? '›' : ''}</span>
+                  </div>
+                  {open && (
+                    <div className="boot-row-detail">
+                      {detail && <Detail check={check} t={t} locale={locale} />}
+                      {firmwareCaps && (
+                        <FirmwareCaps firmwares={check.detail.firmwares || []} t={t} />
+                      )}
+                    </div>
+                  )}
                 </div>
-                {(check.status === 'blocked' || check.status === 'degraded') && (
-                  <Detail check={check} t={t} locale={locale} />
-                )}
-                {open && <FirmwareCaps firmwares={check.detail.firmwares || []} t={t} />}
-              </div>
               )
             })}
           </div>
-          <p className="boot-foot">
-            {t('assets.foot').split('/boot-vars')[0]}
-            <code>/boot-vars</code>
-            {t('assets.foot').split('/boot-vars')[1]}
-          </p>
         </>
       )}
     </div>

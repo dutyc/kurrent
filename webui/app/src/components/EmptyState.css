@@ -1,6 +1,12 @@
 .empty-state {
   text-align: center;
-  padding: 64px 24px;
-  color: var(--gray-400);
+  padding: 48px 24px;
+  color: var(--gray-500);
   font-size: 13px;
+  border: 1px dashed var(--border);
+  background: var(--gray-25);
+}
+
+.empty-state p {
+  line-height: 1.6;
 }

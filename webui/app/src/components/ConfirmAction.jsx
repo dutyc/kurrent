@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useI18n } from '../i18n'
 import Button from './Button'
 import './ConfirmAction.css'
@@ -10,12 +10,31 @@ export default function ConfirmAction({
   extraFields,
   details,
   confirmLabel,
+  confirmVariant = 'danger',
   requireExtra,
+  requirePhrase,
+  phraseLabel,
 }) {
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const [extra, setExtra] = useState({})
-  const gated = (requireExtra || []).some((name) => !extra[name])
+  const [phrase, setPhrase] = useState('')
+  const gated =
+    (requireExtra || []).some((name) => !extra[name]) ||
+    (!!requirePhrase && phrase.trim() !== requirePhrase)
+
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        setOpen(false)
+        setExtra({})
+        setPhrase('')
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open])
 
   // 按钮 disabled 时不弹窗（trigger 内 Button 可能带 disabled）
   const handleOpen = (e) => {
@@ -27,12 +46,14 @@ export default function ConfirmAction({
   const handleClose = () => {
     setOpen(false)
     setExtra({})
+    setPhrase('')
   }
 
   const handleConfirm = () => {
     onConfirm(extra)
     setOpen(false)
     setExtra({})
+    setPhrase('')
   }
 
   return (
@@ -42,7 +63,13 @@ export default function ConfirmAction({
       </span>
       {open && (
         <div className="confirm-overlay" onClick={handleClose}>
-          <div className="confirm-box" onClick={(e) => e.stopPropagation()}>
+          <div
+            className="confirm-box"
+            role="dialog"
+            aria-modal="true"
+            aria-label={message}
+            onClick={(e) => e.stopPropagation()}
+          >
             <p className="confirm-msg">{message}</p>
             {details && <div className="confirm-details">{details}</div>}
             {extraFields && (
@@ -61,8 +88,25 @@ export default function ConfirmAction({
                 ))}
               </div>
             )}
+            {requirePhrase && (
+              <div className="confirm-phrase">
+                <label className="confirm-phrase-label" htmlFor="confirm-phrase-input">
+                  {phraseLabel || requirePhrase}
+                </label>
+                <input
+                  id="confirm-phrase-input"
+                  className="confirm-phrase-input"
+                  type="text"
+                  value={phrase}
+                  onChange={(e) => setPhrase(e.target.value)}
+                  placeholder={requirePhrase}
+                  autoComplete="off"
+                  autoFocus
+                />
+              </div>
+            )}
             <div className="confirm-actions">
-              <Button variant="danger" onClick={handleConfirm} disabled={gated}>
+              <Button variant={confirmVariant} onClick={handleConfirm} disabled={gated}>
                 {confirmLabel || t('workerDetail.confirm')}
               </Button>
               <Button variant="ghost" onClick={handleClose}>

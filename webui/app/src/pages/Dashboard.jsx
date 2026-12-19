@@ -1,14 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import {
-  getAgents,
-  getBootAssets,
-  getDevices,
-  getOperations,
-  getEnrollmentWindow,
-  getWorkers,
-} from '../api/client'
-import { buildBootChecks, probePaths } from '../api/bootStatus'
 import {
   agentSummary,
   attestationFailures,
@@ -21,6 +12,11 @@ import { useI18n } from '../i18n'
 import Card from '../components/Card'
 import Badge from '../components/Badge'
 import Divider from '../components/Divider'
+import ErrorBanner from '../components/ErrorBanner'
+import Button from '../components/Button'
+import { statusLabel } from '../statusLabels'
+import { useControlPlaneStatus } from '../useControlPlaneStatus'
+import { useBootChecks } from '../useBootChecks'
 import './Dashboard.css'
 
 const OVERALL_VARIANT = { normal: 'ok', degraded: 'degraded', blocked: 'error', unknown: 'default' }
@@ -49,77 +45,69 @@ function windowSub(win, t) {
 
 function formatTime(ts, locale) {
   const at = new Date(ts)
-  return Number.isNaN(at.getTime()) ? String(ts) : at.toLocaleTimeString(locale)
+  return Number.isNaN(at.getTime())
+    ? String(ts)
+    : at.toLocaleString(locale, {
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      })
 }
 
 export default function Dashboard() {
   const { t, locale } = useI18n()
-  const [snapshot, setSnapshot] = useState(null)
-  const [probes, setProbes] = useState(null)
-  const [errors, setErrors] = useState([])
-  const [checkedAt, setCheckedAt] = useState(null)
-  const [loading, setLoading] = useState(true)
-  const [nonce, setNonce] = useState(0)
+  const [now, setNow] = useState(() => Date.now())
+  const {
+    snapshot,
+    serverErrors,
+    requestError,
+    checkedAt,
+    loading,
+    refreshing,
+    refresh,
+  } = useControlPlaneStatus()
+  const {
+    result: checksResult,
+    requestError: checksError,
+    refresh: refreshChecks,
+  } = useBootChecks()
+  const refreshAll = () => {
+    refresh()
+    refreshChecks()
+  }
+  const errors = [
+    requestError && { key: 'common.statusLoadFailed', message: requestError },
+    checksError && { key: 'common.statusLoadFailed', message: checksError },
+    serverErrors.boot_assets && { key: 'dashboard.failedAssets', message: serverErrors.boot_assets },
+    serverErrors.workers && { key: 'dashboard.failedWorkers', message: serverErrors.workers },
+    serverErrors.devices && { key: 'dashboard.failedDevices', message: serverErrors.devices },
+    serverErrors.agents && { key: 'dashboard.failedAgents', message: serverErrors.agents },
+    serverErrors.enrollment_window && { key: 'dashboard.failedWindow', message: serverErrors.enrollment_window },
+    serverErrors.recent_operations && { key: 'dashboard.failedOps', message: serverErrors.recent_operations },
+  ].filter(Boolean)
 
-  useEffect(() => {
-    let cancelled = false
-    setLoading(true)
-    setErrors([])
-    setProbes(null)
-
-    ;(async () => {
-      const [assetRes, workerRes, deviceRes, agentRes, windowRes, opsRes] = await Promise.allSettled([
-        getBootAssets(),
-        getWorkers(),
-        getDevices('all'),
-        getAgents(true),
-        getEnrollmentWindow(),
-        getOperations(0, 10, null, 'desc'),
-      ])
-      if (cancelled) return
-
-      const data = {
-        assets: assetRes.status === 'fulfilled' ? assetRes.value : null,
-        workers: workerRes.status === 'fulfilled' ? workerRes.value : null,
-        devices: deviceRes.status === 'fulfilled' ? deviceRes.value : null,
-        agents: agentRes.status === 'fulfilled' ? agentRes.value : null,
-        window: windowRes.status === 'fulfilled' ? windowRes.value : null,
-        ops: opsRes.status === 'fulfilled' ? (opsRes.value.entries || null) : null,
-      }
-      setSnapshot(data)
-
-      const message = (result) => result.reason?.message || ''
-      setErrors([
-        assetRes.status === 'rejected' && { key: 'dashboard.failedAssets', message: message(assetRes) },
-        workerRes.status === 'rejected' && { key: 'dashboard.failedWorkers', message: message(workerRes) },
-        deviceRes.status === 'rejected' && { key: 'dashboard.failedDevices', message: message(deviceRes) },
-        agentRes.status === 'rejected' && { key: 'dashboard.failedAgents', message: message(agentRes) },
-        windowRes.status === 'rejected' && { key: 'dashboard.failedWindow', message: message(windowRes) },
-        opsRes.status === 'rejected' && { key: 'dashboard.failedOps', message: message(opsRes) },
-      ].filter(Boolean))
-
-      if (data.assets) {
-        const paths = (data.assets.stage2 || []).map((file) => file.path)
-        const result = await probePaths(paths)
-        if (cancelled) return
-        setProbes(result)
-      }
-      setCheckedAt(new Date())
-      setLoading(false)
-    })()
-
-    return () => { cancelled = true }
-  }, [nonce])
-
-  const result = useMemo(
-    () => (snapshot ? buildBootChecks({ ...snapshot, probes }) : null),
-    [snapshot, probes]
-  )
+  const result = checksResult
   const chain = chainSummary(result)
   const workers = snapshot?.workers ? workerSummary(snapshot.workers) : null
   const devices = snapshot?.devices ? deviceSummary(snapshot.devices) : null
   const agents = snapshot?.agents ? agentSummary(snapshot.agents) : null
-  const win = snapshot ? windowModel(snapshot.window) : null
+  const win = snapshot ? windowModel(snapshot.window, now) : null
+  const windowOpen = Boolean(snapshot?.window?.open)
+  const windowClosesMs = windowOpen ? Date.parse(snapshot?.window?.closes_at || '') : NaN
+
+  useEffect(() => {
+    if (!windowOpen || !Number.isFinite(windowClosesMs)) return undefined
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [windowOpen, windowClosesMs])
+
+  const windowExpired = windowOpen && Number.isFinite(windowClosesMs) && windowClosesMs <= now
+  useEffect(() => {
+    if (windowExpired) refresh()
+  }, [windowExpired, refresh])
   const attestation = snapshot?.devices ? attestationFailures(snapshot.devices) : null
   const portDown = agents ? agents.portDown : null
   const winSub = windowSub(win, t)
@@ -131,21 +119,22 @@ export default function Dashboard() {
         <h2 className="page-title">{t('dashboard.title')}</h2>
         <div className="dash-actions">
           <span className="dash-checked">
-            {loading
+            {loading && !checkedAt
               ? t('dashboard.refreshing')
               : checkedAt && t('dashboard.updatedAt', { time: checkedAt.toLocaleTimeString(locale) })}
           </span>
-          <button className="dash-refresh" onClick={() => setNonce((n) => n + 1)} disabled={loading}>
-            {t('dashboard.refresh')}
-          </button>
+          <Button variant="ghost" onClick={refreshAll} disabled={refreshing}>
+            {refreshing ? t('dashboard.refreshing') : t('dashboard.refresh')}
+          </Button>
         </div>
       </div>
 
-      {errors.map((error) => (
-        <p className="page-error" key={error.key}>
-          {t(error.key, { message: error.message })}
-        </p>
-      ))}
+      {errors.length > 0 && (
+        <ErrorBanner
+          message={errors.map((error) => t(error.key, { message: error.message })).join(' · ')}
+          onRetry={refreshAll}
+        />
+      )}
       {loading && !result && <p className="page-loading">{t('common.loading')}</p>}
 
       {result && (
@@ -228,22 +217,33 @@ export default function Dashboard() {
         <p className="page-muted">{t('dashboard.noOps')}</p>
       ) : ops && (
         <>
-          <div className="ops-list">
-            {ops.map((op) => (
-              <div key={op.id} className="ops-row">
-                <span className="ops-id">#{op.id}</span>
-                <span className="ops-ts">{formatTime(op.ts, locale)}</span>
-                <span className="ops-type">{op.op}</span>
-                <Badge variant={OP_VARIANT[op.status] || 'default'}>{op.status}</Badge>
-                {op.worker_id && (
-                  <Link to={`/workers/${op.worker_id}`} className="ops-link">
-                    {op.worker_id}
-                  </Link>
-                )}
-              </div>
-            ))}
+          <div className="dash-ops-list">
+            {ops.map((op) => {
+              const workerExists = op.worker_id && snapshot?.workers?.some((w) => w.worker_id === op.worker_id)
+              return (
+                <div key={op.id} className="dash-ops-row">
+                  <span className="dash-ops-id">#{op.id}</span>
+                  <span className="dash-ops-ts">{formatTime(op.ts, locale)}</span>
+                  <span className="dash-ops-type">{op.op}</span>
+                  <Badge variant={OP_VARIANT[op.status] || 'default'}>
+                    {statusLabel(t, op.status)}
+                  </Badge>
+                  {op.worker_id && (
+                    workerExists ? (
+                      <Link to={`/workers/${op.worker_id}`} className="dash-ops-link">
+                        {t('dashboard.workerRef', { id: op.worker_id })}
+                      </Link>
+                    ) : (
+                      <span className="dash-ops-worker-gone" title={t('dashboard.workerGone')}>
+                        {t('dashboard.workerRef', { id: op.worker_id })}
+                      </span>
+                    )
+                  )}
+                </div>
+              )
+            })}
           </div>
-          <div className="ops-more">
+          <div className="dash-ops-more">
             <Link to="/operations">{t('dashboard.viewAll')}</Link>
           </div>
         </>

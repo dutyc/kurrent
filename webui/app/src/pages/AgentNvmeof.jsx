@@ -29,9 +29,7 @@ import {
   normalizeNvmeofView,
   ownerKind,
   ownerWorker,
-  resourceActions,
-  adoptReady,
-  isProtectedPort,
+  canAction,
   namespaceList,
   grantList,
   portLinkList,
@@ -40,7 +38,6 @@ import {
   operationSummary,
 } from '../api/nvmeof'
 import { useI18n } from '../i18n'
-import { useAuth } from '../auth'
 import Button from '../components/Button'
 import Badge from '../components/Badge'
 import Input from '../components/Input'
@@ -49,6 +46,7 @@ import Card from '../components/Card'
 import Modal from '../components/Modal'
 import ConfirmAction from '../components/ConfirmAction'
 import EmptyState from '../components/EmptyState'
+import ErrorBanner from '../components/ErrorBanner'
 import Toast, { ToastStack } from '../components/Toast'
 
 function formatBytes(bytes) {
@@ -108,12 +106,9 @@ function ResourceMeta({ resource, t }) {
 }
 
 function ResourceActions({ resource, view, ctx, t, onAction, onAdopt, onDiscard }) {
-  const { canWrite } = ctx
-  const reachable = Boolean(view.node.reachable)
-  const a = resourceActions(resource, { canWrite, reachable })
   const kind = resource?.kind
   const actions = []
-  if (a.kick && kind === 'subsystem') {
+  if (canAction(resource, 'kick') && kind === 'subsystem') {
     actions.push(
       <ConfirmAction
         key="kick"
@@ -123,14 +118,14 @@ function ResourceActions({ resource, view, ctx, t, onAction, onAdopt, onDiscard 
       />
     )
   }
-  if (a.adopt && adoptReady(view, resource)) {
+  if (canAction(resource, 'adopt')) {
     actions.push(
       <Button key="adopt" variant="secondary" onClick={() => onAdopt(resource)}>
         {t('agentNvmeof.adopt')}
       </Button>
     )
   }
-  if (a.discard) {
+  if (canAction(resource, 'discard')) {
     actions.push(
       <ConfirmAction
         key="discard"
@@ -140,7 +135,7 @@ function ResourceActions({ resource, view, ctx, t, onAction, onAdopt, onDiscard 
       />
     )
   }
-  if (a.remove) {
+  if (canAction(resource, 'remove')) {
     let removeFn = null
     let message = t('agentNvmeof.deleteConfirm', { kind: resource.kind, id: resource.id })
     if (kind === 'volume') removeFn = () => deleteNvmeofVolume(ctx.agentId, resource.id)
@@ -172,8 +167,6 @@ function ResourceActions({ resource, view, ctx, t, onAction, onAdopt, onDiscard 
 
 export default function AgentNvmeof({ agentId, agent, masters = [], onRefresh }) {
   const { t } = useI18n()
-  const { identity } = useAuth()
-  const canWrite = (identity?.groups || []).includes('admin')
   const [view, setView] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
@@ -392,10 +385,11 @@ export default function AgentNvmeof({ agentId, agent, masters = [], onRefresh })
     }
   }
 
-  const viewCtx = useMemo(() => ({ agentId, canWrite }), [agentId, canWrite])
+  const canWrite = view?.permissions?.can_write === true
+  const viewCtx = useMemo(() => ({ agentId }), [agentId])
 
   if (loading) return <p className="page-loading">{t('common.loading')}</p>
-  if (error && !view) return <p className="page-error">{error}</p>
+  if (error && !view) return <ErrorBanner message={error} onRetry={load} />
   if (!view) return <EmptyState message={t('agentNvmeof.empty')} />
 
   const { node, resources } = view
@@ -411,8 +405,8 @@ export default function AgentNvmeof({ agentId, agent, masters = [], onRefresh })
     .map((h) => ({ value: h.id, label: h.id }))
   const portOptions = resources.ports
     .filter((p) => !p.deleted && !p.foreign && ownerKind(p.owner) !== 'foreign'
-      && (ownerKind(p.owner) === 'operator' || isProtectedPort(p)))
-    .map((p) => ({ value: p.id, label: isProtectedPort(p) ? `${p.id} (${t('agentNvmeof.protected')})` : p.id }))
+      && (ownerKind(p.owner) === 'operator' || p.protected))
+    .map((p) => ({ value: p.id, label: p.protected ? `${p.id} (${t('agentNvmeof.protected')})` : p.id }))
   const seenErrors = new Set(node.last_error ? [node.last_error] : [])
   const resourceErrors = []
   for (const r of Object.values(resources).flat()) {
@@ -510,8 +504,7 @@ export default function AgentNvmeof({ agentId, agent, masters = [], onRefresh })
           <div className="luns-toolbar">
             <span className="luns-meta">{t('agentNvmeof.subsystemsHint')}</span>
             {canWrite && (
-              <Button variant="primary" disabled={!reachable}
-                onClick={() => setModal({ type: 'subsystem', nqn: '' })}>
+              <Button variant="primary" onClick={() => setModal({ type: 'subsystem', nqn: '' })}>
                 {t('agentNvmeof.createSubsystem')}
               </Button>
             )}
@@ -540,7 +533,7 @@ export default function AgentNvmeof({ agentId, agent, masters = [], onRefresh })
                   <div className="nvmeof-subhead">
                     <span>{t('agentNvmeof.namespaces')}</span>
                     {writableOperator && (
-                      <Button variant="ghost" disabled={!reachable || volumeOptions.length === 0}
+                      <Button variant="ghost" disabled={volumeOptions.length === 0}
                         onClick={() => setModal({
                           type: 'namespace', nqn: sub.id,
                           nsid: String((nsList.reduce((m, n) => Math.max(m, Number(n.spec?.nsid || 0)), 0) || 0) + 1),
@@ -571,7 +564,7 @@ export default function AgentNvmeof({ agentId, agent, masters = [], onRefresh })
                   <div className="nvmeof-subhead">
                     <span>{t('agentNvmeof.ports')}</span>
                     {writableOperator && (
-                      <Button variant="ghost" disabled={!reachable || portOptions.length === 0}
+                      <Button variant="ghost" disabled={portOptions.length === 0}
                         onClick={() => setModal({ type: 'portlink', nqn: sub.id, port_id: portOptions[0]?.value || '' })}>
                         {t('agentNvmeof.attachPort')}
                       </Button>
@@ -594,7 +587,7 @@ export default function AgentNvmeof({ agentId, agent, masters = [], onRefresh })
                   <div className="nvmeof-subhead">
                     <span>{t('agentNvmeof.grants')}</span>
                     {writableOperator && (
-                      <Button variant="ghost" disabled={!reachable || hostOptions.length === 0}
+                      <Button variant="ghost" disabled={hostOptions.length === 0}
                         onClick={() => setModal({ type: 'grant', nqn: sub.id, hostnqn: hostOptions[0]?.value || '' })}>
                         {t('agentNvmeof.grantHost')}
                       </Button>
@@ -632,8 +625,7 @@ export default function AgentNvmeof({ agentId, agent, masters = [], onRefresh })
           <div className="luns-toolbar">
             <span className="luns-meta">{t('agentNvmeof.portsHint')}</span>
             {canWrite && (
-              <Button variant="primary" disabled={!reachable}
-                onClick={() => setModal({ type: 'port', port_id: '', trsvcid: '', traddr: '0.0.0.0', adrfam: 'ipv4' })}>
+              <Button variant="primary" onClick={() => setModal({ type: 'port', port_id: '', trsvcid: '', traddr: '0.0.0.0', adrfam: 'ipv4' })}>
                 {t('agentNvmeof.createPort')}
               </Button>
             )}
@@ -646,7 +638,7 @@ export default function AgentNvmeof({ agentId, agent, masters = [], onRefresh })
               </div>
               {resources.ports.map((p) => (
                 <div key={`${p.owner}-${p.id}`} className="luns-row nvmeof-ports-row">
-                  <span>{p.id}{isProtectedPort(p) ? ` · ${t('agentNvmeof.protected')}` : ''}</span>
+                  <span>{p.id}{p.protected ? ` · ${t('agentNvmeof.protected')}` : ''}</span>
                   <span>{p.spec?.trsvcid || p.actual?.trsvcid || '—'}</span>
                   <span>{p.spec?.traddr || p.actual?.traddr || '—'} ({p.spec?.adrfam || p.actual?.adrfam || 'ipv4'})</span>
                   <span>{(p.actual?.subsystems || []).join(', ') || '—'}</span>
@@ -665,8 +657,7 @@ export default function AgentNvmeof({ agentId, agent, masters = [], onRefresh })
           <div className="luns-toolbar">
             <span className="luns-meta">{t('agentNvmeof.hostsHint')}</span>
             {canWrite && (
-              <Button variant="primary" disabled={!reachable}
-                onClick={() => setModal({ type: 'host', hostnqn: '', secret: '' })}>
+              <Button variant="primary" onClick={() => setModal({ type: 'host', hostnqn: '', secret: '' })}>
                 {t('agentNvmeof.createHost')}
               </Button>
             )}
@@ -679,7 +670,6 @@ export default function AgentNvmeof({ agentId, agent, masters = [], onRefresh })
                 <span>{t('agentNvmeof.state')}</span><span />
               </div>
               {resources.hosts.map((h) => {
-                const a = resourceActions(h, { canWrite, reachable })
                 const actual = actualHostState(view, h.id)
                 const grantText = actual.grants.length
                   ? actual.grants.map((g) => `${g.nqn}${g.tls ? ' ✓TLS' : ''}${g.dhchap ? ' ✓DHHC' : ''}`).join(' · ')
@@ -693,8 +683,8 @@ export default function AgentNvmeof({ agentId, agent, masters = [], onRefresh })
                     <span>{grantText}</span>
                     <span><ResourceMeta resource={h} t={t} /></span>
                     <span className="nvmeof-actions">
-                      {a.setCredential && (
-                        <Button variant="ghost" disabled={!reachable}
+                      {canAction(h, 'set_credential') && (
+                        <Button variant="ghost"
                           onClick={() => setModal({ type: 'credential', hostnqn: h.id, secret: '' })}>
                           {t('agentNvmeof.setCredential')}
                         </Button>
@@ -742,8 +732,7 @@ export default function AgentNvmeof({ agentId, agent, masters = [], onRefresh })
           <div className="luns-toolbar">
             <span className="luns-meta">{t('agentNvmeof.volumesHint')}</span>
             {canWrite && (
-              <Button variant="primary" disabled={!reachable}
-                onClick={() => setModal({ type: 'volume', name: '', kind: 'empty', size: '40G', master: masters[0]?.name || '' })}>
+              <Button variant="primary" onClick={() => setModal({ type: 'volume', name: '', kind: 'empty', size: '40G', master: masters[0]?.name || '' })}>
                 {t('agentNvmeof.createVolume')}
               </Button>
             )}

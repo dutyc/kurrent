@@ -1,102 +1,31 @@
 /* ===== 身份与访问 ===== */
 .ident-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
+  align-items: flex-start;
+  margin-bottom: 18px;
+}
+
+.ident-heading {
+  min-width: 0;
+}
+
+.ident-header .page-title {
+  margin-bottom: 0;
+}
+
+.ident-header .btn {
+  height: 36px;
+  padding: 0 18px;
 }
 
 .ident-subtitle {
-  margin: 4px 0 20px;
+  margin: 6px 0 0;
   font-size: 12px;
   color: var(--gray-500);
   max-width: 880px;
 }
 
-/* ===== 任务入口 ===== */
-.ident-tasks {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  border: 1px solid var(--border);
-  margin-bottom: 10px;
-}
-
-.ident-task {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 3px;
-  padding: 13px 16px;
-  border: none;
-  border-right: 1px solid var(--border);
-  background: var(--white);
-  text-align: left;
-  cursor: pointer;
-  transition: background var(--transition);
-}
-
-.ident-task:last-child {
-  border-right: none;
-}
-
-.ident-task:hover {
-  background: var(--gray-25);
-}
-
-.ident-task-title {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--black);
-  letter-spacing: 0.5px;
-}
-
-.ident-task-desc {
-  font-size: 11px;
-  color: var(--gray-500);
-  line-height: 1.5;
-}
-
-.ident-task-arrow {
-  position: absolute;
-  top: 12px;
-  right: 14px;
-  font-size: 12px;
-  color: var(--gray-300);
-  transition: color var(--transition), transform var(--transition);
-}
-
-.ident-task:hover .ident-task-arrow {
-  color: var(--black);
-  transform: translateX(2px);
-}
-
-.ident-task:hover .ident-task-arrow.down {
-  transform: translateY(2px);
-}
-
-/* ===== 状态行 ===== */
-.ident-statusline {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 8px;
-  margin-bottom: 22px;
-  font-size: 11px;
-  color: var(--gray-500);
-}
-
-.ident-statusline b {
-  font-size: 12px;
-  color: var(--gray-800);
-  font-weight: 600;
-}
-
-.ident-sep {
-  color: var(--gray-300);
-}
-
 /* ===== Tabs ===== */
+
 .ident-tabs {
   display: flex;
   gap: 4px;
@@ -106,9 +35,12 @@
 }
 
 .ident-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-family: var(--font-mono);
   font-size: 12px;
-  padding: 8px 16px;
+  padding: 9px 16px;
   background: transparent;
   border: none;
   border-bottom: 2px solid transparent;
@@ -129,14 +61,21 @@
 }
 
 .ident-tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
   font-size: 10px;
-  font-weight: 400;
-  color: var(--gray-400);
-  margin-left: 4px;
+  font-weight: 500;
+  color: var(--gray-600);
+  background: var(--gray-100);
 }
 
 .ident-tab.active .ident-tab-count {
-  color: var(--gray-500);
+  color: var(--white);
+  background: var(--black);
 }
 
 /* ===== 分组 ===== */
@@ -156,22 +95,22 @@
 }
 
 .ident-group-title {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 1px;
+  letter-spacing: 0.8px;
   color: var(--gray-700);
 }
 
 .ident-group-count {
-  font-size: 10px;
-  color: var(--gray-400);
+  font-size: 11px;
+  color: var(--gray-500);
 }
 
 .ident-group-note {
   margin-left: auto;
-  font-size: 11px;
-  color: var(--gray-400);
+  font-size: 12px;
+  color: var(--gray-500);
   text-align: right;
 }
 
@@ -183,10 +122,21 @@
 .ca-root-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 8px 10px;
   padding: 8px 0;
   border-top: 1px solid var(--border);
   font-size: 13px;
+}
+
+.ca-root-row > * {
+  flex-shrink: 0;
+}
+
+.ca-root-row .badge,
+.ca-root-kind,
+.ca-root-meta {
+  white-space: nowrap;
 }
 
 .ca-root-kind {
@@ -196,11 +146,13 @@
 .ca-root-id {
   font-family: var(--font-mono, monospace);
   color: var(--gray-800);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .ca-root-meta {
-  font-size: 11px;
-  color: var(--gray-400);
+  font-size: 12px;
+  color: var(--gray-500);
 }
 
 .ca-root-spacer {
@@ -264,11 +216,11 @@
 .ident-row-head {
   background: var(--gray-25);
   border-bottom: 1px solid var(--border);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 1px;
-  color: var(--gray-500);
+  letter-spacing: 0.8px;
+  color: var(--gray-600);
 }
 
 .ident-name-block {
@@ -291,8 +243,8 @@
 }
 
 .ident-cell-sub {
-  font-size: 10px;
-  color: var(--gray-400);
+  font-size: 11px;
+  color: var(--gray-500);
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
@@ -310,8 +262,8 @@
 }
 
 .ident-status-sub {
-  font-size: 10px;
-  color: var(--gray-400);
+  font-size: 11px;
+  color: var(--gray-500);
   line-height: 1.4;
 }
 
@@ -322,8 +274,8 @@
 }
 
 .ident-muted {
-  font-size: 11px;
-  color: var(--gray-400);
+  font-size: 12px;
+  color: var(--gray-500);
 }
 
 .ident-cli {
@@ -404,20 +356,239 @@
 }
 
 @media (max-width: 900px) {
-  .ident-tasks {
-    grid-template-columns: 1fr;
-  }
-
-  .ident-task {
-    border-right: none;
-    border-bottom: 1px solid var(--border);
-  }
-
-  .ident-task:last-child {
-    border-bottom: none;
+  .ident-header {
+    flex-wrap: wrap;
   }
 
   .ident-group-note {
     display: none;
   }
+}
+
+/* ===== 自动化令牌页头 ===== */
+.ident-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 16px;
+  margin-bottom: 20px;
+  border: 1px solid var(--border);
+  background: var(--gray-25);
+}
+
+.ident-panel-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--gray-900);
+}
+
+.ident-panel-desc {
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--gray-500);
+  line-height: 1.5;
+}
+
+.ident-panel-head .btn {
+  height: 36px;
+  padding: 0 18px;
+  flex-shrink: 0;
+}
+
+@media (max-width: 760px) {
+  .ident-panel-head {
+    flex-wrap: wrap;
+  }
+}
+
+/* 窄屏下表格改为卡片布局，避免状态与操作列被横向裁掉 */
+@media (max-width: 1100px) {
+  .ident-table {
+    overflow-x: visible;
+  }
+
+  .ident-row-head {
+    display: none;
+  }
+
+  .ident-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 18px;
+    min-width: 0;
+    padding: 12px 14px;
+    align-items: start;
+  }
+
+  .ident-row > * {
+    min-width: 0;
+  }
+
+  .ident-row > *[data-label] {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .ident-row > *[data-label]::before {
+    content: attr(data-label);
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    color: var(--gray-500);
+  }
+
+  .ident-row > .ident-name-block {
+    grid-column: 1 / -1;
+  }
+
+  .ident-row > .ident-actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+}
+
+/* ===== 节点证书明细 ===== */
+.ident-node-block {
+  border-bottom: 1px solid var(--border-light);
+}
+
+.ident-node-block:last-child {
+  border-bottom: none;
+}
+
+.ident-node-block > .ident-row {
+  border-bottom: none;
+}
+
+.ident-cert-list {
+  border-top: 1px solid var(--border-light);
+  background: var(--gray-25);
+  padding: 4px 18px 8px 34px;
+}
+
+.ident-cert-row {
+  display: grid;
+  grid-template-columns: 1.5fr 1.4fr 110px 130px 120px;
+  gap: 16px;
+  align-items: center;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border-light);
+  font-size: 12px;
+}
+
+.ident-cert-row:last-child {
+  border-bottom: none;
+}
+
+.ident-cert-head {
+  padding: 6px 0;
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--gray-500);
+}
+
+.ident-cert-serial {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--gray-600);
+  word-break: break-all;
+}
+
+@media (max-width: 1100px) {
+  .ident-cert-list {
+    padding: 2px 14px 6px;
+  }
+
+  .ident-cert-head {
+    display: none;
+  }
+
+  .ident-cert-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 16px;
+    align-items: start;
+    padding: 10px 0;
+  }
+
+  .ident-cert-row > * {
+    min-width: 0;
+  }
+
+  .ident-cert-row > *[data-label] {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .ident-cert-row > *[data-label]::before {
+    content: attr(data-label);
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    color: var(--gray-500);
+  }
+
+  .ident-cert-row > .ident-name-block {
+    grid-column: 1 / -1;
+  }
+
+  .ident-cert-row > .ident-actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+}
+
+.ident-node-summary {
+  cursor: pointer;
+}
+
+.ident-node-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+.ident-node-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid var(--gray-300);
+  background: var(--white);
+  color: var(--gray-700);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  transition: border-color var(--transition), color var(--transition), background var(--transition);
+}
+
+.ident-node-summary:hover .ident-node-toggle {
+  border-color: var(--gray-500);
+  color: var(--black);
+}
+
+.ident-node-toggle:hover {
+  border-color: var(--black);
+  color: var(--black);
+}
+
+.ident-node-toggle[aria-expanded='true'] {
+  border-color: var(--black);
+  background: var(--gray-50);
+  color: var(--black);
+}
+
+.ident-node-toggle:focus-visible {
+  outline: 2px solid var(--black);
+  outline-offset: 2px;
 }

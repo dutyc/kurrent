@@ -55,6 +55,13 @@
   gap: 14px;
 }
 
+.detail-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
 /* ===== Info rows ===== */
 .detail-card {
   display: flex;
@@ -78,11 +85,11 @@
 }
 
 .info-label {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
-  color: var(--gray-500);
+  color: var(--gray-600);
   text-transform: uppercase;
-  letter-spacing: 0.8px;
+  letter-spacing: 0.5px;
   flex-shrink: 0;
 }
 
@@ -123,13 +130,13 @@
 
 .mac-edit-hint {
   font-size: 12px;
-  color: #71717a;
+  color: var(--gray-500);
   padding: 0 24px 12px;
 }
 
 .mac-edit-error {
   font-size: 12px;
-  color: #b00020;
+  color: var(--gray-700);
   padding: 0 24px 12px;
 }
 

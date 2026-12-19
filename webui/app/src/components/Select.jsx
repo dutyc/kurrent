@@ -1,6 +1,6 @@
 import './Select.css'
 
-export default function Select({ label, value, onChange, options, required, disabled, name, placeholder, style }) {
+export default function Select({ label, value, onChange, options, required, disabled, name, placeholder, style, ariaLabel }) {
   return (
     <div className="field" style={style}>
       {label && (
@@ -18,6 +18,7 @@ export default function Select({ label, value, onChange, options, required, disa
           onChange={onChange}
           required={required}
           disabled={disabled}
+          aria-label={ariaLabel}
         >
           {placeholder && (
             <option value="" disabled>

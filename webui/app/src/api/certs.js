@@ -103,10 +103,16 @@ export function groupComponentCerts(entries, now = Date.now()) {
   return [...groups.values()]
     .map((group) => {
       const certs = [...group.byKey.values()].map((list) => currentCert(list, now))
+      const entries = [...group.all].sort((a, b) =>
+        String(a.cn || '').localeCompare(String(b.cn || '')) ||
+        String(a.kind || '').localeCompare(String(b.kind || '')) ||
+        String(b.created_at || '').localeCompare(String(a.created_at || ''))
+      )
       return {
         agentId: group.agentId,
         kinds: [...new Set(certs.map((cert) => cert.kind).filter(Boolean))].sort(),
         certs,
+        entries,
         serials: revocableSerials(group.all),
         ...summarize(certs, now),
       }
@@ -132,8 +138,4 @@ export function groupControlCerts(entries, now = Date.now()) {
       }
     })
     .sort((a, b) => byName(a.cn, b.cn))
-}
-
-export function revokedCertCount(...lists) {
-  return lists.flat().filter((cert) => cert.revoked_at).length
 }

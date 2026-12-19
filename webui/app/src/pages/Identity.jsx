@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   activateCaAuthority,
   decommissionCaAuthority,
@@ -18,10 +18,10 @@ import {
   rotateCaAuthority,
 } from '../api/client'
 import {
+  certState,
   groupComponentCerts,
   groupControlCerts,
   groupUserCerts,
-  revokedCertCount,
 } from '../api/certs'
 import {
   agentLabels,
@@ -36,6 +36,7 @@ import Badge from '../components/Badge'
 import Button from '../components/Button'
 import CodeBlock from '../components/CodeBlock'
 import EmptyState from '../components/EmptyState'
+import ErrorBanner from '../components/ErrorBanner'
 import Input from '../components/Input'
 import Modal from '../components/Modal'
 import Select from '../components/Select'
@@ -177,8 +178,11 @@ export default function Identity() {
   const [copiedKey, setCopiedKey] = useState('')
 
   const [revokeTarget, setRevokeTarget] = useState(null)
+  const [expandedNodes, setExpandedNodes] = useState({})
   const [reason, setReason] = useState('unspecified')
+  const [revokePhrase, setRevokePhrase] = useState('')
   const [revoking, setRevoking] = useState(false)
+  const [caPhrase, setCaPhrase] = useState('')
 
   const [recoverTarget, setRecoverTarget] = useState(null)
   const [recoverCpUrl, setRecoverCpUrl] = useState('')
@@ -199,8 +203,6 @@ export default function Identity() {
   const [mgmtIssued, setMgmtIssued] = useState(null)
   const [mgmtIssuing, setMgmtIssuing] = useState(false)
 
-  const tabsRef = useRef(null)
-  const firstTabRef = useRef(null)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -242,23 +244,21 @@ export default function Identity() {
     () => splitSessions(sessions),
     [sessions]
   )
-  const counts = useMemo(
-    () => ({
-      accounts: userRows.filter((row) => row.activeCount > 0).length,
-      nodes: nodeRows.filter((row) => row.activeCount > 0 && labels.has(row.agentId)).length,
-      tokens: managementTokens.length + nodeTokens.length,
-      revoked: revokedCertCount(users, nodes, control),
-    }),
-    [userRows, nodeRows, labels, managementTokens, nodeTokens, users, nodes, control]
-  )
-
   const authoritiesByKind = useMemo(
     () => Object.fromEntries((authorities || []).map((item) => [item.kind, item])),
     [authorities]
   )
 
+  useEffect(() => {
+    setCaPhrase('')
+  }, [caAction])
+
+  const revokePhraseWord = t('identity.revokePhraseWord')
+  const caPhraseWord = t('identity.decommissionPhraseWord')
+
   const runCaAction = async () => {
     if (!caAction) return
+    if (caAction.type === 'decommission' && caPhrase.trim() !== caPhraseWord) return
     setCaBusy(true)
     try {
       const { type, kind, root } = caAction
@@ -301,10 +301,8 @@ export default function Identity() {
   const reasonLabel = (reason) =>
     SHORT_REASON_KEY[reason] ? t(SHORT_REASON_KEY[reason]) : reason
 
-  const countLabel = (n, key) => t(`identity.${key}${n === 1 ? 'One' : ''}`)
-
   const statusBadge = (row) => (
-    <span className="ident-status">
+    <span className="ident-status" data-label={t('identity.colStatus')}>
       <Badge variant={STATUS_VARIANT[row.status]}>{t(STATUS_KEY[row.status])}</Badge>
       {row.reason && (
         <span className="ident-status-sub">
@@ -318,6 +316,18 @@ export default function Identity() {
       )}
     </span>
   )
+
+  const certStatusBadge = (cert) => {
+    const state = certState(cert)
+    return (
+      <span className="ident-status" data-label={t('identity.colStatus')}>
+        <Badge variant={STATUS_VARIANT[state]}>{t(STATUS_KEY[state])}</Badge>
+        {state === 'revoked' && cert.reason && (
+          <span className="ident-status-sub">{reasonLabel(cert.reason)}</span>
+        )}
+      </span>
+    )
+  }
 
   const selectTab = (next) => {
     setTab(next)
@@ -333,13 +343,13 @@ export default function Identity() {
     selectTab(TABS[(index + delta + TABS.length) % TABS.length])
   }
 
-  const scrollToLedger = () => {
-    tabsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-    firstTabRef.current?.focus()
+  const toggleNode = (agentId) => {
+    setExpandedNodes((prev) => ({ ...prev, [agentId]: !prev[agentId] }))
   }
 
   const openUserRevoke = (row) => {
     setReason('unspecified')
+    setRevokePhrase('')
     setRevokeTarget({
       domain: 'users',
       name: row.cn,
@@ -348,31 +358,35 @@ export default function Identity() {
     })
   }
 
-  const openNodeRevoke = (row) => {
+  const openNodeRevoke = (row, cert = null) => {
     setReason('unspecified')
+    setRevokePhrase('')
     const display = nodeName(row.agentId, labels)
     setRevokeTarget({
       domain: 'nodes',
       name: row.agentId,
-      display,
+      display: cert ? `${display} · ${cert.cn} · ${cert.serial}` : display,
       row,
+      serial: cert?.serial || null,
     })
   }
 
   const confirmRevoke = async () => {
     if (!revokeTarget) return
+    if (revokePhrase.trim() !== revokePhraseWord) return
     setRevoking(true)
     try {
       if (revokeTarget.domain === 'users') {
         await revokeUserCert(revokeTarget.name, reason)
       } else {
-        await revokeComponentCert(revokeTarget.name, reason)
+        await revokeComponentCert(revokeTarget.name, reason, revokeTarget.serial)
       }
       setToast({
         tone: 'ok',
         message: t('identity.revokedToast', { name: revokeTarget.display }),
       })
       setRevokeTarget(null)
+      setRevokePhrase('')
       await load()
     } catch (e) {
       setToast({ tone: 'error', message: e.message })
@@ -499,49 +513,32 @@ export default function Identity() {
 
   return (
     <div>
-      <div className="ident-header">
-        <h2 className="page-title">{t('identity.title')}</h2>
-        <Button variant="ghost" onClick={refresh} disabled={loading}>
-          {t('identity.refresh')}
-        </Button>
-      </div>
-      <p className="ident-subtitle">{t('identity.subtitle')}</p>
-
-      <div className="ident-tasks">
-        <button type="button" className="ident-task" onClick={openAddNode}>
-          <span className="ident-task-title">{t('identity.taskAddNode')}</span>
-          <span className="ident-task-desc">{t('identity.taskAddNodeDesc')}</span>
-          <span className="ident-task-arrow" aria-hidden="true">→</span>
-        </button>
-        <button type="button" className="ident-task" onClick={openManagement}>
-          <span className="ident-task-title">{t('identity.taskIssueToken')}</span>
-          <span className="ident-task-desc">{t('identity.taskIssueTokenDesc')}</span>
-          <span className="ident-task-arrow" aria-hidden="true">→</span>
-        </button>
-        <button type="button" className="ident-task" onClick={scrollToLedger}>
-          <span className="ident-task-title">{t('identity.taskRevoke')}</span>
-          <span className="ident-task-desc">{t('identity.taskRevokeDesc')}</span>
-          <span className="ident-task-arrow down" aria-hidden="true">↓</span>
-        </button>
+      <div className="page-header ident-header">
+        <div className="ident-heading">
+          <h2 className="page-title">{t('identity.title')}</h2>
+          <p className="ident-subtitle">{t('identity.subtitle')}</p>
+        </div>
+        <div className="page-actions">
+          <Button variant="ghost" onClick={refresh} disabled={loading}>
+            {loading ? t('common.refreshing') : t('identity.refresh')}
+          </Button>
+          <Button
+            variant="secondary"
+            onClick={openAddNode}
+            title={t('identity.taskAddNodeDesc')}
+          >
+            {t('identity.taskAddNode')}
+          </Button>
+        </div>
       </div>
 
-      <div className="ident-statusline">
-        <span><b>{counts.accounts}</b> {countLabel(counts.accounts, 'accountsSuffix')}</span>
-        <span className="ident-sep">·</span>
-        <span><b>{counts.nodes}</b> {countLabel(counts.nodes, 'nodesSuffix')}</span>
-        <span className="ident-sep">·</span>
-        <span><b>{counts.tokens}</b> {countLabel(counts.tokens, 'tokensSuffix')}</span>
-        <span className="ident-sep">·</span>
-        <span><b>{counts.revoked}</b> {countLabel(counts.revoked, 'revokedSuffix')}</span>
-      </div>
-
-      {error && <p className="page-error">{error}</p>}
+      {error && <ErrorBanner message={error} onRetry={refresh} />}
 
       {showInitialLoading ? (
         <p className="page-loading">{t('common.loading')}</p>
       ) : (
         <>
-          <div className="ident-tabs" role="tablist" ref={tabsRef}>
+          <div className="ident-tabs" role="tablist">
             {TABS.map((key, index) => {
               const count = {
                 users: userRows.length,
@@ -553,7 +550,6 @@ export default function Identity() {
                 <button
                   key={key}
                   id={`ident-tab-${key}`}
-                  ref={key === 'users' ? firstTabRef : undefined}
                   type="button"
                   role="tab"
                   aria-selected={tab === key}
@@ -604,7 +600,7 @@ export default function Identity() {
                     const self = identity?.name === row.cn
                     return (
                       <div key={row.cn} className="ident-row ident-row-users">
-                        <span className="ident-name-block">
+                        <span className="ident-name-block" data-label={t('identity.colUser')}>
                           <span className="ident-name">{row.cn}</span>
                           <span className="ident-cell-sub">
                             {self
@@ -612,11 +608,11 @@ export default function Identity() {
                               : t('identity.issuedAt', { date: formatDate(row.certs[0]?.created_at) })}
                           </span>
                         </span>
-                        <span>{row.groups.join(', ') || '—'}</span>
-                        <span>{accessLabel(row.groups)}</span>
-                        <span className="ident-date">{formatDate(row.expiresAt)}</span>
+                        <span data-label={t('identity.colGroups')}>{row.groups.join(', ') || '—'}</span>
+                        <span data-label={t('identity.colAccess')}>{accessLabel(row.groups)}</span>
+                        <span className="ident-date" data-label={t('identity.colExpires')}>{formatDate(row.expiresAt)}</span>
                         {statusBadge(row)}
-                        <span className="ident-actions">
+                        <span className="ident-actions" data-label={t('identity.colActions')}>
                           {self ? (
                             <span className="ident-muted" title={t('identity.currentCertTitle')}>
                               {t('identity.currentCert')}
@@ -655,14 +651,14 @@ export default function Identity() {
                   </div>
                   {userSessions.map((session) => (
                     <div key={session.session_id} className="ident-row ident-row-sessions">
-                      <span className="ident-name-block">
+                      <span className="ident-name-block" data-label={t('identity.colUser')}>
                         <span className="ident-name">{session.user}</span>
                         <span className="ident-cell-sub">{t('identity.sessionWebUi')}</span>
                       </span>
-                      <span className="ident-date">{formatTs(session.created_at)}</span>
-                      <span className="ident-date">{formatTs(session.last_seen)}</span>
-                      <span className="ident-date">{formatTs(session.expires_at)}</span>
-                      <span className="ident-actions">
+                      <span className="ident-date" data-label={t('identity.colLogin')}>{formatTs(session.created_at)}</span>
+                      <span className="ident-date" data-label={t('identity.colLastSeen')}>{formatTs(session.last_seen)}</span>
+                      <span className="ident-date" data-label={t('identity.colExpires')}>{formatTs(session.expires_at)}</span>
+                      <span className="ident-actions" data-label={t('identity.colActions')}>
                         <Button variant="danger" onClick={() => openSessionRevoke(session)}>
                           {t('identity.revoke')}
                         </Button>
@@ -706,34 +702,97 @@ export default function Identity() {
                   {nodeRows.map((row) => {
                     const label = nodeName(row.agentId, labels)
                     const registered = labels.has(row.agentId)
+                    const entries = row.entries || row.certs || []
+                    const expanded = !!expandedNodes[row.agentId]
                     const sub = [
                       label === row.agentId ? null : row.agentId,
-                      t('identity.nodeSubtitle', { n: row.total }),
                       registered ? null : t('identity.unregisteredNode'),
                     ].filter(Boolean).join(' · ')
                     return (
-                      <div key={row.agentId} className="ident-row ident-row-nodes">
-                        <span className="ident-name-block">
-                          <span className={label === row.agentId ? 'ident-name ident-id' : 'ident-name'}>
-                            {label}
+                      <div key={row.agentId} className="ident-node-block">
+                        <div
+                          className={`ident-row ident-row-nodes ident-node-summary${expanded ? ' expanded' : ''}`}
+                          onClick={(event) => {
+                            if (event.target.closest('button, a')) return
+                            toggleNode(row.agentId)
+                          }}
+                        >
+                          <span className="ident-name-block" data-label={t('identity.colNode')}>
+                            <span className="ident-node-heading">
+                              <button
+                                type="button"
+                                className="ident-node-toggle"
+                                aria-expanded={expanded}
+                                aria-controls={`ident-certs-${row.agentId}`}
+                                title={
+                                  expanded
+                                    ? t('identity.collapseCertsTitle')
+                                    : t('identity.expandCertsTitle')
+                                }
+                                onClick={() => toggleNode(row.agentId)}
+                              >
+                                <span aria-hidden="true">{expanded ? '▾' : '▸'}</span>
+                                {t('identity.certsToggle', { n: entries.length })}
+                              </button>
+                              <span className={label === row.agentId ? 'ident-name ident-id' : 'ident-name'}>
+                                {label}
+                              </span>
+                            </span>
+                            {sub && <span className="ident-cell-sub">{sub}</span>}
                           </span>
-                          <span className="ident-cell-sub">{sub}</span>
-                        </span>
-                        <span>{t('identity.nodePurpose')}</span>
-                        <span className="ident-date">{formatDate(row.expiresAt)}</span>
-                        {statusBadge(row)}
-                        <span className="ident-actions">
-                          {row.activeCount > 0 && (
-                            <Button variant="danger" onClick={() => openNodeRevoke(row)}>
-                              {t('identity.revoke')}
-                            </Button>
-                          )}
-                          {row.status !== 'ok' && (
-                            <Button variant="ghost" onClick={() => openRecovery(row)}>
-                              {t('identity.recover')}
-                            </Button>
-                          )}
-                        </span>
+                          <span data-label={t('identity.colPurpose')}>{t('identity.nodePurpose')}</span>
+                          <span className="ident-date" data-label={t('identity.colExpires')}>{formatDate(row.expiresAt)}</span>
+                          {statusBadge(row)}
+                          <span className="ident-actions" data-label={t('identity.colActions')}>
+                            {row.activeCount > 0 && (
+                              <Button variant="danger" onClick={() => openNodeRevoke(row)}>
+                                {t('identity.revokeAll')}
+                              </Button>
+                            )}
+                            {row.status !== 'ok' && (
+                              <Button variant="ghost" onClick={() => openRecovery(row)}>
+                                {t('identity.recover')}
+                              </Button>
+                            )}
+                          </span>
+                        </div>
+                        <div
+                          id={`ident-certs-${row.agentId}`}
+                          className="ident-cert-list"
+                          hidden={!expanded}
+                        >
+                          <div className="ident-cert-row ident-cert-head">
+                            <span>{t('identity.colCert')}</span>
+                            <span>{t('identity.colSerial')}</span>
+                            <span>{t('identity.colExpires')}</span>
+                            <span>{t('identity.colStatus')}</span>
+                            <span>{t('identity.colActions')}</span>
+                          </div>
+                          {entries.map((cert) => (
+                            <div key={cert.serial} className="ident-cert-row">
+                              <span className="ident-name-block" data-label={t('identity.colCert')}>
+                                <span className="ident-name">{cert.cn}</span>
+                                <span className="ident-cell-sub">{cert.kind}</span>
+                              </span>
+                              <span className="ident-cert-serial" data-label={t('identity.colSerial')}>
+                                {cert.serial}
+                              </span>
+                              <span className="ident-date" data-label={t('identity.colExpires')}>
+                                {formatDate(cert.expires_at)}
+                              </span>
+                              {certStatusBadge(cert)}
+                              <span className="ident-actions" data-label={t('identity.colActions')}>
+                                {!cert.revoked_at ? (
+                                  <Button variant="danger" onClick={() => openNodeRevoke(row, cert)}>
+                                    {t('identity.revokeCert')}
+                                  </Button>
+                                ) : (
+                                  <span className="ident-muted">—</span>
+                                )}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
                       </div>
                     )
                   })}
@@ -767,16 +826,16 @@ export default function Identity() {
                     ].filter(Boolean).join(' · ')
                     return (
                       <div key={token.token_id} className="ident-row ident-row-node-tokens">
-                        <span className="ident-name-block">
+                        <span className="ident-name-block" data-label={t('identity.colNode')}>
                           <span className={name === token.agent_id ? 'ident-name ident-id' : 'ident-name'}>
                             {name}
                           </span>
                           <span className="ident-cell-sub">{sub}</span>
                         </span>
-                        <span>{t(PURPOSE_KEY[purpose])}</span>
-                        <span className="ident-date">{formatTs(token.expires_at)}</span>
-                        <span className="ident-date">{formatTs(token.last_used_at)}</span>
-                        <span className="ident-actions">
+                        <span data-label={t('identity.colPurpose')}>{t(PURPOSE_KEY[purpose])}</span>
+                        <span className="ident-date" data-label={t('identity.colExpires')}>{formatTs(token.expires_at)}</span>
+                        <span className="ident-date" data-label={t('identity.colLastUsed')}>{formatTs(token.last_used_at)}</span>
+                        <span className="ident-actions" data-label={t('identity.colActions')}>
                           <Button
                             variant="danger"
                             onClick={() => openTokenRevoke(token, `${name} · ${t(PURPOSE_KEY[purpose])}`)}
@@ -823,16 +882,16 @@ export default function Identity() {
                   </div>
                   {controlRows.map((row) => (
                     <div key={row.cn} className="ident-row ident-row-control">
-                      <span className="ident-name-block">
+                      <span className="ident-name-block" data-label={t('identity.colIdentity')}>
                         <span className="ident-name">{row.cn}</span>
                         {row.status === 'ok' && (
                           <span className="ident-cell-sub">{t('identity.currentCert')}</span>
                         )}
                       </span>
-                      <span>{t('identity.controlPurpose')}</span>
-                      <span className="ident-date">{formatDate(row.expiresAt)}</span>
+                      <span data-label={t('identity.colPurpose')}>{t('identity.controlPurpose')}</span>
+                      <span className="ident-date" data-label={t('identity.colExpires')}>{formatDate(row.expiresAt)}</span>
                       {statusBadge(row)}
-                      <span>
+                      <span data-label={t('identity.colActions')}>
                         <span className="ident-cli" title={t('identity.cliOnlyTitle')}>
                           {t('identity.cliOnly')}
                         </span>
@@ -850,6 +909,19 @@ export default function Identity() {
             aria-labelledby="ident-tab-automation"
             hidden={tab !== 'automation'}
           >
+            <div className="ident-panel-head">
+              <div>
+                <div className="ident-panel-title">{t('identity.autoPanelTitle')}</div>
+                <p className="ident-panel-desc">{t('identity.autoPanelDesc')}</p>
+              </div>
+              <Button
+                variant="primary"
+                onClick={openManagement}
+                title={t('identity.taskIssueTokenDesc')}
+              >
+                {t('identity.taskIssueToken')}
+              </Button>
+            </div>
             <div className="ident-group">
               <div className="ident-group-head">
                 <span className="ident-group-title">{t('identity.autoTokensTitle')}</span>
@@ -871,16 +943,16 @@ export default function Identity() {
                     const purpose = tokenPurpose(token)
                     return (
                       <div key={token.token_id} className="ident-row ident-row-auto-tokens">
-                        <span className="ident-name-block">
+                        <span className="ident-name-block" data-label={t('identity.colToken')}>
                           <span className="ident-name">{token.token_id}</span>
                           <span className="ident-cell-sub">
                             token:{token.token_id} · {(token.groups || []).join(', ') || '—'}
                           </span>
                         </span>
-                        <span>{t(PURPOSE_KEY[purpose])}</span>
-                        <span className="ident-date">{formatTs(token.expires_at)}</span>
-                        <span className="ident-date">{formatTs(token.last_used_at)}</span>
-                        <span className="ident-actions">
+                        <span data-label={t('identity.colPurpose')}>{t(PURPOSE_KEY[purpose])}</span>
+                        <span className="ident-date" data-label={t('identity.colExpires')}>{formatTs(token.expires_at)}</span>
+                        <span className="ident-date" data-label={t('identity.colLastUsed')}>{formatTs(token.last_used_at)}</span>
+                        <span className="ident-actions" data-label={t('identity.colActions')}>
                           <Button
                             variant="danger"
                             onClick={() => openTokenRevoke(token, `token:${token.token_id}`)}
@@ -914,14 +986,14 @@ export default function Identity() {
                   </div>
                   {automationSessions.map((session) => (
                     <div key={session.session_id} className="ident-row ident-row-sessions">
-                      <span className="ident-name-block">
+                      <span className="ident-name-block" data-label={t('identity.colSubject')}>
                         <span className="ident-name">{session.user}</span>
                         <span className="ident-cell-sub">{t('identity.sessionAutomation')}</span>
                       </span>
-                      <span className="ident-date">{formatTs(session.created_at)}</span>
-                      <span className="ident-date">{formatTs(session.last_seen)}</span>
-                      <span className="ident-date">{formatTs(session.expires_at)}</span>
-                      <span className="ident-actions">
+                      <span className="ident-date" data-label={t('identity.colLogin')}>{formatTs(session.created_at)}</span>
+                      <span className="ident-date" data-label={t('identity.colLastSeen')}>{formatTs(session.last_seen)}</span>
+                      <span className="ident-date" data-label={t('identity.colExpires')}>{formatTs(session.expires_at)}</span>
+                      <span className="ident-actions" data-label={t('identity.colActions')}>
                         <Button variant="danger" onClick={() => openSessionRevoke(session)}>
                           {t('identity.revoke')}
                         </Button>
@@ -938,13 +1010,27 @@ export default function Identity() {
       {revokeTarget && (
         <Modal
           title={t('identity.revokeCertTitle')}
-          onClose={() => setRevokeTarget(null)}
+          onClose={() => {
+            setRevokeTarget(null)
+            setRevokePhrase('')
+          }}
           footer={
             <>
-              <Button variant="ghost" onClick={() => setRevokeTarget(null)} disabled={revoking}>
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  setRevokeTarget(null)
+                  setRevokePhrase('')
+                }}
+                disabled={revoking}
+              >
                 {t('identity.cancel')}
               </Button>
-              <Button variant="danger" onClick={confirmRevoke} disabled={revoking}>
+              <Button
+                variant="danger"
+                onClick={confirmRevoke}
+                disabled={revoking || revokePhrase.trim() !== revokePhraseWord}
+              >
                 {revoking ? t('identity.revoking') : t('identity.confirmRevoke')}
               </Button>
             </>
@@ -957,10 +1043,12 @@ export default function Identity() {
             <dd>
               {revokeTarget.domain === 'users'
                 ? t('identity.targetAccessUsers')
-                : t('identity.targetAccessNodes')}
+                : revokeTarget.serial
+                  ? t('identity.targetAccessNodeCert')
+                  : t('identity.targetAccessNodes')}
             </dd>
             <dt>{t('identity.targetSerials')}</dt>
-            <dd>{revokeTarget.row.serials.join(' · ') || '—'}</dd>
+            <dd>{revokeTarget.serial || revokeTarget.row.serials.join(' · ') || '—'}</dd>
             <dt>{t('identity.targetIssuer')}</dt>
             <dd>
               {revokeTarget.domain === 'users'
@@ -971,7 +1059,9 @@ export default function Identity() {
           <p className="ident-consequence">
             {revokeTarget.domain === 'users'
               ? t('identity.impactUsers')
-              : t('identity.impactNodes')}
+              : revokeTarget.serial
+                ? t('identity.impactNodeCert')
+                : t('identity.impactNodes')}
           </p>
           <Select
             label={t('identity.reason')}
@@ -979,6 +1069,14 @@ export default function Identity() {
             value={reason}
             onChange={(event) => setReason(event.target.value)}
             options={REASONS.map((item) => ({ value: item.value, label: t(item.key) }))}
+          />
+          <Input
+            label={t('identity.revokePhraseLabel', { phrase: revokePhraseWord })}
+            name="ident-revoke-phrase"
+            value={revokePhrase}
+            onChange={(event) => setRevokePhrase(event.target.value)}
+            placeholder={revokePhraseWord}
+            autoComplete="off"
           />
         </Modal>
       )}
@@ -1001,7 +1099,10 @@ export default function Identity() {
               <Button
                 variant={caAction?.type === 'decommission' ? 'danger' : 'primary'}
                 onClick={runCaAction}
-                disabled={caBusy}
+                disabled={
+                  caBusy ||
+                  (caAction?.type === 'decommission' && caPhrase.trim() !== caPhraseWord)
+                }
               >
                 {caBusy ? t('identity.caWorking') : t('identity.caConfirm')}
               </Button>
@@ -1020,6 +1121,16 @@ export default function Identity() {
               <dt>{t('identity.caRootId')}</dt>
               <dd className="td-mono">{caAction.root.id}</dd>
             </dl>
+          )}
+          {caAction?.type === 'decommission' && (
+            <Input
+              label={t('identity.decommissionPhraseLabel', { phrase: caPhraseWord })}
+              name="ident-ca-phrase"
+              value={caPhrase}
+              onChange={(event) => setCaPhrase(event.target.value)}
+              placeholder={caPhraseWord}
+              autoComplete="off"
+            />
           )}
         </Modal>
       )}

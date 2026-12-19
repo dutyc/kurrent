@@ -6,7 +6,6 @@ import {
   groupComponentCerts,
   groupControlCerts,
   groupUserCerts,
-  revokedCertCount,
 } from './certs.js'
 
 const NOW = Date.parse('2026-10-24T00:00:00Z')
@@ -66,6 +65,7 @@ test('groupComponentCerts：每类取最新，历史过期证书不影响状态'
   assert.deepEqual(row.kinds, ['client', 'serving'])
   // 后端按「未吊销」集合吊销：过期的历史证书仍在确认范围内的序列号中
   assert.deepEqual(row.serials.sort(), ['01', '02', '04'])
+  assert.deepEqual(row.entries.map((item) => item.serial), ['04', '01', '02'])
   assert.equal(row.expiresAt, '2027-01-01T00:00:00Z')
 })
 
@@ -165,10 +165,4 @@ test('groupUserCerts：存在有效证书时仍保留过期但未吊销的序列
   ], NOW)
   assert.equal(row.status, 'ok')
   assert.deepEqual(row.serials, ['03', '02'])
-})
-
-test('revokedCertCount：统计历史吊销证书数（不是身份数）', () => {
-  const users = [cert({ revoked_at: '2026-01-01T00:00:00Z' }), cert({ serial: '02' })]
-  const nodes = [cert({ revoked_at: '2026-02-01T00:00:00Z' })]
-  assert.equal(revokedCertCount(users, nodes, []), 2)
 })

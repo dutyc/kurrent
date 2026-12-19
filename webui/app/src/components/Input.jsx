@@ -1,6 +1,6 @@
 import './Input.css'
 
-export default function Input({ label, value, onChange, placeholder, type = 'text', required, disabled, readOnly, error, name, style, min, max }) {
+export default function Input({ label, value, onChange, placeholder, type = 'text', required, disabled, readOnly, error, name, style, min, max, ariaLabel }) {
   return (
     <div className="field" style={style}>
       {label && (
@@ -22,6 +22,7 @@ export default function Input({ label, value, onChange, placeholder, type = 'tex
         readOnly={readOnly}
         min={min}
         max={max}
+        aria-label={ariaLabel}
         autoComplete="off"
       />
       {error && <span className="field-error">{error}</span>}
