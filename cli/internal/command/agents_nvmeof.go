@@ -353,8 +353,8 @@ func nvmeofPorts(args []string) {
 		traddr := strings.TrimSpace(p.opt("traddr", ""))
 		if traddr != "" {
 			ip := net.ParseIP(traddr)
-			if ip == nil || (adrfam == "ipv4" && ip.To4() == nil) ||
-				(adrfam == "ipv6" && ip.To4() != nil) {
+			isIPv6 := strings.Contains(traddr, ":")
+			if ip == nil || (adrfam == "ipv4" && isIPv6) || (adrfam == "ipv6" && !isIPv6) {
 				cli.UsageError(nvmeofGroupUsage, fmt.Errorf("--traddr is not a valid %s address", adrfam))
 			}
 		}

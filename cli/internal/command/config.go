@@ -127,7 +127,15 @@ func configInspect(cmd string, p parsedArgs) error {
 	var buildEnv []string
 	query, err := deploy.ResolveDeployment(root, "")
 	if err != nil {
-		return err
+		if _, stateErr := deploy.ResolveStateRoot(""); stateErr != nil {
+			// Read-only declaration validation only needs non-empty compose interpolation values.
+			query = deploy.DeployQuery{
+				RepoRoot: root,
+				StateDir: filepath.Join(os.TempDir(), "kurrent-config-inspect"),
+			}
+		} else {
+			return err
+		}
 	}
 	switch kind {
 	case "ControlPlaneConfiguration":
