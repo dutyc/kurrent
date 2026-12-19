@@ -86,7 +86,7 @@ ss -tlnp | grep 4421
 ## Credentials not delivered
 
 ```bash
-kurrent workers credential show worker-01
+kurrent workers credential show 0a1b2c3d4e5f
 ```
 
 The output includes the key hash prefix and per-Agent push state. The control plane retries failed pushes on a reconciliation interval; check `spec.credentials.reconcileIntervalSeconds`, Agent connectivity, and whether the node holds the disk.

@@ -7,6 +7,12 @@ import json
 from . import retention
 from .tx import tx
 
+_CATEGORY_EXPR = """CASE
+    WHEN (CASE WHEN json_valid(payload) THEN TRIM(COALESCE(json_extract(payload, '$.worker_id'), '')) ELSE '' END) != '' THEN 'worker'
+    WHEN (CASE WHEN json_valid(payload) THEN TRIM(COALESCE(json_extract(payload, '$.agent'), '')) ELSE '' END) != ''
+      OR COALESCE(agent_id, '') != '' THEN 'agent'
+    ELSE 'other' END"""
+
 # 当前请求身份（认证器链写入）：record 自动附加 actor，无认证上下文记空。
 current_actor: contextvars.ContextVar[str] = contextvars.ContextVar("kurrent_actor", default="")
 
@@ -81,7 +87,8 @@ def read(since: int = 0, limit: int = 1000, desc: bool = False,
          operation_id: str | None = None, agent_id: str | None = None,
          resource_kind: str | None = None, resource_id: str | None = None,
          actor: str | None = None, status: str | None = None,
-         before: int | None = None) -> dict:
+         before: int | None = None, q: str | None = None,
+         category: str | None = None) -> dict:
     where = ["id > ?"]
     args: list = [since]
     if before is not None:
@@ -95,6 +102,18 @@ def read(since: int = 0, limit: int = 1000, desc: bool = False,
         if value is not None:
             where.append(f"{col} = ?")
             args.append(value)
+    if category is not None:
+        if category not in {"worker", "agent", "other"}:
+            raise ValueError(f"invalid operation category: {category}")
+        where.append(f"({_CATEGORY_EXPR}) = ?")
+        args.append(category)
+    needle = (q or "").strip().lower()
+    if needle:
+        search_cols = ("op", "status", "mac", "actor", "payload", "operation_id",
+                       "agent_id", "resource_kind", "resource_id")
+        where.append("(" + " OR ".join(
+            f"instr(lower(COALESCE({col}, '')), ?) > 0" for col in search_cols) + ")")
+        args.extend([needle] * len(search_cols))
     clause = " AND ".join(where)
     with tx(conn) as c:
         if desc:

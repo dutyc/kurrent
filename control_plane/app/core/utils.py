@@ -15,7 +15,8 @@ from fastapi import HTTPException, Request
 
 from ..boot.dnsmasq import normalize_mac
 
-WORKER_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}$")
+# Worker 身份：12 位小写 hex，由控制面分配；人类可读信息只进 hostname。
+WORKER_ID_RE = re.compile(r"^[0-9a-f]{12}$")
 # 节点身份（agent_id）= 机器身份：12 位小写 hex（与盘 os_tag / Docker 容器短 ID 同构）。
 # 人类可读信息只进 remark，不得占用身份字符集。
 AGENT_ID_RE = re.compile(r"^[0-9a-f]{12}$")
@@ -68,7 +69,10 @@ def align_tree(root: Path) -> None:
 def canonical_id(value: str) -> str:
     worker_id = value.strip().lower()
     if not WORKER_ID_RE.match(worker_id):
-        raise HTTPException(400, f"invalid worker_id: {value}")
+        raise HTTPException(
+            400,
+            f"invalid worker_id: {value} (expected 12 lowercase hex characters)",
+        )
     return worker_id
 
 
@@ -132,6 +136,11 @@ def canonical_os_tag(value: str) -> str:
 
 def gen_os_tag() -> str:
     """随机盘标识：docker 容器 ID 短形式（12 hex），唯一性由随机性保证，碰撞重试即可。"""
+    return secrets.token_hex(6)
+
+
+def gen_worker_id() -> str:
+    """控制面分配的 Worker 身份：12 位小写 hex，碰撞由调用方在台账内重试。"""
     return secrets.token_hex(6)
 
 

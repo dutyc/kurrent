@@ -70,7 +70,7 @@ Notes:
 - `dnsmasq/dhcp-hosts.conf` contains one binding per line, with a fixed format:
 
 ```text
-00:0c:29:b9:8b:2d,worker-01
+00:0c:29:b9:8b:2d,0a1b2c3d4e5f
 ```
 
 This file only serves DHCP hostname/address assignment and does not participate in

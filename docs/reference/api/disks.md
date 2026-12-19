@@ -48,7 +48,7 @@ title: "系统盘与凭据"
 #### curl
 
 ```bash
-curl -s -X POST "$BASE_URL/workers/worker-01/luns/disk" \
+curl -s -X POST "$BASE_URL/workers/0a1b2c3d4e5f/luns/disk" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
@@ -64,7 +64,7 @@ curl -s -X POST "$BASE_URL/workers/worker-01/luns/disk" \
 #### curl
 
 ```bash
-curl -s -X POST "$BASE_URL/workers/worker-01/luns/disk" \
+curl -s -X POST "$BASE_URL/workers/0a1b2c3d4e5f/luns/disk" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
@@ -84,10 +84,10 @@ curl -s -X POST "$BASE_URL/workers/worker-01/luns/disk" \
   "disks": [
     {
       "agent": "a1b2c3d4e5f6",
-      "nqn": "nqn.2026-07.com.kurrent:worker-01.ubuntu.0d26b6f33a89",  # NVMe-oF 数据面标识（权威，NQN 不用 IQN 定义；后缀带 os_tag）
-      "iqn": "iqn.2026-07.com.kurrent:worker-01.ubuntu.0d26b6f33a89",  # iSCSI 数据面标识（由 NQN 派生）
-      "filename": "worker-01.ubuntu.0d26b6f33a89.img",
-      "backing": "/home/iscsi_img/worker-01.ubuntu.0d26b6f33a89.img",
+      "nqn": "nqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0d26b6f33a89",  # NVMe-oF 数据面标识（权威，NQN 不用 IQN 定义；后缀带 os_tag）
+      "iqn": "iqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0d26b6f33a89",  # iSCSI 数据面标识（由 NQN 派生）
+      "filename": "0a1b2c3d4e5f.ubuntu.0d26b6f33a89.img",
+      "backing": "/home/iscsi_img/0a1b2c3d4e5f.ubuntu.0d26b6f33a89.img",
       "os": "ubuntu",
       "os_version": "22.04",
       "os_tag": "0d26b6f33a89",
@@ -100,7 +100,7 @@ curl -s -X POST "$BASE_URL/workers/worker-01/luns/disk" \
   ],
   "cd": null,
   "default_disk": "0d26b6f33a89",
-  "worker_id": "worker-01",
+  "worker_id": "0a1b2c3d4e5f",
   "mac": "00:0c:29:b9:8b:2d",
   "bound_device": "00:0c:29:b9:8b:2d",
   "readiness": "ready"
@@ -117,10 +117,10 @@ curl -s -X POST "$BASE_URL/workers/worker-01/luns/disk" \
   "disks": [
     {
       "agent": "a1b2c3d4e5f6",
-      "nqn": "nqn.2026-07.com.kurrent:worker-01.ubuntu.5f1c2a3b4d5e",
-      "iqn": "iqn.2026-07.com.kurrent:worker-01.ubuntu.5f1c2a3b4d5e",
-      "filename": "worker-01.ubuntu.5f1c2a3b4d5e.img",
-      "backing": "/home/iscsi_img/worker-01.ubuntu.5f1c2a3b4d5e.img",
+      "nqn": "nqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.5f1c2a3b4d5e",
+      "iqn": "iqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.5f1c2a3b4d5e",
+      "filename": "0a1b2c3d4e5f.ubuntu.5f1c2a3b4d5e.img",
+      "backing": "/home/iscsi_img/0a1b2c3d4e5f.ubuntu.5f1c2a3b4d5e.img",
       "os": "ubuntu",
       "os_version": "",
       "os_tag": "5f1c2a3b4d5e",
@@ -133,7 +133,7 @@ curl -s -X POST "$BASE_URL/workers/worker-01/luns/disk" \
   ],
   "cd": null,
   "default_disk": "5f1c2a3b4d5e",
-  "worker_id": "worker-01",
+  "worker_id": "0a1b2c3d4e5f",
   "mac": "00:0c:29:b9:8b:2d",
   "bound_device": "00:0c:29:b9:8b:2d",
   "readiness": "ready"
@@ -186,7 +186,7 @@ curl -s -X POST "$BASE_URL/workers/luns/disk/batch" \
     "type": "master",
     "os": "ubuntu",
     "name": "_tpl_ubuntu_2204.img",
-    "workers": ["worker-01", "worker-02", "worker-03"],
+    "workers": ["0a1b2c3d4e5f", "1a2b3c4d5e6f", "2a3b4c5d6e7f"],
     "placement": { "candidates": ["a1b2c3d4e5f6", "b2c3d4e5f601"] },
     "dry_run": true
   }'
@@ -198,9 +198,9 @@ curl -s -X POST "$BASE_URL/workers/luns/disk/batch" \
 {
   "dry_run": true,
   "plan": [
-    { "worker_id": "worker-01", "agent": "a1b2c3d4e5f6", "action": "create" },
-    { "worker_id": "worker-02", "agent": "b2c3d4e5f601", "action": "create" },
-    { "worker_id": "worker-03", "agent": "a1b2c3d4e5f6", "action": "skip",
+    { "worker_id": "0a1b2c3d4e5f", "agent": "a1b2c3d4e5f6", "action": "create" },
+    { "worker_id": "1a2b3c4d5e6f", "agent": "b2c3d4e5f601", "action": "create" },
+    { "worker_id": "2a3b4c5d6e7f", "agent": "a1b2c3d4e5f6", "action": "skip",
       "reason": "already has a ubuntu system disk" }
   ],
   "warnings": [
@@ -222,9 +222,9 @@ curl -s -X POST "$BASE_URL/workers/luns/disk/batch" \
     "os": "ubuntu",
     "name": "_tpl_ubuntu_2204.img",
     "targets": [
-      { "worker_id": "worker-01", "agent": "a1b2c3d4e5f6" },
-      { "worker_id": "worker-02", "agent": "a1b2c3d4e5f6" },
-      { "worker_id": "worker-03", "agent": "e5f601234567" }
+      { "worker_id": "0a1b2c3d4e5f", "agent": "a1b2c3d4e5f6" },
+      { "worker_id": "1a2b3c4d5e6f", "agent": "a1b2c3d4e5f6" },
+      { "worker_id": "2a3b4c5d6e7f", "agent": "e5f601234567" }
     ]
   }'
 ```
@@ -234,14 +234,14 @@ curl -s -X POST "$BASE_URL/workers/luns/disk/batch" \
 ```json
 {
   "succeeded": [
-    { "worker_id": "worker-01", "agent": "a1b2c3d4e5f6", "iqn": "iqn.2026-07.com.kurrent:worker-01.ubuntu.0d26b6f33a89" },
-    { "worker_id": "worker-03", "agent": "e5f601234567", "iqn": "iqn.2026-07.com.kurrent:worker-03.ubuntu.a1b2c3d4e5f6" }
+    { "worker_id": "0a1b2c3d4e5f", "agent": "a1b2c3d4e5f6", "iqn": "iqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0d26b6f33a89" },
+    { "worker_id": "2a3b4c5d6e7f", "agent": "e5f601234567", "iqn": "iqn.2026-07.com.kurrent:2a3b4c5d6e7f.ubuntu.a1b2c3d4e5f6" }
   ],
   "skipped": [
-    { "worker_id": "worker-02", "reason": "already has a ubuntu 22.04 system disk" }
+    { "worker_id": "1a2b3c4d5e6f", "reason": "already has a ubuntu 22.04 system disk" }
   ],
   "failed": [
-    { "worker_id": "worker-04", "agent": "a1b2c3d4e5f6", "error": "worker not found: worker-04" }
+    { "worker_id": "3a4b5c6d7e8f", "agent": "a1b2c3d4e5f6", "error": "worker not found: 3a4b5c6d7e8f" }
   ]
 }
 ```
@@ -313,7 +313,7 @@ boot.menu_default（本端点 menu_default 字段，显式覆盖，优先）-> d
 ### 示例：设置默认启动盘
 
 ```bash
-curl -s -X PUT "$BASE_URL/workers/worker-01/default-disk" \
+curl -s -X PUT "$BASE_URL/workers/0a1b2c3d4e5f/default-disk" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
@@ -324,7 +324,7 @@ curl -s -X PUT "$BASE_URL/workers/worker-01/default-disk" \
 ### 示例：设置菜单默认项与超时
 
 ```bash
-curl -s -X PUT "$BASE_URL/workers/worker-01/default-disk" \
+curl -s -X PUT "$BASE_URL/workers/0a1b2c3d4e5f/default-disk" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
@@ -336,7 +336,7 @@ curl -s -X PUT "$BASE_URL/workers/worker-01/default-disk" \
 ### 示例：清除默认启动盘
 
 ```bash
-curl -s -X PUT "$BASE_URL/workers/worker-01/default-disk" \
+curl -s -X PUT "$BASE_URL/workers/0a1b2c3d4e5f/default-disk" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
@@ -380,14 +380,14 @@ curl -s -X PUT "$BASE_URL/workers/worker-01/default-disk" \
 ### 示例：删除系统盘但保留 .img
 
 ```bash
-curl -s -X DELETE "$BASE_URL/workers/worker-01/luns/disk/0d26b6f33a89" \
+curl -s -X DELETE "$BASE_URL/workers/0a1b2c3d4e5f/luns/disk/0d26b6f33a89" \
   -H "Authorization: Bearer $TOKEN"
 ```
 
 ### 示例：删除系统盘并同时删除 .img 文件
 
 ```bash
-curl -s -X DELETE "$BASE_URL/workers/worker-01/luns/disk/0d26b6f33a89?delete_file=true" \
+curl -s -X DELETE "$BASE_URL/workers/0a1b2c3d4e5f/luns/disk/0d26b6f33a89?delete_file=true" \
   -H "Authorization: Bearer $TOKEN"
 ```
 
@@ -426,15 +426,15 @@ curl -s -X DELETE "$BASE_URL/workers/worker-01/luns/disk/0d26b6f33a89?delete_fil
 ```bash
 curl -s -X POST "$BASE_URL/workers/luns/disk/batch-delete" \
   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"workers": ["worker-01", "worker-02"], "dry_run": true}'
+  -d '{"workers": ["0a1b2c3d4e5f", "1a2b3c4d5e6f"], "dry_run": true}'
 ```
 
 ### 成功返回示例
 
 ```json
 {
-  "succeeded": [{ "worker_id": "worker-01", "os_tag": "0d26b6f33a89", "os": "ubuntu" }],
-  "skipped": [{ "worker_id": "worker-02", "os_tag": null, "reason": "worker not found" }],
+  "succeeded": [{ "worker_id": "0a1b2c3d4e5f", "os_tag": "0d26b6f33a89", "os": "ubuntu" }],
+  "skipped": [{ "worker_id": "1a2b3c4d5e6f", "os_tag": null, "reason": "worker not found" }],
   "failed": []
 }
 ```
@@ -462,16 +462,16 @@ curl -s -X POST "$BASE_URL/workers/luns/disk/batch-delete" \
 ```bash
 curl -s -X PUT "$BASE_URL/workers/default-disk/batch" \
   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"workers": ["worker-01", "worker-02"], "os": "ubuntu", "os_version": "24.04"}'
+  -d '{"workers": ["0a1b2c3d4e5f", "1a2b3c4d5e6f"], "os": "ubuntu", "os_version": "24.04"}'
 ```
 
 ### 成功返回示例
 
 ```json
 {
-  "succeeded": [{ "worker_id": "worker-01", "os_tag": "0d26b6f33a89" }],
-  "skipped": [{ "worker_id": "worker-02", "os_tag": "1a2b3c4d5e6f", "reason": "already default" }],
-  "failed": [{ "worker_id": "worker-03", "os_tag": null, "error": "no disk for ubuntu 26.04" }]
+  "succeeded": [{ "worker_id": "0a1b2c3d4e5f", "os_tag": "0d26b6f33a89" }],
+  "skipped": [{ "worker_id": "1a2b3c4d5e6f", "os_tag": "1a2b3c4d5e6f", "reason": "already default" }],
+  "failed": [{ "worker_id": "2a3b4c5d6e7f", "os_tag": null, "error": "no disk for ubuntu 26.04" }]
 }
 ```
 
@@ -521,7 +521,7 @@ NVMe-oF 连接认证密钥库（按 Worker 跟盘）：密钥按 `worker_id` 索
 设置或更新密钥（幂等：重复设置同值 `updated_at` 不变，但仍触发一次推送——补推通道）。
 
 ```bash
-curl -X PUT "$BASE_URL/workers/worker-01/credential" \
+curl -X PUT "$BASE_URL/workers/0a1b2c3d4e5f/credential" \
   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"secret": "DHHC-1:01:<base64>"}'
 ```
@@ -530,7 +530,7 @@ curl -X PUT "$BASE_URL/workers/worker-01/credential" \
 
 ```json
 {
-  "worker_id": "worker-01",
+  "worker_id": "0a1b2c3d4e5f",
   "exists": true,
   "secret_hash": "sha256:1a2b3c4d5e6f",
   "created_at": "2026-08-22T08:00:00+00:00",
@@ -550,27 +550,38 @@ curl -X PUT "$BASE_URL/workers/worker-01/credential" \
 | `422` | DHHC-1 自检失败（前缀/类型位数/base64/长度 36/68/CRC 终值任一不符） |
 | `404` | Worker 不存在 |
 
+### POST /workers/{worker_id}/credential/generate
+
+由控制面生成新的 DHHC-1 密钥并设置/轮换（无请求体）。响应与 `PUT` 相同的元数据与 `push` 投影，**不返回明文**；审计记录 `credential.generate`（不记密钥本体）。
+
+```bash
+curl -X POST "$BASE_URL/workers/0a1b2c3d4e5f/credential/generate" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+Worker 不存在返回 `404`。
+
 ### DELETE /workers/{worker_id}/credential
 
 删除密钥（吊销该 Worker 名下全部绑定设备的认证资格与传输加密 PSK，下次启动拒绝引导）：
 
 ```bash
-curl -X DELETE "$BASE_URL/workers/worker-01/credential" -H "Authorization: Bearer $TOKEN"
+curl -X DELETE "$BASE_URL/workers/0a1b2c3d4e5f/credential" -H "Authorization: Bearer $TOKEN"
 ```
 
-成功返回 `{"worker_id": "worker-01", "deleted": true, "push": {...}}`（`push.result=ok` 表示吊销已送达；未送达会被对账重放，不会静默滞留）；Worker 或条目不存在 → `404`。
+成功返回 `{"worker_id": "0a1b2c3d4e5f", "deleted": true, "push": {...}}`（`push.result=ok` 表示吊销已送达；未送达会被对账重放，不会静默滞留）；Worker 或条目不存在 → `404`。
 
 ### GET /workers/{worker_id}/credential
 
 查询凭据元数据与推送状态（**不返回明文**，`secret_hash` 只给前缀便于轮换比对）：
 
 ```bash
-curl -s "$BASE_URL/workers/worker-01/credential" -H "Authorization: Bearer $TOKEN"
+curl -s "$BASE_URL/workers/0a1b2c3d4e5f/credential" -H "Authorization: Bearer $TOKEN"
 ```
 
 ```json
 {
-  "worker_id": "worker-01",
+  "worker_id": "0a1b2c3d4e5f",
   "exists": true,
   "secret_hash": "sha256:1a2b3c4d5e6f",
   "created_at": "2026-08-22T08:00:00+00:00",

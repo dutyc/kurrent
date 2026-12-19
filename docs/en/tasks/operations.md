@@ -133,9 +133,9 @@ docker exec kurrent-nvmet-host python /app/healthcheck.py; echo $?
 ### NVMe-oF credentials
 
 ```bash
-kurrent workers credential show worker-01          # key hash prefix + per-Agent push status
-kurrent workers credential set worker-01 --generate  # rotate without printing plaintext
-kurrent workers credential revoke worker-01        # revoke: the next boot is refused
+kurrent workers credential show 0a1b2c3d4e5f          # key hash prefix + per-Agent push status
+kurrent workers credential set 0a1b2c3d4e5f --generate  # rotate without printing plaintext
+kurrent workers credential revoke 0a1b2c3d4e5f        # revoke: the next boot is refused
 ```
 
 The nvmet backend issues the credential at disk creation; these commands are for explicit rotation and revocation. Failed pushes are retried by background reconciliation; `spec.credentials.reconcileIntervalSeconds` controls the period and `rotationHours` controls scheduled rotation (default 24 hours; revocation is the primary remedy).

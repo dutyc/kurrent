@@ -3,16 +3,19 @@ import assert from 'node:assert/strict'
 
 import {
   extractDetail,
-  crc32,
-  generateDHHC1,
   getComponentCerts,
   getWorkerBootDiagnostic,
+  generateWorkerCredential,
   getWorkerDiskStatus,
   batchDeleteWorkerDisks,
   batchSetWorkerDefaultBoot,
   issueBootstrapToken,
   revokeComponentCert,
   revokeUserCert,
+  getOperations,
+  getControlPlaneStatus,
+  getBootChecks,
+  createWorker,
 } from './client.js'
 import { deriveEncryptionPosture } from './posture.js'
 
@@ -61,24 +64,11 @@ test('畸形输入不崩（loc 非数组 / 元素非对象 / 非对象 payload�
   assert.equal(extractDetail('oops'), '')
 })
 
-// DHHC-1 生成（固件 2.1 契约）：前缀 + 两位类型 + 36 字节载荷 + CRC32 小端终值。
-
-test('crc32 对齐标准校验值（"123456789" → 0xCBF43926）', () => {
-  assert.equal(crc32(new TextEncoder().encode('123456789')), 0xcbf43926)
-})
-
-test('generateDHHC1 格式与 CRC 自检通过', () => {
-  const secret = generateDHHC1()
-  assert.match(secret, /^DHHC-1:01:/)
-  const raw = Uint8Array.from(atob(secret.slice('DHHC-1:01:'.length)), (c) => c.charCodeAt(0))
-  assert.equal(raw.length, 36)
-  const key = raw.slice(0, 32)
-  const view = new DataView(raw.buffer, 32, 4)
-  assert.equal(view.getUint32(0, true), crc32(key))
-})
-
-test('generateDHHC1 两次生成不同（随机源生效）', () => {
-  assert.notEqual(generateDHHC1(), generateDHHC1())
+test('generateWorkerCredential：POST /workers/<id>/credential/generate，不在本地生成', async () => {
+  const calls = await captureRequest(() => generateWorkerCredential('worker 01'))
+  assert.equal(calls[0].url, '/api/cp/workers/worker%2001/credential/generate')
+  assert.equal(calls[0].options.method, 'POST')
+  assert.equal(calls[0].options.body, undefined)
 })
 
 // 引导加密姿态（段 2.5）：结论只认 /boot-vars 投影，port/credential 仅用于归因。
@@ -260,6 +250,124 @@ test('revokeComponentCert：节点 ID 编码后走 DELETE + reason', async () =>
   const calls = await captureRequest(() => revokeComponentCert('node a/b', 'superseded'))
   assert.equal(calls[0].options.method, 'DELETE')
   assert.equal(calls[0].url, '/api/cp/pki/components/node%20a%2Fb?reason=superseded')
+})
+
+test('revokeComponentCert：传 serial 时按单张证书记录吊销', async () => {
+  const calls = await captureRequest(() => revokeComponentCert('node-01', 'key_compromise', '0a1b'))
+  assert.equal(calls[0].options.method, 'DELETE')
+  assert.equal(
+    calls[0].url,
+    '/api/cp/pki/components/node-01?reason=key_compromise&serial=0a1b',
+  )
+})
+
+test('getOperations：before 透传到查询串', async () => {
+  const calls = await captureRequest(() =>
+    getOperations(0, 50, null, 'desc', { status: 'failed' }, 120))
+  assert.equal(calls[0].url, '/api/cp/operations?since=0&limit=50&order=desc&before=120&status=failed')
+})
+
+test('getControlPlaneStatus：发送 If-None-Match 并处理 304', async () => {
+  const calls = []
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url, options })
+    if (calls.length === 1) {
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: (name) => (name.toLowerCase() === 'etag' ? '"rev-1"' : null) },
+        json: async () => ({ revision: 'rev-1', workers: [] }),
+      }
+    }
+    return {
+      ok: false,
+      status: 304,
+      headers: { get: (name) => (name.toLowerCase() === 'etag' ? '"rev-1"' : null) },
+    }
+  }
+  try {
+    const first = await getControlPlaneStatus()
+    assert.equal(first.notModified, false)
+    assert.equal(first.etag, '"rev-1"')
+    assert.deepEqual(first.data, { revision: 'rev-1', workers: [] })
+    assert.equal(calls[0].url, '/api/cp/status')
+    assert.equal(calls[0].options.cache, 'no-store')
+
+    const second = await getControlPlaneStatus({ etag: first.etag })
+    assert.equal(second.notModified, true)
+    assert.equal(second.data, null)
+    assert.equal(second.etag, '"rev-1"')
+    assert.equal(calls[1].options.headers['If-None-Match'], '"rev-1"')
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
+
+test('getBootChecks：发送 If-None-Match 并处理 304', async () => {
+  const calls = []
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url, options })
+    if (calls.length === 1) {
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: (name) => (name.toLowerCase() === 'etag' ? '"boot-1"' : null) },
+        json: async () => ({ revision: 'boot-1', checks: [], overall: 'unknown' }),
+      }
+    }
+    return {
+      ok: false,
+      status: 304,
+      headers: { get: (name) => (name.toLowerCase() === 'etag' ? '"boot-1"' : null) },
+    }
+  }
+  try {
+    const first = await getBootChecks()
+    assert.equal(first.notModified, false)
+    assert.equal(first.etag, '"boot-1"')
+    assert.equal(calls[0].url, '/api/cp/boot-checks')
+    assert.equal(calls[0].options.cache, 'no-store')
+
+    const second = await getBootChecks({ etag: first.etag })
+    assert.equal(second.notModified, true)
+    assert.equal(second.data, null)
+    assert.equal(second.etag, '"boot-1"')
+    assert.equal(calls[1].options.headers['If-None-Match'], '"boot-1"')
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
+
+test('结构化错误 detail 保留 code/params 与人类可读 error', async () => {
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = async () => ({
+    ok: false,
+    status: 409,
+    statusText: 'Conflict',
+    json: async () => ({
+      detail: {
+        error: 'device not in pool, register first: aa:bb:cc:dd:ee:ff',
+        code: 'device_not_registered',
+        params: { mac: 'aa:bb:cc:dd:ee:ff' },
+      },
+    }),
+  })
+  try {
+    await assert.rejects(
+      () => createWorker({ hostname: 'node-01' }),
+      (err) => {
+        assert.equal(err.status, 409)
+        assert.equal(err.message, 'device not in pool, register first: aa:bb:cc:dd:ee:ff')
+        assert.equal(err.code, 'device_not_registered')
+        assert.deepEqual(err.params, { mac: 'aa:bb:cc:dd:ee:ff' })
+        return true
+      }
+    )
+  } finally {
+    globalThis.fetch = originalFetch
+  }
 })
 
 test('getComponentCerts：GET /pki/components', async () => {

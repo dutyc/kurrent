@@ -2,9 +2,9 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import {
   getAgentLuns,
+  getAgentLunsOwnership,
   getAgentNvmeof,
   getAgents,
-  getWorkers,
   getMasters,
   createAgentDiskLun,
   createAgentCdLun,
@@ -14,6 +14,8 @@ import {
   clearMasterTag,
 } from '../api/client'
 import { useI18n } from '../i18n'
+import { agentErrorLabel } from '../api/errorCodes'
+import { indexLunOwnership } from '../api/lunOwnership'
 import AgentNvmeof from './AgentNvmeof'
 import Button from '../components/Button'
 import Badge from '../components/Badge'
@@ -24,6 +26,8 @@ import Card from '../components/Card'
 import Modal from '../components/Modal'
 import ConfirmAction from '../components/ConfirmAction'
 import EmptyState from '../components/EmptyState'
+import ErrorBanner from '../components/ErrorBanner'
+import Toast, { ToastStack } from '../components/Toast'
 import './AgentLuns.css'
 
 function flattenTargets(targets) {
@@ -79,7 +83,8 @@ export default function AgentLuns() {
   idRef.current = id
   const [agent, setAgent] = useState(null)
   const [luns, setLuns] = useState([])
-  const [workers, setWorkers] = useState([])
+  const [ownership, setOwnership] = useState(null)
+  const [ownershipError, setOwnershipError] = useState('')
   const [masters, setMasters] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
@@ -96,6 +101,8 @@ export default function AgentLuns() {
   const [savingTag, setSavingTag] = useState(false)
   // 分类页：targets（LUN 列表）/ masters（母盘编辑）
   const [activeTab, setActiveTab] = useState('targets')
+  const [toast, setToast] = useState(null)
+  const [nonce, setNonce] = useState(0)
 
   const refresh = useCallback(async () => {
     const targetId = id
@@ -134,7 +141,8 @@ export default function AgentLuns() {
     setError(null)
     setAgent(null)
     setLuns([])
-    setWorkers([])
+    setOwnership(null)
+    setOwnershipError('')
     setMasters([])
     setShowDiskForm(false)
     setShowCdForm(false)
@@ -144,10 +152,10 @@ export default function AgentLuns() {
     setActiveTab('targets')
     async function load() {
       try {
-        const [agents, workersData, mastersData] = await Promise.all([
+        const [agents, mastersData, ownershipData] = await Promise.all([
           getAgents(true).catch(() => null),
-          getWorkers().catch(() => []),
           getMasters().catch(() => null), // 聚合端点失败时母盘标签区块置空即可
+          getAgentLunsOwnership(id).catch((err) => ({ __error: err.message || String(err) })),
         ])
         let found = null
         if (Array.isArray(agents)) {
@@ -162,12 +170,17 @@ export default function AgentLuns() {
         if (cancelled) return
         setAgent(found)
         setLuns(Array.isArray(lunsData) ? lunsData : [])
-        setWorkers(Array.isArray(workersData) ? workersData : [])
+        if (ownershipData?.__error) {
+          setOwnership(null)
+          setOwnershipError(ownershipData.__error)
+        } else {
+          setOwnership(ownershipData || null)
+        }
         setMasters(
           (mastersData?.agents || []).find((entry) => entry.agent === id)?.masters || []
         )
       } catch (e) {
-        if (!cancelled) setError(e.message)
+        if (!cancelled) setError(e)
       } finally {
         if (!cancelled) setLoading(false)
       }
@@ -176,39 +189,12 @@ export default function AgentLuns() {
     return () => {
       cancelled = true
     }
-  }, [id])
+  }, [id, nonce])
 
-  // iqn -> 绑定的 Worker（系统盘 disk / 光驱 cd）
-  // 兼容两种标识：worker 盘上报 iqn（iqn. 前缀）与 nqn（nqn. 前缀），
-  // 而 agent target 列表以 nqn 呈现，必须同时建索引才能匹配上
-  const bindingByIqn = useMemo(() => {
-    const map = {}
-    for (const w of workers) {
-      for (const d of w.disks || (w.disk ? [w.disk] : [])) {
-        if (d.iqn) map[d.iqn] = { workerId: w.worker_id, kind: 'disk' }
-        if (d.nqn && d.nqn !== d.iqn) map[d.nqn] = { workerId: w.worker_id, kind: 'disk' }
-      }
-      if (w.cd?.iqn) map[w.cd.iqn] = { workerId: w.worker_id, kind: 'cd' }
-      if (w.cd?.nqn && w.cd.nqn !== w.cd.iqn) {
-        map[w.cd.nqn] = { workerId: w.worker_id, kind: 'cd' }
-      }
-    }
-    return map
-  }, [workers])
-
-  // iqn -> 盘的系统标签（os/os_version，从 worker 盘上报数据匹配）
-  const diskInfoByIqn = useMemo(() => {
-    const map = {}
-    for (const w of workers) {
-      for (const d of w.disks || (w.disk ? [w.disk] : [])) {
-        const info = { os: d.os, os_version: d.os_version, os_tag: d.os_tag, remark: d.remark }
-        if (d.iqn) map[d.iqn] = info
-        if (d.nqn && d.nqn !== d.iqn) map[d.nqn] = info
-      }
-    }
-    return map
-  }, [workers])
-
+  const { bindingByIqn, boundByMaster } = useMemo(
+    () => indexLunOwnership(ownership),
+    [ownership]
+  )
   const rows = flattenTargets(luns)
   const boundCount = rows.filter((r) => bindingByIqn[r.iqn]).length
 
@@ -224,20 +210,6 @@ export default function AgentLuns() {
     }
     return map
   }, [luns])
-
-  // 绑定统计：worker 盘 source.type=master 且 source.name=母盘名
-  const boundByMaster = useMemo(() => {
-    const map = {}
-    for (const w of workers) {
-      for (const d of w.disks || (w.disk ? [w.disk] : [])) {
-        const src = d.source
-        if (src?.type === 'master' && src.name) {
-          map[src.name] = [...(map[src.name] || []), w.worker_id]
-        }
-      }
-    }
-    return map
-  }, [workers])
 
   const update = (setter) => (key) => (e) =>
     setter((prev) => ({ ...prev, [key]: e.target.value }))
@@ -304,7 +276,7 @@ export default function AgentLuns() {
       setMasterTagForm({ os: '', os_version: '', remark: '' })
       await refreshMasters()
     } catch (err) {
-      alert(err.message)
+      setToast({ tone: 'error', message: err.message })
     } finally {
       setSavingTag(false)
     }
@@ -318,7 +290,7 @@ export default function AgentLuns() {
       setMasterTagForm({ os: '', os_version: '', remark: '' })
       await refreshMasters()
     } catch (err) {
-      alert(err.message)
+      setToast({ tone: 'error', message: err.message })
     } finally {
       setSavingTag(false)
     }
@@ -328,15 +300,16 @@ export default function AgentLuns() {
     setScanning(true)
     try {
       const result = await scanAgentLuns(id)
-      alert(
-        t('agentLuns.scanResult', {
+      setToast({
+        tone: 'ok',
+        message: t('agentLuns.scanResult', {
           created: result.created?.length || 0,
           skipped: result.skipped?.length || 0,
-        })
-      )
+        }),
+      })
       await refresh()
     } catch (err) {
-      alert(err.message)
+      setToast({ tone: 'error', message: err.message })
     } finally {
       setScanning(false)
     }
@@ -347,7 +320,7 @@ export default function AgentLuns() {
       await deleteAgentLun(id, iqn, extra.delete_file)
       await refresh()
     } catch (err) {
-      alert(err.message)
+      setToast({ tone: 'error', message: err.message })
     }
   }
 
@@ -357,12 +330,34 @@ export default function AgentLuns() {
       await deleteAgentLun(id, nqn, true)
       await Promise.all([refresh(), refreshMasters()])
     } catch (err) {
-      alert(err.message)
+      setToast({ tone: 'error', message: err.message })
     }
   }
 
   if (loading) return <p className="page-loading">{t('common.loading')}</p>
-  if (error) return <p className="page-error">{error}</p>
+  if (error) return (
+    <div>
+      <div className="detail-nav">
+        <Link to="/agents" className="back-link">
+          {t('agentLuns.back')}
+        </Link>
+      </div>
+      <div className="detail-header">
+        <div className="detail-title-row">
+          <h2 className="page-title" style={{ marginBottom: 0 }}>
+            {id}
+          </h2>
+          <Badge variant="error">{t('agentLuns.unreachableBadge')}</Badge>
+        </div>
+      </div>
+      <ErrorBanner message={agentErrorLabel(t, error)} onRetry={() => setNonce((n) => n + 1)} />
+      <p className="agent-unreachable-hint">{t('agentLuns.unreachableHint')}</p>
+      <details className="agent-error-detail">
+        <summary>{t('agentLuns.techDetail')}</summary>
+        <pre>{error?.message || String(error)}</pre>
+      </details>
+    </div>
+  )
   if (!agent) return <EmptyState message={t('agentLuns.notFound')} />
 
   // 角色能力：role.cd 为 false 时隐藏创建光驱入口（不支持的后端不显示）；
@@ -406,6 +401,13 @@ export default function AgentLuns() {
         </div>
       </div>
 
+      {ownershipError && (
+        <ErrorBanner
+          message={t('agentLuns.ownershipFailed', { message: ownershipError })}
+          onRetry={() => setNonce((n) => n + 1)}
+        />
+      )}
+
       {(agent.capabilities?.backend === 'nvmet' || agent.backend === 'nvmet') && (
         <AgentNvmeof
           agentId={id}
@@ -418,14 +420,20 @@ export default function AgentLuns() {
       {(agent.capabilities?.backend === 'nvmet' || agent.backend === 'nvmet') ? null : (
       <>
       {/* 分类页：Target / 母盘编辑 */}
-      <div className="agent-tabs">
+      <div className="agent-tabs" role="tablist" aria-label={agent.id}>
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'targets'}
           className={`agent-tab${activeTab === 'targets' ? ' active' : ''}`}
           onClick={() => setActiveTab('targets')}
         >
           {t('agentLuns.tabTargets')}
         </button>
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'masters'}
           className={`agent-tab${activeTab === 'masters' ? ' active' : ''}`}
           onClick={() => setActiveTab('masters')}
         >
@@ -727,9 +735,9 @@ export default function AgentLuns() {
               {rows.map((row) => {
                 const binding = bindingByIqn[row.iqn]
                 const cd = isCd(row.backing)
-                const diskInfo = diskInfoByIqn[row.iqn]
+                const diskInfo = binding
                 const delMsg = binding
-                  ? t('agentLuns.deleteBoundConfirm', { iqn: row.iqn, worker: binding.workerId })
+                  ? t('agentLuns.deleteBoundConfirm', { iqn: row.iqn, worker: binding.worker_id })
                   : t('agentLuns.deleteConfirm', { iqn: row.iqn })
                 return (
                   <div key={`${row.iqn}-${row.lun}`} className="luns-row">
@@ -755,7 +763,7 @@ export default function AgentLuns() {
                     <span className="lr-bound">
                       {binding ? (
                         <Badge variant="installing">
-                          {t('agentLuns.boundWorker', { worker: binding.workerId })}
+                          {t('agentLuns.boundWorker', { worker: binding.worker_id })}
                         </Badge>
                       ) : (
                         <span className="lr-unbound">{t('agentLuns.unbound')}</span>
@@ -787,7 +795,7 @@ export default function AgentLuns() {
                             )}
                             {binding && (
                               <div>
-                                {t('agentLuns.detailBound')}: {binding.workerId}
+                                {t('agentLuns.detailBound')}: {binding.worker_id}
                               </div>
                             )}
                           </>
@@ -805,6 +813,11 @@ export default function AgentLuns() {
       )}
       </>
       )}
+      <ToastStack>
+        {toast && (
+          <Toast tone={toast.tone} message={toast.message} onClose={() => setToast(null)} />
+        )}
+      </ToastStack>
     </div>
   )
 }

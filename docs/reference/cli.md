@@ -184,13 +184,13 @@ kurrent cert revoke-component 3f2a9c1d8b7e
 nvmet 建盘时控制面自动签发 DHHC-1 密钥。以下命令用于显式轮换与吊销：
 
 ```bash
-kurrent workers credential show storage-worker-01
-kurrent workers credential set storage-worker-01 --generate
-kurrent workers credential set storage-worker-01 --secret-file /secure/dhhc1.key
-kurrent workers credential revoke storage-worker-01
+kurrent workers credential show 0a1b2c3d4e5f
+kurrent workers credential set 0a1b2c3d4e5f --generate
+kurrent workers credential set 0a1b2c3d4e5f --secret-file /secure/dhhc1.key
+kurrent workers credential revoke 0a1b2c3d4e5f
 ```
 
-`--generate` 就地生成 32 字节密钥，不打印明文；已有密钥用 `--secret-file`（须 0600）或 `--secret-stdin` 传入，不接受命令行明文 `--secret`。`set` 输出逐 Agent 推送状态；未送达项由对账线程自动重试。吊销后设备下次引导被拒绝，既有数据面连接被踢断。
+`--generate` 由控制面生成并设置新密钥（需管理 API 可达），不打印明文；已有密钥用 `--secret-file`（须 0600）或 `--secret-stdin` 传入，不接受命令行明文 `--secret`。`set` 输出逐 Agent 推送状态；未送达项由对账线程自动重试。吊销后设备下次引导被拒绝，既有数据面连接被踢断。
 
 ## 存储节点 NVMe-oF 资源
 
@@ -208,7 +208,7 @@ kurrent agents nvmeof subsystems delete <agent-id> <nqn>
 kurrent agents nvmeof subsystems kick <agent-id> <nqn>
 kurrent agents nvmeof namespaces create <agent-id> <nqn> --nsid N --volume VOLUME
 kurrent agents nvmeof namespaces delete <agent-id> <nqn> <nsid>
-kurrent agents nvmeof hosts create <agent-id> --hostnqn NQN [--credential-source local|worker:ID] (--secret-file FILE | --secret-stdin | --generate)
+kurrent agents nvmeof hosts create <agent-id> --hostnqn NQN [--credential-source local|worker:ID] (--secret-file FILE | --secret-stdin | --generate [local only])
 kurrent agents nvmeof hosts set-credential <agent-id> <hostnqn> (--secret-file FILE | --secret-stdin | --generate)
 kurrent agents nvmeof hosts delete <agent-id> <hostnqn>
 kurrent agents nvmeof grants add <agent-id> <nqn> <hostnqn>
@@ -222,7 +222,7 @@ kurrent agents nvmeof operations <agent-id> [--operation-id ID] [--resource-kind
                                 [--order asc|desc] [-o table|json]
 ```
 
-host 密钥不接受命令行明文，使用 `--secret-file`、`--secret-stdin` 或 `--generate`。写命令输出 `operation_id`、收敛状态与失败原因；状态为 `failed` 或 `partial` 时退出码为 1，期望状态保留并由控制面对账重试；`skipped` 视为无变更成功。节点上的未托管对象显示为 `foreign`，可 `adopt` 或 `discard`。
+host 密钥不接受命令行明文，使用 `--secret-file`、`--secret-stdin` 或 `--generate`（由控制面生成，需 API 可达，且仅适用于 `--credential-source local`）。写命令输出 `operation_id`、收敛状态与失败原因；状态为 `failed` 或 `partial` 时退出码为 1，期望状态保留并由控制面对账重试；`skipped` 视为无变更成功。节点上的未托管对象显示为 `foreign`，可 `adopt` 或 `discard`。
 
 ## 设备台账
 

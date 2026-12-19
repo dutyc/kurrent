@@ -17,9 +17,13 @@ import Input from '../components/Input'
 import Badge from '../components/Badge'
 import ConfirmAction from '../components/ConfirmAction'
 import EmptyState from '../components/EmptyState'
+import ErrorBanner from '../components/ErrorBanner'
 import Modal from '../components/Modal'
 import Toast, { ToastStack } from '../components/Toast'
 import './Workers.css'
+import { readinessLabel } from '../statusLabels'
+import { planWorkerCreate, retryFormFromFailures } from '../api/workerCreate'
+import { reasonLabel } from '../api/errorCodes'
 
 const splitLines = (text) =>
   text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
@@ -31,6 +35,7 @@ export default function Workers() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [filter, setFilter] = useState('')
+  const [refreshing, setRefreshing] = useState(false)
 
   // 勾选常驻：没有「模式」，选中即浮出操作条
   const [selected, setSelected] = useState([])
@@ -72,7 +77,7 @@ export default function Workers() {
 
   // 创建 Worker 对话框
   const [createOpen, setCreateOpen] = useState(false)
-  const [createForm, setCreateForm] = useState({ count: '1', name: '', macs: '' })
+  const [createForm, setCreateForm] = useState({ count: '1', hostname: '', macs: '' })
   const [creating, setCreating] = useState(false)
   const [createError, setCreateError] = useState(null)
   const [createResult, setCreateResult] = useState(null)
@@ -81,7 +86,6 @@ export default function Workers() {
   const [deleteError, setDeleteError] = useState(null)
   const [deleteResult, setDeleteResult] = useState(null)
 
-  const [guideOpen, setGuideOpen] = useState(false)
 
   const fetchWorkers = useCallback(async () => {
     try {
@@ -97,6 +101,15 @@ export default function Workers() {
 
   useEffect(() => {
     fetchWorkers()
+  }, [fetchWorkers])
+
+  const reloadWorkers = useCallback(async () => {
+    setRefreshing(true)
+    try {
+      await fetchWorkers()
+    } finally {
+      setRefreshing(false)
+    }
   }, [fetchWorkers])
 
   // 节点列表与母盘清单独立取数：/masters 是跨节点聚合端点，任一节点不可达即整批失败，
@@ -291,10 +304,6 @@ export default function Workers() {
   useEffect(() => {
     const onKey = (e) => {
       if (e.key !== 'Escape') return
-      if (guideOpen) {
-        setGuideOpen(false)
-        return
-      }
       if (createOpen) {
         setCreateOpen(false)
         return
@@ -303,7 +312,7 @@ export default function Workers() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [guideOpen, createOpen, selectionActive]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [createOpen, selectionActive]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleConfirmPlan = async () => {
     setSubmitting(true)
@@ -405,23 +414,24 @@ export default function Workers() {
     setCreateError(null)
     setCreateResult(null)
     try {
-      if (count === 1) {
-        const body = { worker_id: createForm.name.trim() }
-        if (macs.length === 1) body.mac = macs[0]
-        const created = await createWorker(body)
-        closeCreate()
-        setCreateResult({ succeeded: [{ worker_id: created?.worker_id || body.worker_id }] })
-      } else {
-        const body = { count, name_prefix: createForm.name.trim() }
-        if (macs.length > 0) body.macs = macs
-        const res = await batchCreateWorkers(body)
-        setCreateResult(res)
-        setCreateOpen(false)
-        // 有失败就留着表单值：改掉个别 MAC 直接重提，已建成的按幂等跳过
-        if ((res.failed || []).length === 0) {
-          setCreateForm({ count: '1', name: '', macs: '' })
+      const plan = planWorkerCreate({ count, macs, hostname: createForm.hostname })
+      let res
+      if (plan.kind === 'single') {
+        try {
+          const created = await createWorker(plan.body)
+          res = { succeeded: [{ worker_id: created.worker_id, hostname: created.hostname || '', mac: created.mac || '' }], failed: [] }
+        } catch (err) {
+          res = {
+            succeeded: [],
+            failed: [{ mac: plan.body.mac || '', hostname: plan.body.hostname || '', error: err.message, code: err.code || '', params: err.params || {} }],
+          }
         }
+      } else {
+        res = await batchCreateWorkers(plan.body)
       }
+      setCreateResult(res)
+      setCreateOpen(false)
+      setCreateForm(retryFormFromFailures(res, { count, hostname: createForm.hostname }))
       await fetchWorkers()
     } catch (err) {
       setCreateError(err.message)
@@ -434,7 +444,7 @@ export default function Workers() {
     setCreateOpen(false)
     setCreateError(null)
     setCreateResult(null)
-    setCreateForm({ count: '1', name: '', macs: '' })
+    setCreateForm({ count: '1', hostname: '', macs: '' })
   }
 
   const filtered = workers.filter((w) => {
@@ -447,8 +457,22 @@ export default function Workers() {
     )
   })
 
-  if (loading) return <p className="page-loading">{t('common.loading')}</p>
-  if (error) return <p className="page-error">{error}</p>
+  if (loading) return (
+    <div>
+      <div className="page-header">
+        <h2 className="page-title">{t('workers.title')}</h2>
+      </div>
+      <p className="page-loading">{t('common.loading')}</p>
+    </div>
+  )
+  if (error) return (
+    <div>
+      <div className="page-header">
+        <h2 className="page-title">{t('workers.title')}</h2>
+      </div>
+      <ErrorBanner message={error} onRetry={reloadWorkers} />
+    </div>
+  )
 
   // 表头全选 / 清空：作用域 = 当前筛选后的可见行（不是全量），与「所见即所选」一致
   const allChecked =
@@ -560,14 +584,14 @@ export default function Workers() {
     if (skipped.length > 0) parts.push(t('workers.skipCount', { n: skipped.length }))
     if (failed.length > 0) parts.push(t('workers.failCount', { n: failed.length }))
     const items = [
-      ...failed.map((f) => ({ label: f.worker_id, detail: f.error || '' })),
-      ...skipped.map((s) => ({ label: s.worker_id, detail: s.reason || '' })),
+      ...failed.map((f) => ({
+        label: f.mac || f.hostname || f.worker_id || '—',
+        detail: reasonLabel(t, { code: f.code, params: f.params, reason: f.error || '' }),
+      })),
+      ...skipped.map((s) => ({ label: s.worker_id || '—', detail: s.reason || '' })),
     ]
     return { tone: failed.length > 0 ? 'error' : skipped.length > 0 ? 'warn' : 'ok', message: parts.join(' · '), items }
   }
-
-  const createCount = parseInt(createForm.count, 10)
-  const isBatch = Number.isInteger(createCount) && createCount > 1
 
   return (
     <div>
@@ -577,15 +601,28 @@ export default function Workers() {
       </div>
 
       <div className="workers-toolbar">
-        <input
-          className="workers-filter"
-          placeholder={t('workers.filter')}
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-        />
+        <div className="filter-wrap">
+          <input
+            className="workers-filter"
+            aria-label={t('workers.filter')}
+            placeholder={t('workers.filter')}
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+          {filter && (
+            <button
+              type="button"
+              className="filter-clear"
+              aria-label={t('operations.clearSearch')}
+              onClick={() => setFilter('')}
+            >
+              ×
+            </button>
+          )}
+        </div>
         <span className="workers-count">{t('workers.countAll', { count: filtered.length })}</span>
-        <Button variant="ghost" onClick={() => setGuideOpen(true)}>
-          {t('workers.guide.btn')}
+        <Button variant="ghost" onClick={reloadWorkers} disabled={refreshing}>
+          {refreshing ? t('common.refreshing') : t('common.refresh')}
         </Button>
       </div>
 
@@ -848,11 +885,13 @@ export default function Workers() {
                   <input type="checkbox" checked={checked} readOnly tabIndex={-1} />
                 </span>
                 <span className="wr-id">{w.worker_id}</span>
-                <span className="wr-dim">{w.hostname}</span>
+                <span className="wr-dim">{w.hostname || '—'}</span>
                 <span className="wr-dim">{w.bound_device || '—'}</span>
                 <span>{diskCell(w)}</span>
                 <span>
-                  <Badge>{w.readiness || 'idle'}</Badge>
+                  <Badge variant={w.readiness === 'ready' ? 'ok' : 'default'}>
+                    {readinessLabel(t, w.readiness)}
+                  </Badge>
                 </span>
               </>
             )
@@ -900,7 +939,7 @@ export default function Workers() {
         >
           <form id="workers-create" onSubmit={handleCreate}>
             <p className="create-hint">{t('workers.registerHint')}</p>
-            <div className="create-form-grid">
+            <div className={`create-form-grid workers-create-count${createForm.count.trim() === '1' ? ' has-hostname' : ''}`}>
               <Input
                 label={t('workers.count')}
                 name="count"
@@ -909,17 +948,20 @@ export default function Workers() {
                 placeholder={t('workers.countPlaceholder')}
                 required
               />
-              <Input
-                label={isBatch ? t('workers.namePrefix') : t('workers.workerId')}
-                name="name"
-                value={createForm.name}
-                onChange={(e) => setCreateForm((p) => ({ ...p, name: e.target.value }))}
-                placeholder={
-                  isBatch ? t('workers.namePrefixPlaceholder') : t('workers.workerIdPlaceholder')
-                }
-                required
-              />
+              {createForm.count.trim() === '1' && (
+                <Input
+                  label={t('workers.hostnameOptional')}
+                  name="hostname"
+                  value={createForm.hostname}
+                  onChange={(e) => setCreateForm((p) => ({ ...p, hostname: e.target.value }))}
+                  placeholder={t('workers.hostnamePlaceholder')}
+                />
+              )}
             </div>
+            {createForm.count.trim() === '1' && (
+              <p className="create-hint">{t('workers.hostnameHint')}</p>
+            )}
+            <p className="create-hint">{t('workers.idGeneratedHint')}</p>
             <div className="create-form-grid">
               <div className="create-form-wide">
                 <label className="field-label" htmlFor="workers-create-macs">
@@ -939,28 +981,6 @@ export default function Workers() {
             {createError && <p className="create-error">{createError}</p>}
           </form>
         </Modal>
-      )}
-
-      {guideOpen && (
-        <div className="guide-overlay" onClick={() => setGuideOpen(false)}>
-          <div className="guide-panel" onClick={(e) => e.stopPropagation()}>
-            <div className="guide-panel-title">{t('workers.guide.title')}</div>
-            {[
-              ['headerTitle', 'headerBody'],
-              ['filterTitle', 'filterBody'],
-              ['columnsTitle', 'columnsBody'],
-              ['rowTitle', 'rowBody'],
-            ].map(([titleKey, bodyKey]) => (
-              <div className="guide-section" key={titleKey}>
-                <div className="guide-section-title">{t(`workers.guide.${titleKey}`)}</div>
-                <p className="guide-section-body">{t(`workers.guide.${bodyKey}`)}</p>
-              </div>
-            ))}
-            <div className="guide-actions">
-              <Button onClick={() => setGuideOpen(false)}>{t('workers.guide.close')}</Button>
-            </div>
-          </div>
-        </div>
       )}
 
       <ToastStack>

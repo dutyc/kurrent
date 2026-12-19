@@ -104,8 +104,10 @@ class TestAgentCrud:
         """删除 = 仅清台账（软删除，节点下次 renew 自动重新登记）：不拦截，但响应告知
         仍挂在该节点上的盘与受影响 Worker（登记即认知——这些盘在重新登记前无法投影引导地址）。"""
         client.post("/agents", json=agent_payload, headers=auth_headers)
-        client.post("/workers", json={"worker_id": "worker-01"}, headers=auth_headers)
-        res = client.post("/workers/worker-01/luns/disk", json={
+        res = client.post("/workers", json={}, headers=auth_headers)
+        assert res.status_code == 201, res.text
+        worker_id = res.json()["worker_id"]
+        res = client.post(f"/workers/{worker_id}/luns/disk", json={
             "type": "master", "os": "ubuntu", "name": "m",
         }, headers=auth_headers)
         assert res.status_code == 201, res.text
@@ -114,7 +116,7 @@ class TestAgentCrud:
         body = res.json()
         assert body["deleted"] == "a1b2c3d4e5f6"
         assert body["disks_hosted"] == 1
-        assert body["affected_workers"] == ["worker-01"]
+        assert body["affected_workers"] == [worker_id]
 
     def test_requires_token(self, client, monkeypatch, agent_payload):
         """无凭据 401（关闭开发模式；认证器链行为见 test_auth.py）。"""
@@ -203,7 +205,11 @@ class TestAgentProbe:
         # 尾斜杠顺带验证 base_url 规范化（strip + rstrip "/"）
         res = client.post("/agents/probe", json={"base_url": "http://d4e5f6012345:8000/"}, headers=auth_headers)
         assert res.status_code == 502
-        assert res.json()["detail"] == {"agent": "http://d4e5f6012345:8000", "error": "capabilities exploded"}
+        assert res.json()["detail"] == {
+            "agent": "http://d4e5f6012345:8000",
+            "error": "capabilities exploded",
+            "code": "agent_error",
+        }
 
     def test_probe_capabilities_non_object_502(self, client, auth_headers, monkeypatch):
         """capabilities 返回合法 JSON 但非对象：受控 502，不穿透为 500。"""
@@ -214,6 +220,7 @@ class TestAgentProbe:
         assert res.json()["detail"] == {
             "agent": "http://x:8000",
             "error": "agent capabilities response must be a JSON object",
+            "code": "agent_invalid_response",
         }
 
     def test_probe_identity_pin_follows_agent_id(self, client, auth_headers, monkeypatch):
@@ -491,3 +498,70 @@ def test_agent_cn_validation():
     assert _agent_cn_error("agent-a1b2c3d4e5f6", None) is None
     assert "not an agent" in _agent_cn_error("nvmet-a1b2c3d4e5f6", None)
     assert "not an agent" in _agent_cn_error("agent-XYZ", None)
+
+
+class TestAgentLunOwnership:
+    def test_ownership_filters_agent_aliases_cd_and_master_uses(self, client, auth_headers, monkeypatch):
+        from control_plane.app.fleet import routes_agents
+        monkeypatch.setattr(routes_agents.agents, "get", lambda agent_id: type(
+            "A", (), {"public_dict": lambda self: {"id": agent_id}})()
+            if agent_id == "a1b2c3d4e5f6" else (_ for _ in ()).throw(KeyError(agent_id)))
+        ledger = {
+            "worker-01": {
+                "disks": [
+                    {
+                        "iqn": "iqn.2026-07.com.kurrent:w1.ubuntu.t1",
+                        "nqn": "nqn.2026-07.com.kurrent:w1.ubuntu.t1",
+                        "agent": "a1b2c3d4e5f6",
+                        "os": "ubuntu", "os_version": "24.04", "os_tag": "t1", "remark": "lab",
+                        "source": {"type": "master", "name": "ubuntu.img"},
+                    },
+                    {
+                        "iqn": "iqn.2026-07.com.kurrent:w1.alma.t2",
+                        "nqn": "nqn.2026-07.com.kurrent:w1.alma.t2",
+                        "agent": "bbbbbbbbbbbb",
+                        "os": "alma", "os_version": "9", "os_tag": "t2", "remark": "",
+                        "source": {"type": "master", "name": "alma.img"},
+                    },
+                ],
+            },
+            "worker-02": {
+                "disks": [{
+                    "iqn": "iqn.2026-07.com.kurrent:w2.ubuntu.t2",
+                    "nqn": "nqn.2026-07.com.kurrent:w2.ubuntu.t2",
+                    "agent": "a1b2c3d4e5f6",
+                    "os": "ubuntu", "os_version": "24.04", "os_tag": "t2", "remark": "",
+                    "source": {"type": "master", "name": "ubuntu.img"},
+                }],
+                "cd": {
+                    "iqn": "iqn.2026-07.com.kurrent:w2.cd",
+                    "nqn": "nqn.2026-07.com.kurrent:w2.cd",
+                    "agent": "a1b2c3d4e5f6",
+                },
+            },
+            "worker-03": {
+                "cd": {"iqn": "iqn.2026-07.com.kurrent:w3.cd", "agent": "bbbbbbbbbbbb"},
+            },
+        }
+        monkeypatch.setattr(routes_agents.workers_repo, "load", lambda: ledger)
+        res = client.get("/agents/a1b2c3d4e5f6/luns/ownership", headers=auth_headers)
+        assert res.status_code == 200
+        body = res.json()
+        assert body["agent_id"] == "a1b2c3d4e5f6"
+        bindings = body["bindings"]
+        assert len(bindings) == 3
+        disk = next(b for b in bindings if b["os_tag"] == "t1")
+        assert disk["worker_id"] == "worker-01" and disk["kind"] == "disk"
+        assert disk["os"] == "ubuntu" and disk["os_version"] == "24.04" and disk["remark"] == "lab"
+        assert disk["iqn"] == "iqn.2026-07.com.kurrent:w1.ubuntu.t1"
+        assert disk["nqn"] == "nqn.2026-07.com.kurrent:w1.ubuntu.t1"
+        assert disk["aliases"] == [disk["iqn"], disk["nqn"]]
+        cd = next(b for b in bindings if b["kind"] == "cd")
+        assert cd["worker_id"] == "worker-02"
+        assert cd["aliases"] == ["iqn.2026-07.com.kurrent:w2.cd", "nqn.2026-07.com.kurrent:w2.cd"]
+        assert all(b["worker_id"] != "worker-03" for b in bindings)
+        assert body["master_uses"] == {"ubuntu.img": ["worker-01", "worker-02"]}
+
+    def test_ownership_unknown_agent_404(self, client, auth_headers):
+        assert client.get("/agents/deadbeef0000/luns/ownership",
+                          headers=auth_headers).status_code == 404

@@ -332,7 +332,7 @@ curl -s -X DELETE "$BASE_URL/agents/a1b2c3d4e5f6" \
 ### 成功返回
 
 ```json
-{ "deleted": "a1b2c3d4e5f6", "master_tags_removed": false, "disks_hosted": 3, "affected_workers": ["worker-01", "worker-02"] }
+{ "deleted": "a1b2c3d4e5f6", "master_tags_removed": false, "disks_hosted": 3, "affected_workers": ["0a1b2c3d4e5f", "1a2b3c4d5e6f"] }
 ```
 
 ### 常见错误
@@ -394,6 +394,7 @@ curl -s -X DELETE "$BASE_URL/agents/a1b2c3d4e5f6" \
 {
   "agent_id": "a1b2c3d4e5f6",
   "backend": "nvmet",
+  "permissions": {"can_write": true},
   "node": {
     "desired_revision": 3,
     "observed_revision": 3,
@@ -412,6 +413,7 @@ curl -s -X DELETE "$BASE_URL/agents/a1b2c3d4e5f6" \
         "owner": "operator", "owner_kind": "operator", "owner_ref": "",
         "generation": 1, "deleted": false, "state": "synced",
         "error": "", "desired": true, "foreign": false,
+        "allowed_actions": ["remove"], "blocked_actions": {"adopt": "not_foreign", "discard": "not_foreign", "kick": "not_subsystem", "set_credential": "not_host"},
         "actual": {"name": "data-01.img", "size": 10737418240}
       }
     ],
@@ -424,7 +426,7 @@ curl -s -X DELETE "$BASE_URL/agents/a1b2c3d4e5f6" \
 }
 ```
 
-资源项字段：`kind`、`id`、`spec`（host 的 `secret` 不返回）、`owner`、`owner_kind`、`owner_ref`、`generation`、`deleted`、`state`、`error`、`actual`（实际观测）、`desired`、`foreign`；受保护端口带 `protected: true`，host 带 `credential_source` 与已签发时的 `credential_generation`。
+顶层 `permissions.can_write` 表示当前身份是否可执行写动作。资源项字段：`kind`、`id`、`spec`（host 的 `secret` 不返回）、`owner`、`owner_kind`、`owner_ref`、`generation`、`deleted`、`state`、`error`、`actual`（实际观测）、`desired`、`foreign`、`allowed_actions[]`、`blocked_actions{}`（动作 → 稳定原因码）；受保护端口带 `protected: true`，host 带 `credential_source` 与已签发时的 `credential_generation`。动作集合为 `remove`、`adopt`、`discard`、`kick`、`set_credential`；原因码包括 `not_admin`、`system_managed`、`not_managed`、`not_foreign`、`deleting`、`protected`、`referenced`、`credential_managed_by_worker`、`not_local_credential`、`node_unreachable`、`parent_not_operator`、`parent_missing` 等。`remove`、`adopt`、`discard`、`set_credential` 等期望态动作在节点不可达时仍可执行（与写路径一致）；`kick` 等实时动作要求节点可达。
 
 ### 资源写端点与请求体
 
@@ -452,8 +454,9 @@ curl -s -X DELETE "$BASE_URL/agents/a1b2c3d4e5f6" \
 | `DELETE /agents/{agent_id}/nvmeof/subsystems/{nqn}` | — | 删除 subsystem；存在 namespace、grant 或 port_link 时返回 409 |
 | `POST /agents/{agent_id}/nvmeof/subsystems/{nqn}/namespaces` | `{nsid, volume}` | 创建 namespace；`nsid` 为正整数，`volume` 必须存在 |
 | `DELETE /agents/{agent_id}/nvmeof/subsystems/{nqn}/namespaces/{nsid}` | — | 删除 namespace |
-| `POST /agents/{agent_id}/nvmeof/hosts` | `{hostnqn, secret, credential_source?}` | 创建 host；`secret` 为 DHHC-1 密钥，仅写入；`credential_source` 取 `local` 或 `worker:<id>` |
+| `POST /agents/{agent_id}/nvmeof/hosts` | `{hostnqn, secret?, generate_secret?, credential_source?}` | 创建 host；`secret` 为外部 DHHC-1 密钥（仅写入），`generate_secret: true` 由控制面生成；两者互斥，`generate_secret` 仅适用于 `credential_source=local`；`local` 必须二选一，`credential_source` 取 `local` 或 `worker:<id>` |
 | `PUT /agents/{agent_id}/nvmeof/hosts/{hostnqn}/credential` | `{secret}` | 轮换本地 host 凭据并同步派生 TLS PSK；worker 拥有的 host 返回 409 |
+| `POST /agents/{agent_id}/nvmeof/hosts/{hostnqn}/credential/generate` | — | 由控制面生成并设置本地 host 的新 DHHC-1 密钥（无请求体，不返回明文）；worker 拥有的 host 返回 409 |
 | `DELETE /agents/{agent_id}/nvmeof/hosts/{hostnqn}` | — | 删除 host；被 grant 引用返回 409 |
 | `PUT /agents/{agent_id}/nvmeof/subsystems/{nqn}/hosts/{hostnqn}` | — | 授予 host 访问 subsystem |
 | `DELETE /agents/{agent_id}/nvmeof/subsystems/{nqn}/hosts/{hostnqn}` | — | 撤销授权 |
@@ -547,8 +550,10 @@ curl -s -X PUT "$BASE_URL/agents/a1b2c3d4e5f6/nvmeof/ports/3/subsystems/nqn.2026
 所有接口都需要管理面认证（见[认证与授权](./auth.md)）。Agent 不存在时返回 `404 agent not found`；Agent 不可达时返回 `503`；Agent 侧的业务校验错误（如 NQN 前缀不匹配、文件已存在、target 已存在）会透传其状态码与 `detail`：
 
 ```json
-{"agent": "a1b2c3d4e5f6", "error": "iqn base mismatch: ..."}
+{"agent": "a1b2c3d4e5f6", "error": "iqn base mismatch: ...", "code": "agent_http_error", "params": {"status": 400}}
 ```
+
+所有转发 Agent 失败的响应统一使用该 envelope：`agent`、`error`（人类可读消息）、稳定 `code`（`agent_unreachable` / `agent_timeout` / `agent_tls_error` / `agent_identity_mismatch` / `agent_http_error` / `agent_invalid_response` / `agent_config_error` / `storage_error` 等）与可选 `params`。
 
 ### GET /agents/{agent_id}/luns
 
@@ -573,16 +578,48 @@ curl -s "$BASE_URL/agents/a1b2c3d4e5f6/luns" \
 [
   {
     "tid": 1,
-    "iqn": "iqn.2026-07.com.kurrent:worker-01.ubuntu.0d26b6f33a89",
+    "iqn": "iqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0d26b6f33a89",
     "luns": [
       {
         "lun": 0,
-        "backing": "/home/iscsi_img/worker-01.ubuntu.0d26b6f33a89.img"
+        "backing": "/home/iscsi_img/0a1b2c3d4e5f.ubuntu.0d26b6f33a89.img"
       }
     ]
   }
 ]
 ```
+
+### GET /agents/{agent_id}/luns/ownership
+
+从 Worker 台账投影该 Agent 上的 LUN 归属，供页面显示绑定与母盘引用（不访问 Agent 数据面、不修改台账）。仅纳入台账中 `agent == agent_id` 的系统盘与光驱。
+
+```bash
+curl -s "$BASE_URL/agents/a1b2c3d4e5f6/luns/ownership" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+```json
+{
+  "agent_id": "a1b2c3d4e5f6",
+  "bindings": [
+    {
+      "aliases": ["iqn.2026-07.com.kurrent:w1.ubuntu.t1", "nqn.2026-07.com.kurrent:w1.ubuntu.t1"],
+      "iqn": "iqn.2026-07.com.kurrent:w1.ubuntu.t1",
+      "nqn": "nqn.2026-07.com.kurrent:w1.ubuntu.t1",
+      "worker_id": "0a1b2c3d4e5f",
+      "kind": "disk",
+      "os": "ubuntu",
+      "os_version": "24.04",
+      "os_tag": "t1",
+      "remark": "lab",
+      "source": {"type": "master", "name": "ubuntu.img"}
+    }
+  ],
+  "master_uses": {"ubuntu.img": ["0a1b2c3d4e5f"]}
+}
+```
+
+`aliases` 包含该目标的 IQN 与 NQN 别名；`kind` 为 `disk` 或 `cd`；`master_uses` 按母盘名聚合使用它的 Worker ID。未知 Agent 返回 `404`。
 
 ### POST /agents/{agent_id}/luns/disk
 
@@ -613,7 +650,7 @@ curl -s -X POST "$BASE_URL/agents/a1b2c3d4e5f6/luns/disk" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
-    "iqn": "iqn.2026-07.com.kurrent:worker-02.ubuntu.0d26b6f33a89",
+    "iqn": "iqn.2026-07.com.kurrent:1a2b3c4d5e6f.ubuntu.0d26b6f33a89",
     "master": "_tpl_ubuntu_2204.img"
   }'
 
@@ -622,8 +659,8 @@ curl -s -X POST "$BASE_URL/agents/a1b2c3d4e5f6/luns/disk" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
-    "iqn": "iqn.2026-07.com.kurrent:worker-02.ubuntu.5f1c2a3b4d5e",
-    "filename": "worker-02.ubuntu.5f1c2a3b4d5e.img",
+    "iqn": "iqn.2026-07.com.kurrent:1a2b3c4d5e6f.ubuntu.5f1c2a3b4d5e",
+    "filename": "1a2b3c4d5e6f.ubuntu.5f1c2a3b4d5e.img",
     "size": "40G"
   }'
 ```
@@ -632,8 +669,8 @@ curl -s -X POST "$BASE_URL/agents/a1b2c3d4e5f6/luns/disk" \
 
 ```json
 {
-  "iqn": "iqn.2026-07.com.kurrent:worker-02.ubuntu.5f1c2a3b4d5e",
-  "backing": "/home/iscsi_img/worker-02.ubuntu.5f1c2a3b4d5e.img"
+  "iqn": "iqn.2026-07.com.kurrent:1a2b3c4d5e6f.ubuntu.5f1c2a3b4d5e",
+  "backing": "/home/iscsi_img/1a2b3c4d5e6f.ubuntu.5f1c2a3b4d5e.img"
 }
 ```
 
@@ -677,11 +714,11 @@ curl -s -X POST "$BASE_URL/agents/f60123456789/luns/cd" \
 
 ```bash
 # 只删 target，保留 backing 文件
-curl -s -X DELETE "$BASE_URL/agents/a1b2c3d4e5f6/luns?iqn=iqn.2026-07.com.kurrent:worker-02.ubuntu.0d26b6f33a89" \
+curl -s -X DELETE "$BASE_URL/agents/a1b2c3d4e5f6/luns?iqn=iqn.2026-07.com.kurrent:1a2b3c4d5e6f.ubuntu.0d26b6f33a89" \
   -H "Authorization: Bearer $TOKEN"
 
 # 连 backing 文件一起删，target 已不存在也继续
-curl -s -X DELETE "$BASE_URL/agents/a1b2c3d4e5f6/luns?iqn=iqn.2026-07.com.kurrent:worker-02.ubuntu.0d26b6f33a89&delete_file=true&ignore_missing=true" \
+curl -s -X DELETE "$BASE_URL/agents/a1b2c3d4e5f6/luns?iqn=iqn.2026-07.com.kurrent:1a2b3c4d5e6f.ubuntu.0d26b6f33a89&delete_file=true&ignore_missing=true" \
   -H "Authorization: Bearer $TOKEN"
 ```
 
@@ -689,7 +726,7 @@ curl -s -X DELETE "$BASE_URL/agents/a1b2c3d4e5f6/luns?iqn=iqn.2026-07.com.kurren
 
 ```json
 {
-  "deleted": "iqn.2026-07.com.kurrent:worker-02.ubuntu.0d26b6f33a89",
+  "deleted": "iqn.2026-07.com.kurrent:1a2b3c4d5e6f.ubuntu.0d26b6f33a89",
   "delete_file": false
 }
 ```
@@ -698,7 +735,7 @@ curl -s -X DELETE "$BASE_URL/agents/a1b2c3d4e5f6/luns?iqn=iqn.2026-07.com.kurren
 
 ```json
 {
-  "deleted": "iqn.2026-07.com.kurrent:worker-02.ubuntu.0d26b6f33a89",
+  "deleted": "iqn.2026-07.com.kurrent:1a2b3c4d5e6f.ubuntu.0d26b6f33a89",
   "delete_file": true,
   "ignored_missing": true
 }
@@ -721,7 +758,7 @@ curl -s -X POST "$BASE_URL/agents/a1b2c3d4e5f6/luns/scan" \
 {
   "created": [
     {
-      "iqn": "iqn.2026-07.com.kurrent:worker-02.ubuntu.0d26b6f33a89",
+      "iqn": "iqn.2026-07.com.kurrent:1a2b3c4d5e6f.ubuntu.0d26b6f33a89",
       "cd": false
     }
   ],

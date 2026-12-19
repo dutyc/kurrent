@@ -6,6 +6,40 @@ title: "Boot and Device Admission"
 
 Device boot uses the following endpoints: boot-chain status, boot variable projection, the deployment enrollment window, and challenge-attestation.
 
+## GET /boot-checks
+
+### Description
+
+Boot-chain checks snapshot (requires management authentication: `human` or `automation`). The control plane reuses the `/status` inventory loaders and performs read-only probes against the internal control-plane nginx, returning checks and an overall verdict.
+
+- Checks: `firmware`, `secureBoot` (optional; omitted when no signed artifacts exist), `service`, `dataPlane`, `workers`, `report`; status values are `normal` / `degraded` / `blocked` / `unknown`
+- `overall` aggregates as `blocked` > `degraded` > `unknown` > `normal`; `unknown` checks are excluded from `counted` and `normal`
+- `service` probes stage2 files with status `ok` whose paths start with `/tftp/` via `HEAD` against the internal nginx, pinning the exact leaf certificate from the control-plane server certificate file
+- `service.detail` contains `verified`, `ok`, `unreachable`, and a stable `probe_code` (`null` when all probes succeed; otherwise `pin_certificate_missing` / `pin_certificate_invalid` / `pin_certificate_mismatch` / `probe_unavailable` / `probe_target_invalid`); when no chain path can be verified, `service.status=unknown` and the overall verdict is never reported as `normal`
+- `report.detail` returns `mac`, `worker`, `at`, and `last_seen`; relative age is computed by the presentation layer
+- A component loader failure yields an `unknown` check with its reason in `errors`; the endpoint still returns 200
+- Responses carry `ETag` (canonical JSON SHA-256 excluding `observed_at`); `If-None-Match` returns 304; the endpoint is read-only and records no operations audit
+
+### Response Fields
+
+| Field | Description |
+|---|---|
+| `observed_at` | Snapshot timestamp |
+| `revision` | Stable content digest (matches `ETag`) |
+| `checks[]` | Checks array: `id`, `status`, `detail` |
+| `overall` | Overall verdict |
+| `counted` / `normal` | Count of decidable checks and normal checks |
+| `errors` | Component or probe failure reasons (`{}` when none) |
+
+### curl
+
+```bash
+curl -s --cert client.crt --key client.key https://<host>/api/cp/boot-checks
+curl -s --cert client.crt --key client.key -H 'If-None-Match: "<etag>"' https://<host>/api/cp/boot-checks
+```
+
+---
+
 ## GET /boot-assets
 
 ### Description
@@ -18,7 +52,7 @@ Boot-chain status (requires management authentication: `human` or `automation`).
 |---|---|
 | `firmware[]` | First-hop UEFI firmware declared by `dhcp-boot` (`tag:efi64` → `snponly.efi`, `tag:full` → `ipxe.efi`): `tag` (`efi64` / `full`), `mode` (always `uefi`), `label`, `file`, `path`, `host_path`, `status` (ok/incomplete/missing/empty/rejected), `size`, `mtime`; when readable, also `version` and `capabilities[]` (`id`/`label`/`present`) |
 | `stage2[]` | Script-chain files (`boot.ipxe`, `boot.ipxe.cfg`, `menu.ipxe`): `file`, `path`, `host_path`, `status`, `size`, `mtime` |
-| `menu` | `status` (ok/unavailable) and `items` (selectable item count, skipping `--gap` lines) |
+| `menu` | `status` (ok/unavailable), `items` (selectable item count, skipping `--gap` lines), and `options[]` (ordered backend menu defaults `{value, label}`, excluding `boot-os` derived from the default disk) |
 | `secureboot` | Optional Secure Boot artifacts: `present`, `status` (ok/incomplete/missing), `artifact`, `path`, `artifact_sha256`, `artifact_size`, `manifest_present`, `manifest_matches`, `signer`, `built_at`, `boot_https_port`, `port_matches`, `boot_ca_present`, `boot_ca_sha256`, `boot_ca_matches` |
 
 `status=incomplete` means the firmware file exists but lacks any of `HTTPS` / `efi_nvs` / `akgen` / `akpub` / `quote` / `sbenroll` / `TOFU` — stock iPXE cannot complete TPM attestation or platform enrollment either. `status=empty` is a zero-byte file, `missing` means the file does not exist, and `rejected` means the path escapes the tftp root (the control plane refuses it and never reads it). `host_path` is the host path relative to the deployment root (`tftp/...`), used when adding a missing file. `menu.status=ok` requires at least one `menu` section and one non-`--gap` `item`. `secureboot.status=ok` requires the signed image, a matching manifest hash, a boot HTTPS port baked into the image that equals the deployed `KURRENT_BOOT_HTTPS_PORT`, a present boot CA certificate, and a manifest CA fingerprint that matches the current control-plane boot CA (a wrong port cannot be reached, a wrong anchor is refused by the firmware); without `tftp/secureboot/` artifacts `present=false` and the other checks are unaffected.
@@ -46,7 +80,7 @@ Attestation requests have two encodings: v1 uses the `quote` and `quote_sig` que
 The Control Plane identifies the device and projects boot variables in the following order:
 
 1. `mac` → the `devices` table in `state/kurrent.db` (device inventory) → `bound_worker_id` → the `workers` table in `state/kurrent.db`
-2. `hostname` → the `workers` table in `state/kurrent.db` (by hostname or worker_id; fallback when no MAC is supplied or the device is not in the inventory)
+2. `hostname` → the `workers` table in `state/kurrent.db` (matched by hostname; fallback when no MAC is supplied or the device is not in the inventory)
 3. the `agents` table in `state/kurrent.db` (data-plane address of the default boot disk’s Agent)
 
 Then returns the Worker's data-plane address, boot disk NQN, default menu item, and menu timeout.
@@ -77,7 +111,7 @@ Worker lookup rules (**binding authority first**):
 
 ```text
 mac -> the devices table in kurrent.db (device inventory) -> bound_worker_id -> the workers table in kurrent.db
-mac missing or not found -> hostname -> the workers table in kurrent.db (by hostname or worker_id)
+mac missing or not found -> hostname -> the workers table in kurrent.db (matched by hostname)
 mac not found and hostname not found -> dnsmasq projection (legacy / no-inventory fallback)
 not identified and mac provided ->
   - device in pool (pooled) -> reboot loop (menu-default=reboot + short timeout), waiting for binding
@@ -160,14 +194,14 @@ Example success response:
 
 ```ipxe
 #!ipxe
-# boot vars for worker-01
-set disk-nqn nqn.2026-07.com.kurrent:worker-01.ubuntu.0d26b6f33a89
+# boot vars for 0a1b2c3d4e5f
+set disk-nqn nqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0d26b6f33a89
 set base-iqn iqn.2026-07.com.kurrent
 set storager-ip 192.168.80.3
 set nbft-secret DHHC-1:01:<base64>   # only when NVMe-oF authentication is enabled (see "System Disks and Credentials")
 set nbft-tls-psk <64 hex>            # derived from the authentication key
 set nbft-tls-port 4421
-set hostnqn nqn.2026-07.com.kurrent:host.worker-01
+set hostnqn nqn.2026-07.com.kurrent:host.0a1b2c3d4e5f
 set os ubuntu
 set menu-default boot-os
 set menu-timeout 5000
@@ -177,7 +211,7 @@ Registered but no default boot configured (no system disk / `default_disk` expli
 
 ```ipxe
 #!ipxe
-# boot vars for worker-01
+# boot vars for 0a1b2c3d4e5f
 set menu-default reboot
 set menu-timeout 1
 ```
@@ -199,14 +233,14 @@ Example success response:
 
 ```json
 {
-  "worker_id": "worker-01",
-  "disk_nqn": "nqn.2026-07.com.kurrent:worker-01.ubuntu.0d26b6f33a89",
+  "worker_id": "0a1b2c3d4e5f",
+  "disk_nqn": "nqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0d26b6f33a89",
   "base_iqn": "iqn.2026-07.com.kurrent",
   "storager_ip": "192.168.80.3",
   "nbft_secret": "DHHC-1:01:<base64>",
   "nbft_tls_psk": "<64 hex>",
   "nbft_tls_port": "4421",
-  "hostnqn": "nqn.2026-07.com.kurrent:host.worker-01",
+  "hostnqn": "nqn.2026-07.com.kurrent:host.0a1b2c3d4e5f",
   "os": "ubuntu",
   "menu_default": "boot-os",
   "menu_timeout": 5000
@@ -217,7 +251,7 @@ Registered but no default boot configured:
 
 ```json
 {
-  "worker_id": "worker-01",
+  "worker_id": "0a1b2c3d4e5f",
   "menu_default": "reboot",
   "menu_timeout": 1
 }

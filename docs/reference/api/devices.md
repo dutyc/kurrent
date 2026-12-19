@@ -235,24 +235,26 @@ curl -X PUT "$BASE_URL/devices/00:0c:29:b9:8b:2d/mac" \
 
 **404**：设备或 Worker 不存在。**409**：设备无 TPM 身份 / 已吊销 / 已绑定（未传 `force`）/ Worker 已绑定（未传 `force`）/ dnsmasq 冲突。
 
+绑定校验失败时，`detail` 为 `{"error": ..., "code": ..., "params": ...}`，`code` 与绑定预览/批量绑定共用（见下文问题项码表）。
+
 `force=true` 换绑场景：
 
-- 设备已绑 `worker-01`，换到 `worker-02` → 设备迁移，`worker-01` 变空转（无设备）
-- `worker-02` 原绑定的其他设备 → 回池
-- 设备已绑 `worker-02` 且 `worker-02` 绑定该设备 → 幂等成功
+- 设备已绑 `0a1b2c3d4e5f`，换到 `1a2b3c4d5e6f` → 设备迁移，`0a1b2c3d4e5f` 变空转（无设备）
+- `1a2b3c4d5e6f` 原绑定的其他设备 → 回池
+- 设备已绑 `1a2b3c4d5e6f` 且 `1a2b3c4d5e6f` 绑定该设备 → 幂等成功
 
 审计记录 `device.bind`（含 `old_worker_id` / `old_device_mac`，即换绑历史）。
 
-绑定成功后控制面按设备的 `boot_firmware` 写 dnsmasq 静态绑定：`snponly` 写 `MAC,hostname`（走 `snponly.efi`），`full` 写 `MAC,set:full,hostname`（走 `ipxe.efi` 全驱动）。换绑到另一台设备时投影随新设备的 `boot_firmware` 重写。
+绑定成功后控制面按设备的 `boot_firmware` 写 dnsmasq 静态绑定：`snponly` 写 `MAC,hostname`（走 `snponly.efi`），`full` 写 `MAC,set:full,hostname`（走 `ipxe.efi` 全驱动）；Worker hostname 为空时不写投影。换绑到另一台设备时投影随新设备的 `boot_firmware` 重写。
 
 **curl**：
 
 ```bash
-curl -X POST "$BASE_URL/devices/00:0c:29:b9:8b:2d/bind?worker_id=worker-01&force=false" \
+curl -X POST "$BASE_URL/devices/00:0c:29:b9:8b:2d/bind?worker_id=0a1b2c3d4e5f&force=false" \
   -H "Authorization: Bearer $TOKEN"
 ```
 
-**成功返回（200）**：设备记录（`state=bound`，`bound_worker_id=worker-01`）。
+**成功返回（200）**：设备记录（`state=bound`，`bound_worker_id=0a1b2c3d4e5f`）。
 
 ### DELETE /devices/{mac}/bind
 
@@ -271,6 +273,8 @@ curl -X DELETE "$BASE_URL/devices/00:0c:29:b9:8b:2d/bind" \
 
 批量绑定**预览**（只读，不写任何东西）：把清单配成配对表。
 
+Web UI 图形化绑定向导在已选 Worker 不足时通过 `POST /workers/batch` 自动补建 Worker，再把显式 `worker_ids` 传入本预览；预览本身不创建 Worker。
+
 **请求体**：
 
 | 字段 | 必填 | 说明 |
@@ -282,8 +286,10 @@ curl -X DELETE "$BASE_URL/devices/00:0c:29:b9:8b:2d/bind" \
 逐项归类（独立判定，不整批拒绝）：
 
 - `matched`：设备在池未绑定且已有 TPM 身份 + Worker 存在 + Worker 未绑定（含 `device_state`、`worker_state`、`fingerprint_mismatch`）
-- `conflicts`：设备无 TPM 身份（先启动认领再绑）/ 设备已绑定 / Worker 已绑定 / 清单内重复 MAC / Worker 不存在
-- `not_found`：设备池外（`device not in pool`）、已吊销、MAC 非法
+- `conflicts`：设备无 TPM 身份（先启动认领再绑）/ 设备已绑定 / Worker 已绑定 / 清单内重复 MAC
+- `not_found`：设备池外（`device not in pool`）、已吊销、MAC 非法、Worker 不存在（`worker_not_found`，与执行侧 404 失败对齐）
+
+每个问题项保留 `reason` 原句并增加稳定 `code` 与 `params`：`invalid_mac`、`duplicate_in_manifest`、`device_not_registered`、`device_revoked`、`device_already_bound`、`device_no_tpm_identity`、`device_no_tpm_fingerprint`、`worker_not_found`、`worker_already_bound`、`dnsmasq_conflict`。
 
 `fingerprint_mismatch` 一致时为 `null`，否则 `{"fields": ["serial", ...]}`——申报值与上报值（两者均非空）不符的列。申报性质，不阻断绑定。
 
@@ -297,6 +303,8 @@ curl -X DELETE "$BASE_URL/devices/00:0c:29:b9:8b:2d/bind" \
 - `skipped`：已绑定（同 Worker）/ 设备无 TPM 身份 / 设备已绑定其他 Worker / Worker 已绑定 / 清单内重复 MAC
 - `failed`：设备不存在（池外——先经 `POST /devices` 或批量导入入池）/ MAC 非法
 
+`skipped` / `failed` 每项同样带稳定 `code` 与 `params`（幂等已绑定为 `already_bound`），与预览共用同一规则模块。
+
 **审计**：除 `device.bind.batch` 汇总外，每个 `succeeded` 项另逐条记录 `device.bind`（`mac` / `worker_id`），保证设备绑定历史（`GET /operations?mac=`）完整；`skipped` / `failed` 仅在汇总计数。
 
 **成功返回**：`{succeeded: [...], skipped: [...], failed: [...]}`。已完成的清单重跑全部 `skipped`。
@@ -306,12 +314,12 @@ curl -X DELETE "$BASE_URL/devices/00:0c:29:b9:8b:2d/bind" \
 ```bash
 curl -X POST "$BASE_URL/devices/bind/batch" \
   -H "Authorization: Bearer $TOKEN" \
-  -d '{"mode":"manifest","pairs":[{"mac":"00:0c:29:b9:8b:2d","worker_id":"worker-01"}]}'
+  -d '{"mode":"manifest","pairs":[{"mac":"00:0c:29:b9:8b:2d","worker_id":"0a1b2c3d4e5f"}]}'
 ```
 
 ## PUT /devices/{mac}/boot-firmware
 
-切换设备首跳固件（`snponly` / `full`），需 `Authorization: Bearer`。写入设备台账；设备已绑定时同步重投影该 Worker 的 dnsmasq 静态绑定（`full` → `MAC,set:full,hostname`），下次 DHCP 首跳即按新固件下发。
+切换设备首跳固件（`snponly` / `full`），需 `Authorization: Bearer`。写入设备台账；设备已绑定且该 Worker 的 hostname 非空时同步重投影 dnsmasq 静态绑定（`full` → `MAC,set:full,hostname`），下次 DHCP 首跳即按新固件下发；空 hostname 无 dnsmasq 投影。
 
 **请求体**：
 

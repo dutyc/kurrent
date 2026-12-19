@@ -1,7 +1,7 @@
 // workers credential 子命令：NVMe-oF（DHHC-1）凭据的轮换 / 查看 / 吊销。
 // 密钥在 nvmet 节点建系统盘时由控制面自动签发（单盘与批量同一语义），本子命令用于显式轮换：
-// set 从文件/stdin 读取密钥，或就地生成（--generate：32 字节随机 + CRC32 终值，
-// 对齐固件契约；不打印明文——固件经 /boot-vars 注入，人不需要看到）。
+// set 从文件/stdin 读取密钥，或用 --generate 由控制面生成（控制面持久化后由 /boot-vars
+// 注入固件；不打印明文，人不需要看到）。
 // 不接受命令行明文（--secret 会泄漏到进程列表与 shell 历史）。
 // 三个动词的响应都带逐 Agent 推送状态（ok=已送达 / degraded=密钥已送达但节点 TLS 数据面
 // 未就绪、PSK 未生效 / failed=未送达，对账自动重试 / pending=待对账重放 /
@@ -9,7 +9,6 @@
 package command
 
 import (
-	"crypto/rand"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -115,23 +114,30 @@ func workersCredentialSet(args []string) {
 
 	var secret string
 	var err error
-	switch {
-	case p.has("secret-file"):
-		if strings.TrimSpace(p.opt("secret-file", "")) == "" {
-			cli.UsageError(workersCredentialSetUsage, fmt.Errorf("--secret-file must not be empty"))
+	generate := p.bool("generate")
+	if !generate {
+		switch {
+		case p.has("secret-file"):
+			if strings.TrimSpace(p.opt("secret-file", "")) == "" {
+				cli.UsageError(workersCredentialSetUsage, fmt.Errorf("--secret-file must not be empty"))
+			}
+			secret, err = readSecretFile(p.opt("secret-file", ""))
+		default:
+			secret, err = readSecretStdin()
 		}
-		secret, err = readSecretFile(p.opt("secret-file", ""))
-	case p.bool("secret-stdin"):
-		secret, err = readSecretStdin()
-	default:
-		secret, err = generateDHHC1()
-	}
-	if err != nil {
-		cli.Fatal("%v", err)
+		if err != nil {
+			cli.Fatal("%v", err)
+		}
 	}
 	var out map[string]any
-	if err := json.Unmarshal(cpapi.Do("PUT", "/workers/"+url.PathEscape(workerID)+"/credential",
-		map[string]string{"secret": secret}), &out); err != nil {
+	var payload []byte
+	if generate {
+		payload = cpapi.Do("POST", "/workers/"+url.PathEscape(workerID)+"/credential/generate", nil)
+	} else {
+		payload = cpapi.Do("PUT", "/workers/"+url.PathEscape(workerID)+"/credential",
+			map[string]string{"secret": secret})
+	}
+	if err := json.Unmarshal(payload, &out); err != nil {
 		cli.Fatal("parse credential response: %v", err)
 	}
 	fmt.Printf("%s: credential set (%s)\n", workerID, cli.StrOf(out["secret_hash"]))
@@ -245,16 +251,4 @@ func printCredentialPush(pushAny any) {
 		}
 		fmt.Println(line)
 	}
-}
-
-// generateDHHC1 生成 DHHC-1:01:<base64(32B 随机 + CRC32 小端终值)>（固件 2.1 契约；
-// 明文不打印也不落盘——控制面持久化后由 /boot-vars 注入固件）。
-func generateDHHC1() (string, error) {
-	key := make([]byte, 32)
-	if _, err := rand.Read(key); err != nil {
-		return "", err
-	}
-	sum := crc32.ChecksumIEEE(key)
-	payload := append(key, byte(sum), byte(sum>>8), byte(sum>>16), byte(sum>>24))
-	return "DHHC-1:01:" + base64.StdEncoding.EncodeToString(payload), nil
 }

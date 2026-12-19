@@ -27,7 +27,7 @@
 1. 在 WebUI Worker 详情页创建系统盘，或调用创建接口：
 
    ```bash
-   curl -s -X POST "$BASE_URL/workers/worker-01/luns/disk" \
+   curl -s -X POST "$BASE_URL/workers/0a1b2c3d4e5f/luns/disk" \
      -H "Authorization: Bearer $TOKEN" \
      -H "Content-Type: application/json" \
      -d '{

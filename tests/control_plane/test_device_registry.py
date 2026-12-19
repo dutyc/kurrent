@@ -210,10 +210,12 @@ class TestDeviceReport:
         from control_plane.app.storage import devices as device_rows
 
         client.post("/devices", json={"mac": MAC_A}, headers=auth_headers)
-        client.post("/workers", json={"worker_id": "worker-01"}, headers=auth_headers)
+        res = client.post("/workers", json={}, headers=auth_headers)
+        assert res.status_code == 201, res.text
+        worker_id = res.json()["worker_id"]
         dev = device_rows.get(MAC_A)
         dev["state"] = "bound"
-        dev["bound_worker_id"] = "worker-01"
+        dev["bound_worker_id"] = worker_id
         device_rows.upsert(dev)  # 存量形态：新绑定已被身份前置拦下，直造台账
         client.post("/settings/enrollment-window", json={"ttl_minutes": 30}, headers=auth_headers)
         assert _report(client, MAC_A, tpm_identity).status_code == 200

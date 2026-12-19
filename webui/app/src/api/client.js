@@ -46,7 +46,16 @@ export function extractDetail(payload) {
 }
 
 async function request(path, options = {}) {
-  const { method = 'GET', body, params, raw = false, sessionToken = '' } = options;
+  const {
+    method = 'GET',
+    body,
+    params,
+    raw = false,
+    sessionToken = '',
+    headers: extraHeaders,
+    conditional = false,
+    cache,
+  } = options;
 
   let url = `${BASE}${path}`;
   if (params) {
@@ -58,7 +67,7 @@ async function request(path, options = {}) {
     if (qs) url += `?${qs}`;
   }
 
-  const headers = {};
+  const headers = { ...(extraHeaders || {}) };
 
   if (sessionToken) {
     // 仅 POST /session 使用：管理 token 换会话 Cookie（此后凭据在 HttpOnly Cookie 中，
@@ -75,7 +84,12 @@ async function request(path, options = {}) {
     headers,
     body: body ? JSON.stringify(body) : undefined,
     credentials: 'same-origin', // 会话 Cookie（HttpOnly，登录态）随同源请求携带
+    ...(cache ? { cache } : {}),
   });
+
+  if (res.status === 304 && conditional) {
+    return { notModified: true, data: null, etag: res.headers?.get?.('etag') || '' };
+  }
 
   if (!res.ok) {
     if (res.status === 401 && !raw && unauthorizedHandler) {
@@ -94,10 +108,25 @@ async function request(path, options = {}) {
     error.status = res.status;
     // 原始响应体：detail 之外的字段（如放置失败的 excluded 逐节点原因）调用侧按需自取
     error.payload = payload;
+    const meta = payload && typeof payload === 'object'
+      ? (payload.detail && typeof payload.detail === 'object' && !Array.isArray(payload.detail)
+        ? payload.detail : payload)
+      : null;
+    if (meta && typeof meta === 'object') {
+      if (typeof meta.code === 'string') error.code = meta.code;
+      if (meta.params && typeof meta.params === 'object' && !Array.isArray(meta.params)) {
+        error.params = meta.params;
+      }
+      if (typeof meta.agent === 'string') error.agent = meta.agent;
+    }
     throw error;
   }
 
-  return res.json();
+  const data = await res.json();
+  if (conditional) {
+    return { notModified: false, data, etag: res.headers?.get?.('etag') || '' };
+  }
+  return data;
 }
 
 // ===== Auth（会话与身份） =====
@@ -130,6 +159,25 @@ export function getWorkerBootDiagnostic(workerId) {
 // 引导链状态：UEFI 固件能力、脚本链与菜单可用性（控制面解析 dnsmasq 与 iPXE 脚本后返回）
 export function getBootAssets() {
   return request('/boot-assets');
+}
+
+export function getBootChecks({ etag } = {}) {
+  return request('/boot-checks', {
+    ...(etag ? { headers: { 'If-None-Match': etag } } : {}),
+    conditional: true,
+    cache: 'no-store',
+  });
+}
+
+// ===== Control-plane status =====
+export function getControlPlaneStatus({ etag } = {}) {
+  // 控制面状态快照（GET /status）：带 If-None-Match，内容未变化时返回
+  // { notModified: true, data: null, etag }，调用方复用上次快照。
+  return request('/status', {
+    ...(etag ? { headers: { 'If-None-Match': etag } } : {}),
+    conditional: true,
+    cache: 'no-store',
+  });
 }
 
 // ===== Settings =====
@@ -225,11 +273,11 @@ export function revokeUserCert(cn, reason = 'unspecified') {
   })
 }
 
-export function revokeComponentCert(agentId, reason = 'unspecified') {
+export function revokeComponentCert(agentId, reason = 'unspecified', serial = null) {
   // 省略 serial = 吊销该节点 client + serving 全部未吊销证书，并删除引导 token
   return request(`/pki/components/${encodeURIComponent(agentId)}`, {
     method: 'DELETE',
-    params: { reason },
+    params: { reason, ...(serial ? { serial } : {}) },
   })
 }
 
@@ -274,6 +322,10 @@ export function revokeAllSessions() {
 // ===== Agent LUNs =====
 export function getAgentLuns(agentId) {
   return request(`/agents/${agentId}/luns`);
+}
+
+export function getAgentLunsOwnership(agentId) {
+  return request(`/agents/${encodeURIComponent(agentId)}/luns/ownership`);
 }
 
 export function createAgentDiskLun(agentId, data) {
@@ -433,7 +485,6 @@ export function createWorker(data) {
 }
 
 export function batchCreateWorkers(data) {
-  // 批量创建：{ count, name_prefix, arch?, macs? } → { succeeded, skipped, failed }
   return request('/workers/batch', { method: 'POST', body: data });
 }
 
@@ -505,30 +556,12 @@ export function setWorkerCredential(workerId, secret) {
   });
 }
 
+export function generateWorkerCredential(workerId) {
+  return request(`/workers/${encodeURIComponent(workerId)}/credential/generate`, { method: 'POST' });
+}
+
 export function revokeWorkerCredential(workerId) {
   return request(`/workers/${encodeURIComponent(workerId)}/credential`, { method: 'DELETE' });
-}
-
-// crc32：CRC-32/ISO-HDLC（与 zlib.crc32 一致）；DHHC-1 载荷尾 4 字节为其小端序
-export function crc32(bytes) {
-  let crc = 0xffffffff;
-  for (const b of bytes) {
-    crc ^= b;
-    for (let i = 0; i < 8; i++) {
-      crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
-    }
-  }
-  return (crc ^ 0xffffffff) >>> 0;
-}
-
-// generateDHHC1：就地生成 32 字节密钥（DHHC-1:01:<base64(key + CRC32 小端)>，固件 2.1 契约）。
-// 明文不经浏览器持久化：仅随本次请求发给控制面，固件经 /boot-vars 注入。
-export function generateDHHC1() {
-  const key = crypto.getRandomValues(new Uint8Array(32));
-  const payload = new Uint8Array(36);
-  payload.set(key);
-  new DataView(payload.buffer).setUint32(32, crc32(key), true);
-  return 'DHHC-1:01:' + btoa(String.fromCharCode(...payload));
 }
 
 export function getWorkerStatus(workerId) {
@@ -607,8 +640,15 @@ export function batchBind(data) {
 
 // ===== Operations =====
 // order='desc' 取最新一页（新到旧），仅用于概览类查询；默认按写入顺序增量读取。
-export function getOperations(since = 0, limit = 50, mac = null, order = null, filters = null) {
+export function getOperations(since = 0, limit = 50, mac = null, order = null, filters = null, before = null) {
   return request('/operations', {
-    params: { since, limit, mac, order, ...(filters || {}) },
+    params: {
+      since,
+      limit,
+      mac,
+      order,
+      ...(before != null ? { before } : {}),
+      ...(filters || {}),
+    },
   });
 }

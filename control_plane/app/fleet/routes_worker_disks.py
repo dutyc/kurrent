@@ -6,7 +6,7 @@ from typing import Any
 
 from fastapi import Depends, HTTPException, Query, Request
 
-from .client import AgentAPIError
+from .client import AgentAPIError, agent_error_detail
 from ..auth.auth import authenticate, authorize_request
 from ..core.models import BatchCreateWorkerDiskRequest, BatchDeleteWorkerDiskRequest, BatchDiskTarget, BatchSetDefaultBootRequest, CreateWorkerDiskRequest, DiskPlacementRequest, SetWorkerDefaultBootRequest
 from .registry import registry as agents
@@ -79,7 +79,7 @@ def _nvmet_disk_resources(worker_id: str, agent, caps: dict[str, Any], *,
     except storage_svc.StorageError as exc:
         record("agent.create_disk", "failed", worker_id=worker_id, agent=agent.id,
                iqn=nqn_to_iqn(disk_nqn), error=exc.detail)
-        raise HTTPException(exc.status_code, {"agent": agent.id, "error": exc.detail}) from None
+        raise HTTPException(exc.status_code, {"agent": agent.id, "error": exc.detail, "code": "storage_error"}) from None
     if result.get("status") != "ok":
         detail = result.get("error") or "nvmet resource provisioning failed"
         iqn = nqn_to_iqn(disk_nqn)
@@ -100,7 +100,7 @@ def _nvmet_disk_resources(worker_id: str, agent, caps: dict[str, Any], *,
                    agent=agent.id, iqn=iqn, error=str(exc))
         record("agent.create_disk", "failed", worker_id=worker_id, agent=agent.id,
                iqn=iqn, error=detail)
-        raise HTTPException(502, {"agent": agent.id, "error": detail})
+        raise HTTPException(502, {"agent": agent.id, "error": detail, "code": "storage_error"})
     return {"backing": disk_filename, "hostnqn": hostnqn, "backend": "nvmet"}
 
 
@@ -242,7 +242,7 @@ def _create_worker_disk_locked(worker_id: str, os_name: str, os_version: str,
         raise  # 校验类错误（agent 角色/排空 4xx）原样透出，不落 500
     except AgentAPIError as exc:
         record("worker.disk.create", "failed", worker_id=worker_id, client=client_ip, error=exc.detail)
-        raise HTTPException(exc.status_code, {"agent": exc.agent_id, "error": exc.detail}) from exc
+        raise HTTPException(exc.status_code, agent_error_detail(exc)) from exc
     except Exception as exc:
         record("worker.disk.create", "failed", worker_id=worker_id, client=client_ip, error=str(exc))
         raise HTTPException(500, str(exc)) from exc
@@ -487,7 +487,7 @@ def delete_worker_disk(
         return _enrich_worker(worker_id, current)
     except AgentAPIError as exc:
         record("worker.disk.delete", "failed", worker_id=worker_id, client=client_ip, error=exc.detail)
-        raise HTTPException(exc.status_code, {"agent": exc.agent_id, "error": exc.detail}) from exc
+        raise HTTPException(exc.status_code, agent_error_detail(exc)) from exc
     except HTTPException:
         raise
     except Exception as exc:

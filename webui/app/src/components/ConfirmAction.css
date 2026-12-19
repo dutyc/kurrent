@@ -1,5 +1,6 @@
 .confirm-wrap {
   display: inline-block;
+  flex-shrink: 0;
 }
 
 .confirm-trigger {
@@ -68,6 +69,35 @@
   accent-color: var(--black);
   width: 14px;
   height: 14px;
+}
+
+.confirm-phrase {
+  margin-bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.confirm-phrase-label {
+  font-size: 12px;
+  color: var(--gray-600);
+  line-height: 1.5;
+}
+
+.confirm-phrase-input {
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--gray-300);
+  background: var(--white);
+  color: var(--black);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  outline: none;
+  transition: border-color var(--transition);
+}
+
+.confirm-phrase-input:focus {
+  border-color: var(--black);
 }
 
 .confirm-actions {

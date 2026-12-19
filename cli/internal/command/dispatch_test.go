@@ -447,10 +447,7 @@ func TestWorkerCredentialRejectsUnsafeInputBeforeAPI(t *testing.T) {
 
 func TestWorkerCredentialAcceptsValidDHHC(t *testing.T) {
 	isolateCLI(t)
-	secret, err := generateDHHC1()
-	if err != nil {
-		t.Fatal(err)
-	}
+	secret := makeTestDHHC1(t)
 	p := filepath.Join(t.TempDir(), "secret")
 	if err := os.WriteFile(p, []byte(secret+"\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -473,26 +470,34 @@ func TestWorkerCredentialAcceptsValidDHHC(t *testing.T) {
 
 func TestWorkerCredentialGenerate(t *testing.T) {
 	isolateCLI(t)
-	stub := newAPIStub(t, 200, `{"secret_hash":"deadbeef"}`)
-	code, _, stderr := captureCLI(t, func() {
+	stub := newAPIStub(t, 200, `{"secret_hash":"deadbeef","push":{"result":"ok","agents":[{"agent_id":"a","result":"ok"}]}}`)
+	code, stdout, stderr := captureCLI(t, func() {
 		workersCredentialSet([]string{"w1", "--generate"})
 	})
 	if code != 0 {
 		t.Fatalf("code=%d stderr=%s", code, stderr)
 	}
-	body := decodeBody(t, stub.Calls()[0])
-	secret, _ := body["secret"].(string)
-	if _, err := validateSecretInput(secret); err != nil {
-		t.Fatalf("generated key is invalid: %v", err)
+	calls := stub.Calls()
+	if len(calls) != 1 {
+		t.Fatalf("API calls = %+v", calls)
+	}
+	if calls[0].Method != "POST" || calls[0].Path != "/workers/w1/credential/generate" {
+		t.Fatalf("want POST /workers/w1/credential/generate, got %s %s", calls[0].Method, calls[0].Path)
+	}
+	if len(calls[0].Body) != 0 {
+		t.Fatalf("generate request must have no body, got %s", calls[0].Body)
+	}
+	if !strings.Contains(stdout, "deadbeef") || !strings.Contains(stdout, "push status: delivered") {
+		t.Fatalf("stdout = %q", stdout)
+	}
+	if strings.Contains(stdout, "DHHC-1") || strings.Contains(stderr, "DHHC-1") {
+		t.Fatalf("generate echoed a secret: stdout=%q stderr=%q", stdout, stderr)
 	}
 }
 
 func TestWorkerCredentialReadsStdin(t *testing.T) {
 	isolateCLI(t)
-	secret, err := generateDHHC1()
-	if err != nil {
-		t.Fatal(err)
-	}
+	secret := makeTestDHHC1(t)
 	oldStdin := os.Stdin
 	r, w, err := os.Pipe()
 	if err != nil {

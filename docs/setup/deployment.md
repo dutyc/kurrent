@@ -276,14 +276,16 @@ api /masters | jq '.agents[] | {agent, masters: [.masters[] | {name, gpt}]}'
 在 WebUI Devices 页绑定，或用 API 创建 Worker 并绑定设备：
 
 ```bash
-api /workers -X POST -H 'Content-Type: application/json' \
-  -d '{"worker_id":"worker-01","hostname":"worker-01","mac":"00:0c:29:b9:8b:2d"}'
+WORKER_ID=$(api /workers -X POST -H 'Content-Type: application/json' \
+  -d '{"hostname":"worker-01","mac":"00:0c:29:b9:8b:2d"}' | jq -r '.worker_id')
 ```
+
+`worker_id` 由控制面分配（12 位小写 hex），后续请求使用响应中的该编号。
 
 ### 4.3 创建系统盘
 
 ```bash
-api /workers/worker-01/luns/disk -X POST -H 'Content-Type: application/json' \
+api "/workers/$WORKER_ID/luns/disk" -X POST -H 'Content-Type: application/json' \
   -d '{"type":"master","os":"ubuntu","os_version":"24.04","name":"_tpl_ubuntu2404.img"}'
 ```
 
@@ -294,7 +296,7 @@ api /workers/worker-01/luns/disk -X POST -H 'Content-Type: application/json' \
 首块盘已自动设为默认；一台 Worker 有多块盘时再指定：
 
 ```bash
-api /workers/worker-01/default-disk -X PUT -H 'Content-Type: application/json' \
+api "/workers/$WORKER_ID/default-disk" -X PUT -H 'Content-Type: application/json' \
   -d '{"disk":"<os_tag>"}'
 ```
 

@@ -179,8 +179,8 @@ kurrent [--credentials PATH] [--server URL] [--token T] <group> <verb> [args]
   workers credential show <id> [-o table|json] 查看 NVMe-oF 认证密钥与推送状态
   workers credential set <id> (--secret-file PATH | --secret-stdin | --generate)
                                               轮换认证密钥（不接受命令行明文；
-                                              --generate 就地生成 32 字节随机密钥，
-                                              不打印明文；固件经 /boot-vars 注入）。
+                                              --generate 由控制面生成并设置新密钥，
+                                              需 API 可达，不打印明文；固件经 /boot-vars 注入）。
                                               nvmet 建盘已自动签发，此处只用于显式轮换
   workers credential revoke <id>              吊销认证密钥（下次引导被拒绝；未送达由
                                               控制面对账自动重试）
@@ -283,16 +283,16 @@ sudo kurrent host check --role control -o json --strict
 无需逐台手工设置。以下命令用于**显式轮换 / 吊销**：
 
 ```bash
-# 轮换：密钥就地生成（32 字节随机 + CRC32，DHHC-1 契约），不打印明文
-kurrent workers credential set worker-01 --generate
+# 轮换：由控制面生成（32 字节随机 + CRC32，DHHC-1 契约）并设置新密钥，需 API 可达，不打印明文
+kurrent workers credential set 0a1b2c3d4e5f --generate
 #    → 输出逐 Agent 推送状态：已送达 / 部分生效（节点 TLS 未就绪） / 未送达（对账线程自动重试）
 
 # 已有密钥轮换：从文件或 stdin 读取（不接受 --secret 命令行明文——会进进程列表与 shell 历史）
-kurrent workers credential set worker-01 --secret-file /secure/dhhc1.key   # 文件须 0600
-printf '%s\n' "$KEY" | kurrent workers credential set worker-01 --secret-stdin
+kurrent workers credential set 0a1b2c3d4e5f --secret-file /secure/dhhc1.key   # 文件须 0600
+printf '%s\n' "$KEY" | kurrent workers credential set 0a1b2c3d4e5f --secret-stdin
 
-kurrent workers credential show worker-01       # 密钥哈希前缀 + 推送状态（-o json 原始返回）
-kurrent workers credential revoke worker-01     # 吊销（轮换 = 再 set 一次即可）
+kurrent workers credential show 0a1b2c3d4e5f       # 密钥哈希前缀 + 推送状态（-o json 原始返回）
+kurrent workers credential revoke 0a1b2c3d4e5f     # 吊销（轮换 = 再 set 一次即可）
 ```
 
 - 密钥明文只存在于控制面密钥库与推送链路（Agent 缓存 → configfs），CLI/WebUI 不保存、不打印

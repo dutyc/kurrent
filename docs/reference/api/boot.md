@@ -6,6 +6,40 @@ title: "引导与设备准入"
 
 设备启动时用到以下端点：引导链状态、启动变量投影、部署注册窗口与挑战-证明。
 
+## GET /boot-checks
+
+### 说明
+
+引导链检查快照（需管理面认证：`human` 或 `automation`）。控制面复用 `/status` 的台账加载器并只读探测内部控制面 nginx，输出检查项与整体结论。
+
+- 检查项：`firmware`、`secureBoot`（可选，无签名产物时不出现）、`service`、`dataPlane`、`workers`、`report`；状态为 `normal` / `degraded` / `blocked` / `unknown`
+- `overall` 按 `blocked` > `degraded` > `unknown` > `normal` 汇总；`unknown` 不计入 `counted` 与 `normal`
+- `service` 的脚本链可达性由控制面对 `stage2[]` 中状态 `ok` 且路径以 `/tftp/` 开头的文件发 `HEAD`（内部控制面 nginx），TLS 以控制面状态目录中的服务器证书做叶子证书精确钉定
+- `service.detail` 含 `verified`、`ok`、`unreachable`、`probe_code`（探测全部成功时为 `null`，异常时为 `pin_certificate_missing` / `pin_certificate_invalid` / `pin_certificate_mismatch` / `probe_unavailable` / `probe_target_invalid`）；脚本链探针全部不可验证时 `service.status=unknown`，整体不会误判为 `normal`
+- `report.detail` 返回 `mac`、`worker`、`at`、`last_seen`，相对年龄由展示层计算
+- 单个台账分量加载失败时对应检查项为 `unknown`，原因写入 `errors`，接口仍返回 200
+- 响应带 `ETag`（canonical JSON SHA-256，排除 `observed_at`）；`If-None-Match` 命中返回 304；只读端点，不写操作审计
+
+### 返回字段
+
+| 字段 | 说明 |
+|---|---|
+| `observed_at` | 本次快照计算时间 |
+| `revision` | 稳定内容摘要（与 `ETag` 一致） |
+| `checks[]` | 检查项数组：`id`、`status`、`detail` |
+| `overall` | 整体结论 |
+| `counted` / `normal` | 可判定检查项数与正常项数 |
+| `errors` | 分量加载或探针失败原因（无失败时为 `{}`） |
+
+### curl
+
+```bash
+curl -s --cert client.crt --key client.key https://<host>/api/cp/boot-checks
+curl -s --cert client.crt --key client.key -H 'If-None-Match: "<etag>"' https://<host>/api/cp/boot-checks
+```
+
+---
+
 ## GET /boot-assets
 
 ### 说明
@@ -24,7 +58,7 @@ title: "引导与设备准入"
 |---|---|
 | `firmware[]` | `dhcp-boot` 声明的首跳 UEFI 固件（`tag:efi64` → `snponly.efi`，`tag:full` → `ipxe.efi`）：`tag`（`efi64` / `full`）、`mode`（固定 `uefi`）、`label`、`file`、`path`、`host_path`、`status`（ok/incomplete/missing/empty/rejected）、`size`、`mtime`；文件可读时附 `version` 与 `capabilities[]`（`id`/`label`/`present`） |
 | `stage2[]` | 脚本链文件（`boot.ipxe`、`boot.ipxe.cfg`、`menu.ipxe`）：`file`、`path`、`host_path`、`status`、`size`、`mtime` |
-| `menu` | `status`（ok/unavailable）与 `items`（可选项计数，跳过 `--gap` 行） |
+| `menu` | `status`（ok/unavailable）、`items`（可选项计数，跳过 `--gap` 行）与 `options[]`（后端有序菜单默认项 `{value, label}`，不含由默认盘推导的 `boot-os`） |
 | `secureboot` | 可选 Secure Boot 产物：`present`、`status`（ok/incomplete/missing）、`artifact`、`path`、`artifact_sha256`、`artifact_size`、`manifest_present`、`manifest_matches`、`signer`、`built_at`、`boot_https_port`、`port_matches`、`boot_ca_present`、`boot_ca_sha256`、`boot_ca_matches` |
 
 固件 `status` 的取值含义：
@@ -61,7 +95,7 @@ curl --cert client.crt --key client.key https://<host>/api/cp/boot-assets
 控制面按以下顺序识别设备并投影启动变量：
 
 1. `mac` → `state/kurrent.db 的 devices 表`（设备台账）→ `bound_worker_id` → `state/kurrent.db 的 workers 表`
-2. `hostname` → `state/kurrent.db 的 workers 表`（hostname 或 worker_id；未传 MAC 或台账未命中时的回退）
+2. `hostname` → `state/kurrent.db 的 workers 表`（按 hostname 匹配；未传 MAC 或台账未命中时的回退）
 3. `state/kurrent.db 的 agents 表`（默认启动盘的 Agent 数据面地址）
 
 然后返回该 Worker 的数据面地址、启动盘 NQN、默认菜单项和菜单超时。
@@ -92,7 +126,7 @@ curl --cert client.crt --key client.key https://<host>/api/cp/boot-assets
 
 ```text
 mac -> kurrent.db 的 devices 表（设备台账）-> bound_worker_id -> kurrent.db 的 workers 表
-mac 未传或未命中 -> hostname -> kurrent.db 的 workers 表（hostname 或 worker_id）
+mac 未传或未命中 -> hostname -> kurrent.db 的 workers 表（按 hostname 匹配）
 mac 未命中且 hostname 也未命中 -> dnsmasq 投影（仅存量/无台账回退）
 未识别且 mac 已传 ->
   - 设备在池中（pooled）-> reboot 循环（menu-default=reboot + 短超时），等待绑定
@@ -186,14 +220,14 @@ curl -s "$BASE_URL/boot-vars?mac=000c29b98b2d&hostname=worker-01"
 
 ```ipxe
 #!ipxe
-# boot vars for worker-01
-set disk-nqn nqn.2026-07.com.kurrent:worker-01.ubuntu.0d26b6f33a89
+# boot vars for 0a1b2c3d4e5f
+set disk-nqn nqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0d26b6f33a89
 set base-iqn iqn.2026-07.com.kurrent
 set storager-ip 192.168.80.3
 set nbft-secret DHHC-1:01:<base64>   # 仅 NVMe-oF 认证启用时返回（见「系统盘与凭据」）
 set nbft-tls-psk <64 hex>            # 认证密钥派生，TLS 1.3 预共享密钥
 set nbft-tls-port 4421
-set hostnqn nqn.2026-07.com.kurrent:host.worker-01
+set hostnqn nqn.2026-07.com.kurrent:host.0a1b2c3d4e5f
 set os ubuntu
 set menu-default boot-os
 set menu-timeout 5000
@@ -203,7 +237,7 @@ set menu-timeout 5000
 
 ```ipxe
 #!ipxe
-# boot vars for worker-01
+# boot vars for 0a1b2c3d4e5f
 set menu-default reboot
 set menu-timeout 1
 ```
@@ -225,14 +259,14 @@ curl -s "$BASE_URL/boot-vars?mac=000c29b98b2d&hostname=worker-01&format=json"
 
 ```json
 {
-  "worker_id": "worker-01",
-  "disk_nqn": "nqn.2026-07.com.kurrent:worker-01.ubuntu.0d26b6f33a89",
+  "worker_id": "0a1b2c3d4e5f",
+  "disk_nqn": "nqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0d26b6f33a89",
   "base_iqn": "iqn.2026-07.com.kurrent",
   "storager_ip": "192.168.80.3",
   "nbft_secret": "DHHC-1:01:<base64>",
   "nbft_tls_psk": "<64 hex>",
   "nbft_tls_port": "4421",
-  "hostnqn": "nqn.2026-07.com.kurrent:host.worker-01",
+  "hostnqn": "nqn.2026-07.com.kurrent:host.0a1b2c3d4e5f",
   "os": "ubuntu",
   "menu_default": "boot-os",
   "menu_timeout": 5000
@@ -243,7 +277,7 @@ curl -s "$BASE_URL/boot-vars?mac=000c29b98b2d&hostname=worker-01&format=json"
 
 ```json
 {
-  "worker_id": "worker-01",
+  "worker_id": "0a1b2c3d4e5f",
   "menu_default": "reboot",
   "menu_timeout": 1
 }

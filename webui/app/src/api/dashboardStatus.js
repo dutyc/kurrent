@@ -44,12 +44,27 @@ export function attestationFailures(devices) {
 }
 
 // 部署注册窗口卡片模型：开启时给剩余分钟与额度；关闭时保留上次窗口时长与入池数。
-export function windowModel(win) {
+// 304 轮询时快照不更新，remaining_seconds 会冻结；有 closes_at 时按当前时间实时换算。
+export function windowModel(win, nowMs = Date.now()) {
   if (!win) return null
   const admitted = Number.isInteger(win.admitted) ? win.admitted : 0
   const max = Number.isInteger(win.max_devices) ? win.max_devices : null
   if (win.open) {
-    const seconds = Number(win.remaining_seconds) || 0
+    let seconds = Number(win.remaining_seconds) || 0
+    if (typeof win.closes_at === 'string' && win.closes_at) {
+      const closesMs = Date.parse(win.closes_at)
+      if (Number.isFinite(closesMs)) {
+        seconds = Math.max(0, Math.ceil((closesMs - nowMs) / 1000))
+      }
+    }
+    if (seconds <= 0 && typeof win.closes_at === 'string' && win.closes_at) {
+      return {
+        open: false,
+        ttl: Number.isInteger(win.ttl_minutes) ? win.ttl_minutes : null,
+        admitted,
+        max,
+      }
+    }
     return { open: true, minutes: Math.max(1, Math.ceil(seconds / 60)), admitted, max }
   }
   return {

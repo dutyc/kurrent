@@ -10,28 +10,33 @@ Worker 是计算身份。Worker 的创建、查询、状态、删除、换绑与
 
 ### 说明
 
-注册一台 Worker 的**身份**：hostname 绑定。**存储与身份分离**——本接口不创建任何系统盘，系统盘须另调 `POST /workers/{worker_id}/luns/disk`（见[系统盘](./disks.md)）。
+注册一台 Worker 的**身份**：`worker_id` 由控制面在创建时分配（12 位小写 hex），客户端不得传入；可选 hostname 绑定。**存储与身份分离**——本接口不创建任何系统盘，系统盘须另调 `POST /workers/{worker_id}/luns/disk`（见[系统盘](./disks.md)）。
 
 `mac` 现为**可选**：
 
-- 不传 `mac` → 纯空转 Worker（仅 hostname 绑定，不授权任何设备），后续可用 `POST /devices/{mac}/bind` 绑定设备
+- 不传 `mac` → 纯空转 Worker（不授权任何设备），后续可用 `POST /devices/{mac}/bind` 绑定设备
 - 传 `mac` → 设备须已在设备池中（`state=pooled`）且已有 TPM 身份，校验后直接绑定（一对一授权）；设备池外、无 TPM 身份或已绑定 → `409`——**先注册并启动认领，后绑定**
+
+`hostname` 可留空：不传或空白时记录为空字符串（不再回落 `worker_id`），跳过 hostname 唯一性检查与 dnsmasq 投影写入；设备绑定关系仍写入设备台账。多个空 hostname 的 Worker 可以并存。
+
+设备绑定校验失败时，`detail` 为 `{"error": ..., "code": ..., "params": ...}`，`code` 与设备绑定规则共用（见[设备池](./devices.md)）。
 
 控制面会：
 
-1. 校验 `worker_id`、`hostname`；传了 `mac` 时校验 `mac`
+1. 分配唯一的 12 位小写 hex `worker_id`；传了 `hostname` 时校验格式（不得为 12 位小写 hex），非空时检查 hostname 唯一性；传了 `mac` 时校验 `mac`
 2. 写入 `state/kurrent.db 的 workers 表`（`disks` 为空数组，`state=registered`）
-3. 传了 `mac` 时绑定设备（写 `state/kurrent.db 的 devices 表` 的 `bound_worker_id` + 写 `dnsmasq/dhcp-hosts.conf`；dnsmasq 自监听该文件变化，无需 HUP）
+3. 传了 `mac` 时绑定设备（写 `state/kurrent.db 的 devices 表` 的 `bound_worker_id`；hostname 非空时同步写 `dnsmasq/dhcp-hosts.conf`，dnsmasq 自监听该文件变化，无需 HUP）
 
 ### 请求体字段
 
 | 字段 | 必填 | 说明 |
 |---|---:|---|
-| `worker_id` | 是 | Worker 编号。会自动转为小写。允许字母、数字、点、下划线、短横线 |
 | `mac` | 否 | Worker 网卡 MAC 地址，格式如 `00:0c:29:b9:8b:2d`。传入时设备须已在设备池中（见[设备池](./devices.md)），本调用同时完成绑定 |
-| `hostname` | 否 | 主机名。不传时默认等于 `worker_id` |
+| `hostname` | 否 | 主机名。不传或留空时为空字符串（不回落 `worker_id`）；空值跳过唯一性检查与 dnsmasq 投影写入。不能是 12 位小写 hex（Worker ID 格式），否则返回 `400` |
 | `arch` | 否 | 架构。不传时默认 `x86_64` |
 | `boot` | 否 | iPXE 菜单默认项与超时配置；不传则由 `/boot-vars` 按默认启动盘和全局默认值推导。与 `PUT /workers/{worker_id}/default-disk` 写的是同一组台账字段，后设覆盖先设 |
+
+`worker_id` 由控制面生成并在 `201` 响应中返回；请求体（含 `boot`）携带 `worker_id` 或未知字段返回 `422`。后续接口路径中的 `worker_id` 须为 12 位小写 hex，格式非法返回 `400`。
 
 ### `boot` 字段
 
@@ -49,8 +54,26 @@ Worker 是计算身份。Worker 的创建、查询、状态、删除、换绑与
 
 ```json
 {
-  "worker_id": "worker-01",
   "mac": "00:0c:29:b9:8b:2d"
+}
+```
+
+创建成功后返回完整 Worker 台账（示例）：
+
+```json
+{
+  "worker_id": "0a1b2c3d4e5f",
+  "hostname": "",
+  "arch": "x86_64",
+  "state": "registered",
+  "cd": "",
+  "disks": [],
+  "boot": {},
+  "default_disk": null,
+  "menu_default": null,
+  "mac": "00:0c:29:b9:8b:2d",
+  "bound_device": "00:0c:29:b9:8b:2d",
+  "readiness": "partial"
 }
 ```
 
@@ -67,7 +90,6 @@ set menu-timeout 1
 
 ```json
 {
-  "worker_id": "worker-01",
   "mac": "00:0c:29:b9:8b:2d",
   "boot": {
     "menu_default": "exit",
@@ -80,7 +102,6 @@ set menu-timeout 1
 
 ```json
 {
-  "worker_id": "worker-01",
   "mac": "00:0c:29:b9:8b:2d",
   "boot": {
     "menu_default": "config",
@@ -98,7 +119,7 @@ set menu-timeout 1
 1. 校验 Worker 存在（不存在时返回 `404`）
 2. 校验新 MAC 格式（非法返回 `400`）与设备状态：新 MAC 须已登记、已有 TPM 身份，且为池中设备（`pooled`）或已绑定到本 Worker（幂等，`changed=false`）；未登记、无 TPM 身份、已吊销或已绑定其他 Worker 返回 `409`
 3. 从设备台账反查当前绑定到该 Worker 的旧设备（**不依赖 dnsmasq 绑定**）：旧设备回池，新设备绑定到该 Worker
-4. 写 `dnsmasq/dhcp-hosts.conf`：该 hostname 已有绑定则替换，没有则补写（dnsmasq 自监听文件变化，无需 HUP）；投影写入失败则回滚台账
+4. hostname 非空时写 `dnsmasq/dhcp-hosts.conf`：该 hostname 已有绑定则替换，没有则补写（dnsmasq 自监听文件变化，无需 HUP）；空 hostname 不写投影；投影写入失败则回滚台账
 5. **审计记录 `worker.mac.update`（含 `old_mac` / `new_mac` / `changed` / `client`）**——即修改历史，可通过 `GET /operations` 查询；台账未发生绑定变更（如重复设置同一 MAC）时 `changed=false`，此时只做投影补写
 
 > **注意**：`dnsmasq/dhcp-hosts.conf` 是设备台账的派生视图（`MAC -> hostname`），不是 MAC 的权威来源。即使绑定文件缺失或与台账不一致，本端点也能按台账完成换绑并补写投影。
@@ -116,7 +137,7 @@ set menu-timeout 1
 ### 示例
 
 ```bash
-curl -s -X PUT "$BASE_URL/workers/worker-01/mac" \
+curl -s -X PUT "$BASE_URL/workers/0a1b2c3d4e5f/mac" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"mac": "00:0c:29:b9:8b:01"}'
@@ -142,11 +163,10 @@ curl -s -X PUT "$BASE_URL/workers/worker-01/mac" \
 
 ### 说明
 
-批量创建 Worker（**逐项独立**，单项失败不影响其余；**幂等**，重复执行不产生重复 Worker）。
+批量创建 Worker（**逐项独立**，单项失败不影响其余）。每个 Worker 的 `worker_id` 由控制面逐项分配（12 位小写 hex），`hostname` 留空。
 
-按 `name_prefix` + 序号生成 `worker_id`（`worker-01`、`worker-02` …，序号从 `01` 起，位宽随 `count` 自适应——`count=100` 时生成 `worker-001` … `worker-100`）。
-
-- 不传 `macs` → 全部为**纯空转** Worker（仅 hostname 绑定，不授权任何设备），后续可用 `POST /devices/{mac}/bind` 绑定
+- 仅单条且带 `hostname` 的创建使用 `POST /workers`；其余创建（多台或空转）使用本端点，每批最多 100 台；设备向导自动补建也走本端点分块创建
+- 不传 `macs` → 全部为**纯空转** Worker（不授权任何设备），后续可用 `POST /devices/{mac}/bind` 绑定
 - 传 `macs`（须与 `count` 等长）→ 逐项校验设备池并直接绑定（语义同 `POST /workers` 传 `mac`：设备须 `state=pooled` 且已有 TPM 身份，池外 / 无身份 / 已绑定 → 该项 `failed` 且**该项不创建**，可修正后重试）
 
 ### 请求体字段
@@ -154,16 +174,16 @@ curl -s -X PUT "$BASE_URL/workers/worker-01/mac" \
 | 字段 | 必填 | 说明 |
 |---|---:|---|
 | `count` | 是 | 创建数量，1–100 |
-| `name_prefix` | 否 | Worker 编号前缀，默认 `worker-`。生成的 `worker_id` 须合法（允许字母、数字、点、下划线、短横线），非法前缀整批返回 `400` |
 | `macs` | 否 | MAC 地址数组（格式 `00:0c:29:b9:8b:2d`），提供时长度必须等于 `count`，逐项校验并直接绑定 |
 | `arch` | 否 | 架构。不传时默认 `x86_64` |
 | `boot` | 否 | iPXE 菜单默认项与超时配置，字段同 `POST /workers` |
 
-### 幂等与失败分类
+请求体携带 `name_prefix`、`worker_id` 或其他未知字段返回 `422`。
 
-- `succeeded`：本次创建成功（传了 `macs` 时含绑定——绑定成功才创建该项）
-- `skipped`：`worker_id` 已存在（重复执行同一请求的结果）
-- `failed`：设备池外 / 已吊销 / 已绑定 / MAC 非法 / hostname 冲突等——该项不创建，其余项不受影响；修正后可重试
+### 结果分类
+
+- `succeeded`：本次创建成功（传了 `macs` 时含绑定——绑定成功才创建该项），返回控制面分配的 `worker_id`
+- `failed`：设备池外 / 已吊销 / 已绑定 / MAC 非法等——该项不创建，其余项不受影响；修正后可重试。失败项带 `index`（请求下标）、`code`（稳定错误码）、`params`（错误参数）与人类可读 `error`
 
 ### 示例
 
@@ -173,7 +193,6 @@ curl -s -X POST "$BASE_URL/workers/batch" \
   -H "Content-Type: application/json" \
   -d '{
     "count": 3,
-    "name_prefix": "worker-",
     "macs": ["00:0c:29:b9:8b:01", "00:0c:29:b9:8b:02", "00:0c:29:b9:8b:03"]
   }'
 ```
@@ -183,15 +202,17 @@ curl -s -X POST "$BASE_URL/workers/batch" \
 ```json
 {
   "succeeded": [
-    {"worker_id": "worker-01", "hostname": "worker-01", "mac": "00:0c:29:b9:8b:01"}
+    {"worker_id": "0a1b2c3d4e5f", "hostname": "", "mac": "00:0c:29:b9:8b:01"}
   ],
-  "skipped": [],
   "failed": [
     {
-      "worker_id": "worker-02",
-      "hostname": "worker-02",
+      "index": 1,
+      "worker_id": "1a2b3c4d5e6f",
+      "hostname": "",
       "mac": "00:0c:29:b9:8b:02",
-      "error": "device already bound to worker-01: 00:0c:29:b9:8b:02"
+      "error": "device already bound to 0a1b2c3d4e5f: 00:0c:29:b9:8b:02",
+      "code": "device_already_bound",
+      "params": {"worker_id": "0a1b2c3d4e5f"}
     }
   ]
 }
@@ -201,9 +222,9 @@ curl -s -X POST "$BASE_URL/workers/batch" \
 
 | HTTP 状态码 | 常见原因 |
 |---:|---|
-| `400` | `name_prefix` 为空 / 生成的 `worker_id` 非法 / `macs` 长度不等于 `count` |
+| `400` | `macs` 长度不等于 `count` |
 | `401` | 缺少 Token 或 Token 错误 |
-| `422` | `count` 缺失 / 不在 1–100 范围 |
+| `422` | `count` 缺失 / 不在 1–100 范围 / 携带 `name_prefix` 等未知字段 |
 
 ---
 
@@ -231,10 +252,10 @@ curl -s "$BASE_URL/workers" \
     "disks": [
       {
         "agent": "a1b2c3d4e5f6",
-        "nqn": "nqn.2026-07.com.kurrent:worker-01.ubuntu.0d26b6f33a89",
-        "iqn": "iqn.2026-07.com.kurrent:worker-01.ubuntu.0d26b6f33a89",
-        "filename": "worker-01.ubuntu.0d26b6f33a89.img",
-        "backing": "/home/iscsi_img/worker-01.ubuntu.0d26b6f33a89.img",
+        "nqn": "nqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0d26b6f33a89",
+        "iqn": "iqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0d26b6f33a89",
+        "filename": "0a1b2c3d4e5f.ubuntu.0d26b6f33a89.img",
+        "backing": "/home/iscsi_img/0a1b2c3d4e5f.ubuntu.0d26b6f33a89.img",
         "os": "ubuntu",
         "os_version": "22.04",
         "os_tag": "0d26b6f33a89",
@@ -247,7 +268,7 @@ curl -s "$BASE_URL/workers" \
     ],
     "cd": null,
     "default_disk": "0d26b6f33a89",
-    "worker_id": "worker-01",
+    "worker_id": "0a1b2c3d4e5f",
     "mac": "00:0c:29:b9:8b:2d",
     "bound_device": "00:0c:29:b9:8b:2d",
     "readiness": "ready"
@@ -267,12 +288,12 @@ curl -s "$BASE_URL/workers" \
 
 | 参数 | 必填 | 说明 |
 |---|---:|---|
-| `worker_id` | 是 | Worker 编号 |
+| `worker_id` | 是 | Worker 编号（12 位小写 hex） |
 
 ### curl
 
 ```bash
-curl -s "$BASE_URL/workers/worker-01" \
+curl -s "$BASE_URL/workers/0a1b2c3d4e5f" \
   -H "Authorization: Bearer $TOKEN"
 ```
 
@@ -296,12 +317,12 @@ curl -s "$BASE_URL/workers/worker-01" \
 
 | 参数 | 必填 | 说明 |
 |---|---:|---|
-| `worker_id` | 是 | Worker 编号 |
+| `worker_id` | 是 | Worker 编号（12 位小写 hex） |
 
 ### curl
 
 ```bash
-curl -s "$BASE_URL/workers/worker-01/status" \
+curl -s "$BASE_URL/workers/0a1b2c3d4e5f/status" \
   -H "Authorization: Bearer $TOKEN"
 ```
 
@@ -316,10 +337,10 @@ curl -s "$BASE_URL/workers/worker-01/status" \
     "disks": [
       {
         "agent": "a1b2c3d4e5f6",
-        "nqn": "nqn.2026-07.com.kurrent:worker-01.ubuntu.0d26b6f33a89",
-        "iqn": "iqn.2026-07.com.kurrent:worker-01.ubuntu.0d26b6f33a89",
-        "filename": "worker-01.ubuntu.0d26b6f33a89.img",
-        "backing": "/home/iscsi_img/worker-01.ubuntu.0d26b6f33a89.img",
+        "nqn": "nqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0d26b6f33a89",
+        "iqn": "iqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0d26b6f33a89",
+        "filename": "0a1b2c3d4e5f.ubuntu.0d26b6f33a89.img",
+        "backing": "/home/iscsi_img/0a1b2c3d4e5f.ubuntu.0d26b6f33a89.img",
         "os": "ubuntu",
         "os_version": "22.04",
         "os_tag": "0d26b6f33a89",
@@ -332,7 +353,7 @@ curl -s "$BASE_URL/workers/worker-01/status" \
     ],
     "cd": null,
     "default_disk": "0d26b6f33a89",
-    "worker_id": "worker-01",
+    "worker_id": "0a1b2c3d4e5f",
     "mac": "00:0c:29:b9:8b:2d",
     "bound_device": "00:0c:29:b9:8b:2d",
     "readiness": "ready"
@@ -347,12 +368,12 @@ curl -s "$BASE_URL/workers/worker-01/status" \
         "os": "ubuntu",
         "exists": true,
         "target": {
-          "nqn": "nqn.2026-07.com.kurrent:worker-01.ubuntu.0d26b6f33a89",
-          "iqn": "nqn.2026-07.com.kurrent:worker-01.ubuntu.0d26b6f33a89",
+          "nqn": "nqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0d26b6f33a89",
+          "iqn": "nqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0d26b6f33a89",
           "luns": [
             {
               "lun": 1,
-              "backing": "/home/iscsi_img/worker-01.ubuntu.0d26b6f33a89.img"
+              "backing": "/home/iscsi_img/0a1b2c3d4e5f.ubuntu.0d26b6f33a89.img"
             }
           ]
         }
@@ -385,7 +406,7 @@ curl -s "$BASE_URL/workers/worker-01/status" \
 ### 示例
 
 ```bash
-curl -s "$BASE_URL/workers/worker-01/boot-diagnostic" \
+curl -s "$BASE_URL/workers/0a1b2c3d4e5f/boot-diagnostic" \
   -H "Authorization: Bearer $TOKEN"
 ```
 
@@ -399,12 +420,12 @@ curl -s "$BASE_URL/workers/worker-01/boot-diagnostic" \
 
 | 参数 | 必填 | 说明 |
 |---|---:|---|
-| `worker_id` | 是 | Worker 编号 |
+| `worker_id` | 是 | Worker 编号（12 位小写 hex） |
 
 ### curl
 
 ```bash
-curl -s "$BASE_URL/workers/worker-01/disks/status" \
+curl -s "$BASE_URL/workers/0a1b2c3d4e5f/disks/status" \
   -H "Authorization: Bearer $TOKEN"
 ```
 
@@ -412,17 +433,17 @@ curl -s "$BASE_URL/workers/worker-01/disks/status" \
 
 ```json
 {
-  "worker_id": "worker-01",
-  "credential": { "worker_id": "worker-01", "exists": true, "secret_hash": "d3f4a9c1b2e3d4e" },
+  "worker_id": "0a1b2c3d4e5f",
+  "credential": { "worker_id": "0a1b2c3d4e5f", "exists": true, "secret_hash": "d3f4a9c1b2e3d4e" },
   "disks": [
     {
       "os_tag": "0d26b6f33a89",
       "os": "ubuntu",
-      "nqn": "nqn.2026-07.com.kurrent:worker-01.ubuntu.0d26b6f33a89",
-      "iqn": "iqn.2026-07.com.kurrent:worker-01.ubuntu.0d26b6f33a89",
+      "nqn": "nqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0d26b6f33a89",
+      "iqn": "iqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0d26b6f33a89",
       "exported": true,
-      "hosts": ["nqn.2026-07.com.kurrent:host.worker-01"],
-      "controllers": ["nqn.2026-07.com.kurrent:host.worker-01"],
+      "hosts": ["nqn.2026-07.com.kurrent:host.0a1b2c3d4e5f"],
+      "controllers": ["nqn.2026-07.com.kurrent:host.0a1b2c3d4e5f"],
       "size": 42949672960,
       "physical_bytes": 12884901888,
       "error": null
@@ -452,7 +473,7 @@ curl -s "$BASE_URL/workers/worker-01/disks/status" \
 5. 再删 disk target
 6. 从 `kurrent.db 的 workers 表` 删除该 Worker
 7. **清空该 Worker 的凭据痕迹**：删掉 `state/kurrent.db 的 credentials 表` 的密钥条目与该 Worker 的推送台账（审计 `credential.forget`）。Worker 已不存在，若留下孤儿条目它既不可见（`GET /credential` 对不存在的 Worker 返回 404）也不可删，且同 id 的 Worker 重建时会**静默继承旧密钥**并把旧钥推给新机器的盘
-8. 从 `dnsmasq/dhcp-hosts.conf` 删除 `mac,hostname` 这一行（dnsmasq 自监听文件变化，无需 HUP）
+8. hostname 非空时从 `dnsmasq/dhcp-hosts.conf` 删除 `mac,hostname` 这一行（dnsmasq 自监听文件变化，无需 HUP）
 
 `POST /workers/delete/batch` 同样联动解绑并清理凭据痕迹。
 
@@ -460,7 +481,7 @@ curl -s "$BASE_URL/workers/worker-01/disks/status" \
 
 | 参数 | 必填 | 说明 |
 |---|---:|---|
-| `worker_id` | 是 | 要删除的 Worker 编号 |
+| `worker_id` | 是 | 要删除的 Worker 编号（12 位小写 hex） |
 
 ### Query 参数
 
@@ -474,21 +495,21 @@ curl -s "$BASE_URL/workers/worker-01/disks/status" \
 只删 target，保留 `.img`：
 
 ```bash
-curl -s -X DELETE "$BASE_URL/workers/worker-01?delete_disk=false" \
+curl -s -X DELETE "$BASE_URL/workers/0a1b2c3d4e5f?delete_disk=false" \
   -H "Authorization: Bearer $TOKEN"
 ```
 
 连 `.img` 一起删：
 
 ```bash
-curl -s -X DELETE "$BASE_URL/workers/worker-01?delete_disk=true" \
+curl -s -X DELETE "$BASE_URL/workers/0a1b2c3d4e5f?delete_disk=true" \
   -H "Authorization: Bearer $TOKEN"
 ```
 
 忽略 Agent 上 target 已不存在的情况：
 
 ```bash
-curl -s -X DELETE "$BASE_URL/workers/worker-01?delete_disk=true&ignore_missing_target=true" \
+curl -s -X DELETE "$BASE_URL/workers/0a1b2c3d4e5f?delete_disk=true&ignore_missing_target=true" \
   -H "Authorization: Bearer $TOKEN"
 ```
 
@@ -496,7 +517,7 @@ curl -s -X DELETE "$BASE_URL/workers/worker-01?delete_disk=true&ignore_missing_t
 
 ```json
 {
-  "deleted": "worker-01",
+  "deleted": "0a1b2c3d4e5f",
   "delete_disk": false,
   "dnsmasq_removed": true
 }
@@ -527,7 +548,7 @@ curl -s -X POST "$BASE_URL/workers/delete/batch" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
-    "worker_ids": ["worker-01", "worker-02"],
+    "worker_ids": ["0a1b2c3d4e5f", "1a2b3c4d5e6f"],
     "delete_disk": false,
     "ignore_missing_target": true
   }'
@@ -538,10 +559,10 @@ curl -s -X POST "$BASE_URL/workers/delete/batch" \
 ```json
 {
   "succeeded": [
-    {"worker_id": "worker-01", "hostname": "worker-01"}
+    {"worker_id": "0a1b2c3d4e5f", "hostname": "worker-01"}
   ],
   "failed": [
-    {"worker_id": "worker-03", "error": "worker not found: worker-03"}
+    {"worker_id": "2a3b4c5d6e7f", "error": "worker not found: 2a3b4c5d6e7f"}
   ]
 }
 ```

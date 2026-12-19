@@ -1,12 +1,19 @@
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
-MENU_ITEMS = {"config", "shell", "reboot", "exit"}
+MENU_ITEM_OPTIONS = (
+    {"value": "config", "label": "config"},
+    {"value": "shell", "label": "shell"},
+    {"value": "reboot", "label": "reboot"},
+    {"value": "exit", "label": "exit"},
+)
+MENU_ITEMS = {item["value"] for item in MENU_ITEM_OPTIONS}
 
 
 class BootSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     menu_default: str | None = None
     menu_timeout: int | None = Field(default=None, ge=0)
 
@@ -22,9 +29,10 @@ class BootSpec(BaseModel):
 
 
 class CreateWorkerRequest(BaseModel):
-    """注册 Worker 身份。mac 可选：不传 = 纯空转 Worker（仅 hostname 绑定）；
-    传 = 校验设备在设备池中并直接绑定（一对一授权）。系统盘须另调 POST /workers/{id}/luns/disk。"""
-    worker_id: str
+    """注册 Worker 身份：worker_id 由控制面分配，客户端不得传入。
+    mac 可选：不传 = 纯空转 Worker；传 = 校验设备在设备池中并直接绑定（一对一授权）。
+    系统盘须另调 POST /workers/{id}/luns/disk。"""
+    model_config = ConfigDict(extra="forbid")
     mac: str | None = None
     hostname: str | None = None
     arch: str | None = None
@@ -32,11 +40,10 @@ class CreateWorkerRequest(BaseModel):
 
 
 class BatchCreateWorkersRequest(BaseModel):
-    """批量创建 Worker（逐项独立）：count 数量 + name_prefix 命名规则，
-    worker_id = name_prefix + 序号（从 01 起，位宽按 count 自适应）。
+    """批量创建 Worker（逐项独立）：count 数量，worker_id 由控制面逐项分配；
     macs 可选：提供时须与 count 等长，逐项校验设备池并直接绑定；不传 = 全部纯空转。"""
+    model_config = ConfigDict(extra="forbid")
     count: int = Field(..., ge=1, le=100, description="count (1-100)")
-    name_prefix: str = "worker-"
     arch: str | None = None
     macs: list[str] | None = None
     boot: BootSpec | None = None

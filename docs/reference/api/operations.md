@@ -27,6 +27,8 @@ title: "运维与验证"
 | `resource_id` | 否 | — | 按存储资源标识过滤 |
 | `actor` | 否 | — | 按操作主体过滤 |
 | `status` | 否 | — | 按操作状态过滤（如 `ok` / `pending` / `partial` / `failed` / `skipped`） |
+| `q` | 否 | — | 文本过滤（不区分大小写，匹配操作字段与附加载荷），先过滤再计 `limit` |
+| `category` | 否 | — | 分类过滤：`worker` / `agent` / `other`；按载荷 `worker_id` 优先于载荷 `agent` 或 `agent_id` 列，其余归 `other`；在 SQL 中先过滤再 `limit` / 游标分页 |
 | `order` | 否 | `asc` | `asc` 按写入顺序返回；`desc` 按新到旧返回最新一页，`next_cursor` 为该页最新条目的 `id`；向更早记录翻页时把该页最早条目的 `id` 作为 `before` |
 
 ### curl
@@ -77,7 +79,7 @@ curl -s "$BASE_URL/operations?op=platform.enroll&order=desc" \
       "ts": "2026-07-27T14:20:00+00:00",
       "op": "create_worker",
       "status": "started",
-      "worker_id": "worker-01",
+      "worker_id": "0a1b2c3d4e5f",
       "client": "172.18.0.1"
     },
     {
@@ -85,9 +87,9 @@ curl -s "$BASE_URL/operations?op=platform.enroll&order=desc" \
       "ts": "2026-07-27T14:20:01+00:00",
       "op": "agent.create_disk",
       "status": "ok",
-      "worker_id": "worker-01",
+      "worker_id": "0a1b2c3d4e5f",
       "agent": "a1b2c3d4e5f6",
-      "iqn": "iqn.2026-07.com.kurrent:worker-01.ubuntu.0d26b6f33a89"
+      "iqn": "iqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0d26b6f33a89"
     }
   ]
 }
@@ -97,7 +99,7 @@ curl -s "$BASE_URL/operations?op=platform.enroll&order=desc" \
 
 ## 典型测试顺序
 
-以下调用顺序覆盖从健康检查到建盘启动的主要端点（示例使用 `worker-01` 与设备 `00:0c:29:b9:8b:2d`）。
+以下调用顺序覆盖从健康检查到建盘启动的主要端点（示例使用 `0a1b2c3d4e5f` 与设备 `00:0c:29:b9:8b:2d`）。
 
 ### 查服务存活
 
@@ -155,17 +157,18 @@ curl -s -X POST "$BASE_URL/workers" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
-    "worker_id": "worker-01",
     "mac": "00:0c:29:b9:8b:2d"
   }'
 ```
 
+响应返回控制面分配的 `worker_id`；下文以 `0a1b2c3d4e5f` 为例。
+
 此时 Worker 已绑定设备，但还没有系统盘（`state=registered`，`disks` 为空数组，`readiness=partial`）。
 
-### 给 worker-01 创建系统盘（空白盘）
+### 给 0a1b2c3d4e5f 创建系统盘（空白盘）
 
 ```bash
-curl -s -X POST "$BASE_URL/workers/worker-01/luns/disk" \
+curl -s -X POST "$BASE_URL/workers/0a1b2c3d4e5f/luns/disk" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
@@ -183,7 +186,7 @@ curl -s -X POST "$BASE_URL/workers/worker-01/luns/disk" \
 
 ```bash
 # disk = 建盘响应中的 os_tag（12 位 hex 随机标识，精确引用具体盘）
-curl -s -X PUT "$BASE_URL/workers/worker-01/default-disk" \
+curl -s -X PUT "$BASE_URL/workers/0a1b2c3d4e5f/default-disk" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
@@ -196,21 +199,21 @@ curl -s -X PUT "$BASE_URL/workers/worker-01/default-disk" \
 ### 查询 Worker 台账
 
 ```bash
-curl -s "$BASE_URL/workers/worker-01" \
+curl -s "$BASE_URL/workers/0a1b2c3d4e5f" \
   -H "Authorization: Bearer $TOKEN"
 ```
 
 ### 查询实时状态
 
 ```bash
-curl -s "$BASE_URL/workers/worker-01/status" \
+curl -s "$BASE_URL/workers/0a1b2c3d4e5f/status" \
   -H "Authorization: Bearer $TOKEN"
 ```
 
 ### 删除 Worker，但保留空白盘文件
 
 ```bash
-curl -s -X DELETE "$BASE_URL/workers/worker-01?delete_disk=false" \
+curl -s -X DELETE "$BASE_URL/workers/0a1b2c3d4e5f?delete_disk=false" \
   -H "Authorization: Bearer $TOKEN"
 ```
 

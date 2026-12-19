@@ -75,9 +75,15 @@ img {
   border: 0;
 }
 
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--black);
+}
+
 /* ===== Scrollbar ===== */
 ::-webkit-scrollbar {
   width: 6px;
+  height: 6px;
 }
 
 ::-webkit-scrollbar-track {

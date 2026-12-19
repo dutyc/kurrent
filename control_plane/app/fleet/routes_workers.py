@@ -8,7 +8,7 @@ from typing import Any
 
 from fastapi import Depends, HTTPException, Query, Request
 
-from .client import AgentAPIError
+from .client import AgentAPIError, agent_error_detail
 from ..auth.auth import authenticate, authorize_request
 from ..core.config import settings
 from ..core.models import BatchCreateWorkersRequest, BatchDeleteWorkersRequest, CreateWorkerRequest, UpdateWorkerMacRequest
@@ -19,8 +19,9 @@ from ..storage import credentials as credentials_repo
 from ..storage.tx import tx
 from ..storage import devices as devices_repo
 from ..storage import workers as workers_repo
-from ..core.utils import canonical_hostname, canonical_id, canonical_mac, client_host, ensure_hostname_not_in_workers, worker_disks
+from ..core.utils import WORKER_ID_RE, canonical_hostname, canonical_id, canonical_mac, client_host, ensure_hostname_not_in_workers, gen_worker_id, worker_disks
 from .routes_devices import _bind_device, _boot_tag, _ensure_device_poolable, _unbind_worker_devices
+from .bind_rules import BindError
 from ..auth.principal import PrincipalRouter
 
 from .credentials import _credential_meta, _forget_worker_credentials, _push_credentials, fence_worker
@@ -33,6 +34,14 @@ router = PrincipalRouter(
     dependencies=[Depends(authenticate), Depends(authorize_request)],
     principal={"human", "automation"},
 )
+
+
+def _allocate_worker_id(workers: dict[str, Any]) -> str:
+    for _ in range(32):
+        worker_id = gen_worker_id()
+        if worker_id not in workers:
+            return worker_id
+    raise HTTPException(500, "failed to allocate a unique worker_id")
 
 
 @router.get("/workers")
@@ -175,19 +184,21 @@ def get_worker_disks_status(worker_id: str):
 
 @router.post("/workers", status_code=201)
 def create_worker(req: CreateWorkerRequest, request: Request):
-    """注册 Worker 身份：写入台账 + hostname 绑定。
+    """注册 Worker 身份：控制面分配 12 位 hex worker_id，写入台账 + hostname 绑定。
     mac 可选：不传 = 纯空转 Worker；传 = 校验设备在设备池中并直接绑定（一对一授权）。
     存储与身份分离：系统盘须另调 POST /workers/{worker_id}/luns/disk。"""
-    worker_id = canonical_id(req.worker_id)
-    hostname = canonical_hostname(req.hostname or worker_id)
+    raw_hostname = (req.hostname or "").strip()
+    hostname = canonical_hostname(raw_hostname) if raw_hostname else ""
+    if hostname and WORKER_ID_RE.match(hostname):
+        raise HTTPException(400, f"hostname must not be a worker_id: {hostname}")
     arch = req.arch or settings.default_arch
     mac = canonical_mac(req.mac) if req.mac else None
 
     with tx() as conn:
         workers = workers_repo.load(conn)
-        if worker_id in workers:
-            raise HTTPException(409, f"worker already exists: {worker_id}")
-        ensure_hostname_not_in_workers(workers, hostname)
+        worker_id = _allocate_worker_id(workers)
+        if hostname:
+            ensure_hostname_not_in_workers(workers, hostname)
         if mac:
             _ensure_device_poolable(mac)
             try:
@@ -220,46 +231,46 @@ def create_worker(req: CreateWorkerRequest, request: Request):
                    mac=None, client=client_ip)
 
         record("create_worker", "succeeded", worker_id=worker_id, client=client_ip)
-        return _enrich_worker(worker_id, worker_record)
+        created = workers_repo.get(worker_id, conn) or worker_record
+        return _enrich_worker(worker_id, created)
 
 
 @router.post("/workers/batch")
 def batch_create_workers(req: BatchCreateWorkersRequest, request: Request):
-    """批量创建 Worker（逐项独立，幂等重跑）：命名规则 + 数量生成 worker_id（worker-01…），
+    """批量创建 Worker（逐项独立）：每项 worker_id 由控制面分配，hostname 留空；
     macs 与 count 等长时逐项绑定（设备须在池中，不传 = 全部纯空转）。
-    已存在 → skipped；设备不可绑定 → failed 且该项不创建（可修正后重试）。"""
-    prefix = req.name_prefix.strip()
-    if not prefix:
-        raise HTTPException(400, "name_prefix must not be empty")
-    digits = max(2, len(str(req.count)))
-    canonical_id(f"{prefix}{1:0{digits}d}")  # 命名规则预校验：生成的 worker_id 必须合法
+    设备不可绑定 → failed 且该项不创建（可修正后重试）。"""
     if req.macs is not None and len(req.macs) != req.count:
         raise HTTPException(400, f"macs length {len(req.macs)} must equal count {req.count}")
 
     succeeded: list[dict[str, Any]] = []
-    skipped: list[dict[str, Any]] = []
     failed: list[dict[str, Any]] = []
     client_ip = client_host(request)
-    record("create_worker.batch", "started", count=req.count, prefix=prefix, client=client_ip)
+    record("create_worker.batch", "started", count=req.count, client=client_ip)
 
     with tx() as conn:
         workers = workers_repo.load(conn)
-        for i in range(1, req.count + 1):
-            worker_id = f"{prefix}{i:0{digits}d}"
-            hostname = worker_id
-            mac = canonical_mac(req.macs[i - 1]) if req.macs else None
+        for index in range(req.count):
+            worker_id = _allocate_worker_id(workers)
+            hostname = ""
+            raw_mac = req.macs[index] if req.macs else None
+            mac = None
+            device_before = None
             created = False
             try:
-                if worker_id in workers:
-                    skipped.append({"worker_id": worker_id, "reason": "already exists"})
-                    continue
-                ensure_hostname_not_in_workers(workers, hostname)
+                if raw_mac:
+                    try:
+                        mac = canonical_mac(raw_mac)
+                    except HTTPException as exc:
+                        raise BindError(400, str(exc.detail), code="invalid_mac",
+                                        params={"mac": raw_mac}) from exc
                 if mac:
+                    device_before = devices_repo.get(mac, conn)
                     _ensure_device_poolable(mac)
                     try:
                         dnsmasq.ensure_free(mac, hostname)
                     except ValueError as exc:
-                        raise HTTPException(409, str(exc)) from exc
+                        raise BindError(409, str(exc), code="dnsmasq_conflict") from exc
                 worker_record = {
                     "hostname": hostname,
                     "arch": req.arch or settings.default_arch,
@@ -280,22 +291,31 @@ def batch_create_workers(req: BatchCreateWorkersRequest, request: Request):
                 succeeded.append({"worker_id": worker_id, "hostname": hostname, "mac": mac})
             except Exception as exc:
                 detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
+                if device_before is not None:
+                    devices_repo.upsert(device_before, conn)
                 if created:
-                    # 绑定阶段失败：回滚该项台账（dnsmasq 由 _bind_device 内部尽力恢复），可修正后重试
+                    # 绑定阶段失败：回滚该项台账与设备状态（dnsmasq 由 _bind_device 内部尽力恢复），可修正后重试
                     workers.pop(worker_id, None)
                     workers_repo.delete(worker_id, conn)
                     record("create_worker.batch", "rollback", worker_id=worker_id,
                            error=str(detail), client=client_ip)
-                failed.append({
+                code = getattr(exc, "code", "") or "worker_create_failed"
+                params = getattr(exc, "params", None) or {}
+                item = {
+                    "index": index,
                     "worker_id": worker_id,
                     "hostname": hostname,
-                    "mac": mac,
+                    "mac": mac if mac is not None else raw_mac,
                     "error": str(detail),
-                })
+                    "code": code,
+                }
+                if params:
+                    item["params"] = params
+                failed.append(item)
 
-    record("create_worker.batch", "ok", created=len(succeeded), skipped=len(skipped),
-           failed=len(failed), prefix=prefix, client=client_ip)
-    return {"succeeded": succeeded, "skipped": skipped, "failed": failed}
+    record("create_worker.batch", "ok", created=len(succeeded),
+           failed=len(failed), client=client_ip)
+    return {"succeeded": succeeded, "failed": failed}
 
 
 @router.put("/workers/{worker_id}/mac")
@@ -313,7 +333,7 @@ def update_worker_mac(worker_id: str, req: UpdateWorkerMacRequest, request: Requ
             record_ = workers_repo.get(worker_id, conn)
             if not record_:
                 raise HTTPException(404, f"worker not found: {worker_id}")
-            hostname = record_["hostname"]
+            hostname = str(record_.get("hostname") or "")
             record("worker.mac.update", "started", worker_id=worker_id, client=client_ip)
 
             devs = devices_repo.load(conn)
@@ -348,13 +368,14 @@ def update_worker_mac(worker_id: str, req: UpdateWorkerMacRequest, request: Requ
                     old_released = old_mac
 
             # dnsmasq 是设备台账的派生投影：缺失补写、已有替换（hostname 不变，仅换 MAC）；
-            # 文件写失败 → 抛错回滚台账
-            try:
-                dnsmasq.set_binding(new_mac, hostname, _boot_tag(new_dev.get("boot_firmware")))
-            except ValueError as exc:
-                raise HTTPException(409, str(exc)) from exc
-            except Exception as exc:
-                raise HTTPException(500, f"dnsmasq binding failed: {exc}") from exc
+            # 空 hostname 不产生 dnsmasq 绑定；文件写失败 → 抛错回滚台账
+            if hostname:
+                try:
+                    dnsmasq.set_binding(new_mac, hostname, _boot_tag(new_dev.get("boot_firmware")))
+                except ValueError as exc:
+                    raise HTTPException(409, str(exc)) from exc
+                except Exception as exc:
+                    raise HTTPException(500, f"dnsmasq binding failed: {exc}") from exc
 
             record("worker.mac.update", "ok", worker_id=worker_id, hostname=hostname,
                    old_mac=old_mac, new_mac=new_mac, changed=changed, client=client_ip)
@@ -414,7 +435,7 @@ def delete_worker(
             for mac in unbound:
                 devices_repo.upsert(devs["devices"][mac], conn)
 
-            hostname = record_["hostname"]
+            hostname = str(record_.get("hostname") or "")
             # 先清凭据（含 audit 留痕）再删 worker：删行会触发凭据表 CASCADE
             _forget_worker_credentials(worker_id)
             workers_repo.delete(worker_id, conn)
@@ -424,14 +445,14 @@ def delete_worker(
             record("device.unbind", "ok", mac=mac, worker_id=worker_id,
                    reason="worker.delete", client=client_ip)
 
-        removed = dnsmasq.remove_hostname(hostname)
+        removed = dnsmasq.remove_hostname(hostname) if hostname else False
         record("dnsmasq.hosts.delete", "ok", worker_id=worker_id, hostname=hostname, removed=removed)
 
         record("delete_worker", "succeeded", worker_id=worker_id, client=client_ip)
         return {"deleted": worker_id, "delete_disk": delete_disk, "dnsmasq_removed": removed}
     except AgentAPIError as exc:
         record("delete_worker", "failed", worker_id=worker_id, client=client_ip, error=exc.detail)
-        raise HTTPException(exc.status_code, {"agent": exc.agent_id, "error": exc.detail}) from exc
+        raise HTTPException(exc.status_code, agent_error_detail(exc)) from exc
     except HTTPException:
         raise
     except Exception as exc:
@@ -474,7 +495,7 @@ def batch_delete_workers(req: BatchDeleteWorkersRequest, request: Request):
                 _delete_target(disk, delete_file=req.delete_disk, ignore_missing=req.ignore_missing_target)
                 record("agent.delete_disk", "ok", worker_id=worker_id,
                        agent=disk["agent"], iqn=disk["iqn"], delete_file=req.delete_disk)
-            pending.append({"worker_id": worker_id, "hostname": record_["hostname"]})
+            pending.append({"worker_id": worker_id, "hostname": str(record_.get("hostname") or "")})
         except Exception as exc:
             detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
             if isinstance(detail, dict):
@@ -501,7 +522,8 @@ def batch_delete_workers(req: BatchDeleteWorkersRequest, request: Request):
                 for mac in unbound:
                     record("device.unbind", "ok", mac=mac, worker_id=worker_id,
                            reason="worker.delete", client=client_ip)
-            removed_hostnames.append(item["hostname"])
+            if item["hostname"]:
+                removed_hostnames.append(item["hostname"])
             record("delete_worker", "succeeded", worker_id=worker_id, client=client_ip)
             succeeded.append({"worker_id": worker_id, "hostname": item["hostname"]})
         except Exception as exc:

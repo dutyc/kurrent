@@ -8,12 +8,20 @@ export function normalizeNvmeofView(data) {
     backend: data?.backend || '',
     capabilities: data?.capabilities || {},
     node: data?.node || {},
+    permissions: { can_write: data?.permissions?.can_write === true },
     sessions: Array.isArray(data?.sessions) ? data.sessions : [],
     resources: {},
     counts: {},
   }
   for (const kind of KINDS) {
-    const items = Array.isArray(resources[kind]) ? [...resources[kind]] : []
+    const items = Array.isArray(resources[kind])
+      ? resources[kind].map((item) => ({
+        ...item,
+        allowed_actions: Array.isArray(item?.allowed_actions) ? item.allowed_actions : [],
+        blocked_actions: item?.blocked_actions && typeof item.blocked_actions === 'object'
+          ? item.blocked_actions : {},
+      }))
+      : []
     items.sort((a, b) => String(a.id || '').localeCompare(String(b.id || '')))
     out.resources[kind] = items
     out.counts[kind] = items.length
@@ -34,47 +42,12 @@ export function ownerWorker(owner) {
   return value.startsWith('system:') ? value.slice('system:'.length) : ''
 }
 
-export function isProtectedPort(resource) {
-  return Boolean(resource?.protected || (resource?.kind === 'port' && resource?.owner === 'system'))
+export function canAction(resource, action) {
+  return Array.isArray(resource?.allowed_actions) && resource.allowed_actions.includes(action)
 }
 
-// 每个资源的可用动作；写权限 + 归属 + 节点可达共同决定。
-export function resourceActions(resource, { canWrite = false, reachable = true } = {}) {
-  const kind = ownerKind(resource?.owner)
-  const foreign = Boolean(resource?.foreign) || kind === 'foreign'
-  const system = kind === 'system'
-  const operator = kind === 'operator' && !foreign
-  const writable = canWrite && reachable
-  return {
-    edit: writable && operator && !resource?.deleted,
-    remove: writable && operator && !resource?.deleted && !isProtectedPort(resource),
-    adopt: writable && foreign && !resource?.deleted,
-    discard: writable && foreign && !resource?.deleted && !isProtectedPort(resource),
-    kick: writable && Boolean(resource?.kind === 'subsystem') && !resource?.deleted,
-    setCredential: writable && operator && !resource?.deleted && resource?.kind === 'host' &&
-      (resource?.credential_source || resource?.spec?.credential_source || 'local') === 'local',
-    recover: reachable && system,
-    readOnlyNote: system ? 'system' : foreign ? 'foreign' : '',
-  }
-}
-
-
-export function adoptReady(view, resource) {
-  const kind = resource?.kind
-  if (kind !== 'namespace' && kind !== 'grant' && kind !== 'port_link') return true
-  const activeOperator = (list, id) => (view?.resources?.[list] || [])
-    .some((r) => r.id === id && !r.deleted && ownerKind(r.owner) === 'operator')
-  const spec = resource?.spec || {}
-  if (kind === 'namespace') {
-    return activeOperator('subsystems', spec.nqn) && activeOperator('volumes', spec.volume)
-  }
-  if (kind === 'grant') {
-    return activeOperator('subsystems', spec.nqn) && activeOperator('hosts', spec.hostnqn)
-  }
-  if (!activeOperator('subsystems', spec.nqn)) return false
-  const port = (view?.resources?.ports || []).find((r) => r.id === spec.port_id)
-  if (!port || port.deleted) return false
-  return isProtectedPort(port) || ownerKind(port.owner) === 'operator'
+export function blockedReason(resource, action) {
+  return resource?.blocked_actions?.[action] || ''
 }
 
 export function namespaceList(view, nqn) {

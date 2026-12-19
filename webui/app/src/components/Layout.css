@@ -156,7 +156,12 @@
 .main {
   flex: 1;
   min-width: 0;
-  padding: 40px 32px 80px;
+  padding: 32px 32px 72px;
+}
+
+.main > div {
+  max-width: 1480px;
+  margin: 0 auto;
 }
 
 /* ===== Collapsed：桌面端手动收起为纯图标条 ===== */

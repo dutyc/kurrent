@@ -57,6 +57,16 @@ def auth_headers():
     return {"Authorization": f"Bearer {TEST_TOKEN}"}
 
 
+@pytest.fixture()
+def create_worker(client, auth_headers):
+    """创建 Worker 并从响应返回台账（worker_id 由控制面分配）。"""
+    def _create(**payload):
+        res = client.post("/workers", json=payload, headers=auth_headers)
+        assert res.status_code == 201, res.text
+        return res.json()
+    return _create
+
+
 def _tpm2b(payload: bytes) -> bytes:
     return len(payload).to_bytes(2, "big") + payload
 

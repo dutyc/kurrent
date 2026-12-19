@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import './Modal.css'
 import { useI18n } from '../i18n'
 
@@ -5,9 +6,23 @@ import { useI18n } from '../i18n'
 // 与 ConfirmAction 弹窗同构（overlay + box + 边框阴影），用于表单类交互
 export default function Modal({ title, onClose, children, footer, width }) {
   const { t } = useI18n()
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-box" style={width ? { width } : undefined} onClick={(e) => e.stopPropagation()}>
+      <div
+        className="modal-box"
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        style={width ? { width } : undefined}
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="modal-header">
           <span className="modal-title">{title}</span>
           <button type="button" className="modal-close" onClick={onClose} aria-label={t('common.close')}>

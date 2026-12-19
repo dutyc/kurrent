@@ -264,14 +264,16 @@ api /masters | jq '.agents[] | {agent, masters: [.masters[] | {name, gpt}]}'
 WebUI Devices page, or:
 
 ```bash
-api /workers -X POST -H 'Content-Type: application/json' \
-  -d '{"worker_id":"worker-01","hostname":"worker-01","mac":"00:0c:29:b9:8b:2d"}'
+WORKER_ID=$(api /workers -X POST -H 'Content-Type: application/json' \
+  -d '{"hostname":"worker-01","mac":"00:0c:29:b9:8b:2d"}' | jq -r '.worker_id')
 ```
+
+`worker_id` is allocated by the control plane (12 lowercase hex); use the returned ID in subsequent requests.
 
 ### 4.3 Create a system disk
 
 ```bash
-api /workers/worker-01/luns/disk -X POST -H 'Content-Type: application/json' \
+api "/workers/$WORKER_ID/luns/disk" -X POST -H 'Content-Type: application/json' \
   -d '{"type":"master","os":"ubuntu","os_version":"24.04","name":"_tpl_ubuntu2404.img"}'
 ```
 
@@ -282,7 +284,7 @@ Placement is decided by the control plane; the response carries the `os_tag` and
 The first disk already becomes the default; pick another only when a Worker has multiple disks:
 
 ```bash
-api /workers/worker-01/default-disk -X PUT -H 'Content-Type: application/json' \
+api "/workers/$WORKER_ID/default-disk" -X PUT -H 'Content-Type: application/json' \
   -d '{"disk":"<os_tag>"}'
 ```
 

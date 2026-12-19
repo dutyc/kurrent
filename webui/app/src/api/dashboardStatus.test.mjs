@@ -90,6 +90,29 @@ test('部署注册窗口模型：开启给剩余分钟，关闭保留上次时�
   assert.deepEqual(never, { open: false, ttl: null, admitted: 0, max: null })
 })
 
+test('注册窗口 closes_at 按本地时间实时换算，避免 304 快照倒计时冻结', () => {
+  const win = {
+    open: true,
+    closes_at: '2026-12-20T00:10:00+00:00',
+    remaining_seconds: 600,
+    admitted: 1,
+    max_devices: 3,
+    ttl_minutes: 10,
+  }
+  assert.deepEqual(
+    windowModel(win, Date.parse('2026-12-20T00:05:30+00:00')),
+    { open: true, minutes: 5, admitted: 1, max: 3 }
+  )
+  assert.deepEqual(
+    windowModel(win, Date.parse('2026-12-20T00:09:01+00:00')),
+    { open: true, minutes: 1, admitted: 1, max: 3 }
+  )
+  assert.deepEqual(
+    windowModel(win, Date.parse('2026-12-20T00:10:01+00:00')),
+    { open: false, ttl: 10, admitted: 1, max: 3 }
+  )
+})
+
 test('引导链条摘要：检查数、未通过数与固件能力', () => {
   assert.equal(chainSummary(null), null)
 

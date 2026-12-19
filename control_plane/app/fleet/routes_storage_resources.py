@@ -7,13 +7,14 @@
 
 from typing import Literal
 
-from fastapi import Depends, Query
+from fastapi import Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..auth.auth import authenticate, authorize_request
 from ..auth.principal import PrincipalRouter
 from ..storage import operations as operations_store
 from . import storage_resources as svc
+from .credentials import _generate_dhhc1
 
 router = PrincipalRouter(
     dependencies=[Depends(authenticate), Depends(authorize_request)],
@@ -52,7 +53,8 @@ class NamespaceReq(BaseModel):
 class HostReq(BaseModel):
     model_config = ConfigDict(extra="forbid")
     hostnqn: str
-    secret: str = Field(min_length=1)
+    secret: str = ""
+    generate_secret: bool = False
     credential_source: str = "local"
 
 
@@ -78,8 +80,10 @@ def _run(fn):
 
 
 @router.get("/{agent_id}/nvmeof")
-def get_nvmeof(agent_id: str):
-    return _run(lambda: svc.topology_view(agent_id))
+def get_nvmeof(agent_id: str, request: Request):
+    identity = getattr(request.state, "identity", None)
+    can_write = bool(identity and identity.is_admin)
+    return _run(lambda: svc.topology_view(agent_id, can_write=can_write))
 
 
 @router.post("/{agent_id}/nvmeof/retry")
@@ -164,8 +168,17 @@ def delete_namespace(agent_id: str, nqn: str, nsid: int):
 
 @router.post("/{agent_id}/nvmeof/hosts", status_code=201)
 def create_host(agent_id: str, req: HostReq):
+    if req.secret and req.generate_secret:
+        raise HTTPException(400, "secret and generate_secret are mutually exclusive")
+    if req.generate_secret and req.credential_source != "local":
+        raise HTTPException(400, "generate_secret requires credential_source=local")
+    secret = req.secret
+    if req.generate_secret:
+        secret = _generate_dhhc1()
+    if req.credential_source == "local" and not secret:
+        raise HTTPException(400, "secret or generate_secret is required for local hosts")
     return _run(lambda: svc.create_resource(agent_id, "host", {
-        "hostnqn": req.hostnqn, "secret": req.secret,
+        "hostnqn": req.hostnqn, "secret": secret,
         "credential_source": req.credential_source,
     }))
 
@@ -173,6 +186,11 @@ def create_host(agent_id: str, req: HostReq):
 @router.put("/{agent_id}/nvmeof/hosts/{hostnqn}/credential")
 def set_host_credential(agent_id: str, hostnqn: str, req: SecretReq):
     return _run(lambda: svc.update_host_credential(agent_id, hostnqn, req.secret))
+
+
+@router.post("/{agent_id}/nvmeof/hosts/{hostnqn}/credential/generate")
+def generate_host_credential(agent_id: str, hostnqn: str):
+    return _run(lambda: svc.generate_host_credential(agent_id, hostnqn))
 
 
 @router.delete("/{agent_id}/nvmeof/hosts/{hostnqn}")

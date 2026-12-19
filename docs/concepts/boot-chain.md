@@ -40,10 +40,10 @@
 
 ```ipxe
 #!ipxe
-# boot vars for worker-01
-set disk-nqn nqn.2026-07.com.kurrent:worker-01.ubuntu.0d26b6f33a89
+# boot vars for 0a1b2c3d4e5f
+set disk-nqn nqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0d26b6f33a89
 set storager-ip 192.168.80.3
-set hostnqn nqn.2026-07.com.kurrent:host.worker-01
+set hostnqn nqn.2026-07.com.kurrent:host.0a1b2c3d4e5f
 set nbft-secret DHHC-1:01:<base64>
 set nbft-tls-psk <64 hex>
 set nbft-tls-port 4421

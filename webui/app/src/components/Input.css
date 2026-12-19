@@ -5,11 +5,11 @@
 }
 
 .field-label {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
-  color: var(--gray-500);
+  color: var(--gray-600);
   text-transform: uppercase;
-  letter-spacing: 1px;
+  letter-spacing: 0.6px;
 }
 
 .field-required {

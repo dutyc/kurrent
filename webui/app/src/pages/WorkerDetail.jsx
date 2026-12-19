@@ -6,6 +6,7 @@ import {
   getWorkerDiskStatus,
   deleteWorker,
   getWorkerBootDiagnostic,
+  getBootAssets,
   createWorkerDisk,
   deleteWorkerDisk,
   setWorkerDefaultBoot,
@@ -13,11 +14,11 @@ import {
   getMasters,
   updateWorkerMac,
   getWorkerCredential,
-  setWorkerCredential,
+  generateWorkerCredential,
   revokeWorkerCredential,
-  generateDHHC1,
 } from '../api/client'
 import { deriveEncryptionPosture } from '../api/posture'
+import { bootVarsScript, menuOptionsFromAssets } from '../api/bootVars'
 import { useI18n } from '../i18n'
 import Button from '../components/Button'
 import Card from '../components/Card'
@@ -29,6 +30,9 @@ import EmptyState from '../components/EmptyState'
 import Modal from '../components/Modal'
 import Input from '../components/Input'
 import Select from '../components/Select'
+import ErrorBanner from '../components/ErrorBanner'
+import Toast, { ToastStack } from '../components/Toast'
+import { statusLabel } from '../statusLabels'
 import './WorkerDetail.css'
 
 // 母盘文件大小格式化（与 Agent 详情页 LUN 列表同款）
@@ -43,10 +47,11 @@ function formatSize(bytes) {
 
 function InfoRow({ label, value, mono = false }) {
   if (value === undefined || value === null) return null
+  const display = value === '' ? '—' : String(value)
   return (
     <div className="info-row">
       <span className="info-label">{label}</span>
-      <span className={`info-value${mono ? ' info-mono' : ''}`}>{String(value)}</span>
+      <span className={`info-value${mono ? ' info-mono' : ''}`}>{display}</span>
     </div>
   )
 }
@@ -62,6 +67,7 @@ export default function WorkerDetail() {
   const [worker, setWorker] = useState(null)
   const [status, setStatus] = useState(null)
   const [bootVarsCode, setBootVarsCode] = useState('')
+  const [menuOptions, setMenuOptions] = useState([])
   // 引导变量 JSON 投影（加密姿态的唯一判据，见 api/posture.js）；null = 未取回
   const [bootVarsJson, setBootVarsJson] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -89,6 +95,8 @@ export default function WorkerDetail() {
   const [credError, setCredError] = useState(null)
   // 分类页（与 Agent 详情页一致）：identity / disks / boot / cd / credential / status
   const [activeTab, setActiveTab] = useState('identity')
+  const [actionToast, setActionToast] = useState(null)
+  const [nonce, setNonce] = useState(0)
   // 系统盘 Tab：建盘弹窗开关 + 展开中的盘（os_tag 唯一键）
   const [diskModalOpen, setDiskModalOpen] = useState(false)
   const [expandedDisk, setExpandedDisk] = useState(null)
@@ -96,9 +104,6 @@ export default function WorkerDetail() {
   const [diskStatus, setDiskStatus] = useState(null)
   const [diskStatusLoading, setDiskStatusLoading] = useState(false)
 
-  // menu.ipxe 可手工选择的导航项（与后端 MENU_ITEMS 一致）：boot-os 由默认盘配置推导，
-  // 不在此可选，这里仅保留非 OS 导航值
-  const MENU_OPTIONS = ['config', 'shell', 'reboot', 'exit'].map((v) => ({ value: v, label: v }))
   const CLEAR_OPTION = { value: '__clear__', label: t('workerDetail.clear') }
 
   const DISK_TYPE_OPTIONS = [
@@ -139,49 +144,32 @@ export default function WorkerDetail() {
     return map
   })()
 
-  const buildBootVarsCode = (bv, worker) => {
-    if (bv && typeof bv.ipxe === 'string') return bv.ipxe
-    if (bv && Object.keys(bv).length > 0) {
-      const lines = ['#!ipxe', `# boot vars for ${(worker && worker.hostname) || id}`]
-      if (bv.disk_nqn) lines.push(`set disk-nqn ${bv.disk_nqn}`)
-      if (bv.base_iqn) lines.push(`set base-iqn ${bv.base_iqn}`)
-      if (bv.storager_ip) lines.push(`set storager-ip ${bv.storager_ip}`)
-      if (bv.iscsi_sep) lines.push(`set iscsi-sep ${bv.iscsi_sep}`)
-      if (bv.nbft_secret) lines.push(`set nbft-secret ${bv.nbft_secret}`)
-      if (bv.nbft_tls_psk) lines.push(`set nbft-tls-psk ${bv.nbft_tls_psk}`)
-      if (bv.nbft_tls_port) lines.push(`set nbft-tls-port ${bv.nbft_tls_port}`)
-      if (bv.hostnqn) lines.push(`set hostnqn ${bv.hostnqn}`)
-      if (bv.os) lines.push(`set os ${bv.os}`)
-      if (bv.os_version) lines.push(`set os-version ${bv.os_version}`)
-      if (bv.menu_default) lines.push(`set menu-default ${bv.menu_default}`)
-      if (bv.menu_timeout !== undefined) lines.push(`set menu-timeout ${bv.menu_timeout}`)
-      return lines.join('\n')
-    }
-    return '#!ipxe\n# no per-worker boot vars found'
-  }
-
   useEffect(() => {
     let cancelled = false
     setLoading(true)
     setError(null)
     setWorker(null)
     setStatus(null)
+    setStatusLoading(false)
     setCred(null)
     setBootVarsJson(null)
     setBootVarsCode('')
     setDiskStatus(null)
+    setDiskStatusLoading(false)
     async function load() {
       try {
-        const [w, s, bv, cred] = await Promise.all([
+        const [w, s, bv, cred, assets] = await Promise.all([
           getWorker(id),
           getWorkerStatus(id).catch(() => null),
           getWorkerBootDiagnostic(id).catch(() => null),
           getWorkerCredential(id).catch(() => null),
+          getBootAssets().catch(() => null),
         ])
         if (cancelled) return
         setWorker(w)
         setStatus(s)
         setCred(cred)
+        setMenuOptions(menuOptionsFromAssets(assets))
         setError(null)
         setBootForm({
           disk: w.default_disk || '',
@@ -189,7 +177,7 @@ export default function WorkerDetail() {
           menu_timeout: w.boot?.menu_timeout ?? w.boot?.['menu-timeout'] ?? '',
           clear_timeout: false,
         })
-        setBootVarsCode(buildBootVarsCode(bv, w))
+        setBootVarsCode(bootVarsScript(bv))
         setBootVarsJson(bv)
       } catch (e) {
         if (!cancelled) setError(e.message)
@@ -199,7 +187,7 @@ export default function WorkerDetail() {
     }
     load()
     return () => { cancelled = true }
-  }, [id])
+  }, [id, nonce])
 
   useEffect(() => {
     let cancelled = false
@@ -230,25 +218,28 @@ export default function WorkerDetail() {
   }, [id])
 
   const refreshStatus = async () => {
+    const targetId = idRef.current
     setStatusLoading(true)
     try {
-      const s = await getWorkerStatus(id)
-      setStatus(s)
+      const s = await getWorkerStatus(targetId)
+      if (idRef.current === targetId) setStatus(s)
     } catch {
       // ignore
     } finally {
-      setStatusLoading(false)
+      if (idRef.current === targetId) setStatusLoading(false)
     }
   }
 
   const refreshDiskStatus = async () => {
+    const targetId = idRef.current
     setDiskStatusLoading(true)
     try {
-      setDiskStatus(await getWorkerDiskStatus(id))
+      const s = await getWorkerDiskStatus(targetId)
+      if (idRef.current === targetId) setDiskStatus(s)
     } catch {
-      setDiskStatus(null)
+      if (idRef.current === targetId) setDiskStatus(null)
     } finally {
-      setDiskStatusLoading(false)
+      if (idRef.current === targetId) setDiskStatusLoading(false)
     }
   }
 
@@ -269,7 +260,7 @@ export default function WorkerDetail() {
       await deleteWorker(id, extra.delete_disk, extra.ignore_missing)
       navigate('/workers')
     } catch (e) {
-      alert(e.message)
+      setActionToast({ tone: 'error', message: e.message })
     }
   }
 
@@ -292,7 +283,7 @@ export default function WorkerDetail() {
       menu_timeout: w.boot?.menu_timeout ?? w.boot?.['menu-timeout'] ?? '',
       clear_timeout: false,
     })
-    setBootVarsCode(buildBootVarsCode(bv, w))
+    setBootVarsCode(bootVarsScript(bv))
     setBootVarsJson(bv)
   }
 
@@ -302,7 +293,7 @@ export default function WorkerDetail() {
       await deleteWorkerDisk(id, osTag, extra.delete_file, extra.ignore_missing)
       await reloadWorkerAndBoot()
     } catch (e) {
-      alert(e.message)
+      setActionToast({ tone: 'error', message: e.message })
     } finally {
       setDeletingDisk(null)
     }
@@ -375,12 +366,12 @@ export default function WorkerDetail() {
     }
   }
 
-  // 凭据设置：密钥在浏览器就地生成（明文只随本次请求发出，不落浏览器存储）
+  // 凭据生成：由控制面生成并写入密钥库，浏览器与响应都不接触明文
   const handleSetCredential = async () => {
     setCredBusy(true)
     setCredError(null)
     try {
-      await setWorkerCredential(id, generateDHHC1())
+      await generateWorkerCredential(id)
     } catch (err) {
       setCredError(err.message)
       setCredBusy(false)
@@ -448,8 +439,22 @@ export default function WorkerDetail() {
     )
   }
 
-  if (loading) return <p className="page-loading">{t('common.loading')}</p>
-  if (error) return <p className="page-error">{error}</p>
+  if (loading) return (
+    <div>
+      <div className="detail-nav">
+        <Link to="/workers" className="back-link">{t('workerDetail.back')}</Link>
+      </div>
+      <p className="page-loading">{t('common.loading')}</p>
+    </div>
+  )
+  if (error) return (
+    <div>
+      <div className="detail-nav">
+        <Link to="/workers" className="back-link">{t('workerDetail.back')}</Link>
+      </div>
+      <ErrorBanner message={error} onRetry={() => setNonce((n) => n + 1)} />
+    </div>
+  )
   if (!worker) return <EmptyState message={t('workerDetail.notFoundMsg')} />
 
   const { disks = [], cd, mac } = worker
@@ -484,34 +489,54 @@ export default function WorkerDetail() {
           <h2 className="page-title" style={{ marginBottom: 0 }}>
             {worker.worker_id}
           </h2>
-          <Badge>{worker.state || 'unknown'}</Badge>
+          <Badge>{statusLabel(t, worker.state || 'unknown')}</Badge>
         </div>
-        <ConfirmAction
-          trigger={<Button variant="danger">{t('workerDetail.delete')}</Button>}
-          message={t('workerDetail.deleteConfirm', { id })}
-          onConfirm={handleDelete}
-          extraFields={[
-            { name: 'delete_disk', label: t('workerDetail.deleteDisk') },
-            { name: 'ignore_missing', label: t('workerDetail.ignoreMissing') },
-          ]}
-        />
+        <div className="detail-header-actions">
+          <Button
+            variant="secondary"
+            onClick={() => {
+              setActiveTab('disks')
+              setDiskModalOpen(true)
+            }}
+          >
+            {t('workerDetail.createDisk')}
+          </Button>
+          <ConfirmAction
+            trigger={<Button variant="danger">{t('workerDetail.delete')}</Button>}
+            message={t('workerDetail.deleteConfirm', { id })}
+            onConfirm={handleDelete}
+            extraFields={[
+              { name: 'delete_disk', label: t('workerDetail.deleteDisk') },
+              { name: 'ignore_missing', label: t('workerDetail.ignoreMissing') },
+            ]}
+          />
+        </div>
       </div>
 
       {/* 分类 Tab：基本信息 / 系统盘 / 启动配置 / 光驱 / NVMe-oF 凭据（有 NVMe-oF 盘才出现）/ 实时状态 */}
-      <div className="agent-tabs">
+      <div className="agent-tabs" role="tablist" aria-label={worker.worker_id}>
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'identity'}
           className={`agent-tab${activeTab === 'identity' ? ' active' : ''}`}
           onClick={() => setActiveTab('identity')}
         >
           {t('workerDetail.tabIdentity')}
         </button>
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'disks'}
           className={`agent-tab${activeTab === 'disks' ? ' active' : ''}`}
           onClick={() => setActiveTab('disks')}
         >
           {t('workerDetail.tabDisks')}
         </button>
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'boot'}
           className={`agent-tab${activeTab === 'boot' ? ' active' : ''}`}
           onClick={() => setActiveTab('boot')}
         >
@@ -519,6 +544,9 @@ export default function WorkerDetail() {
         </button>
         {cd && (
           <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'cd'}
             className={`agent-tab${activeTab === 'cd' ? ' active' : ''}`}
             onClick={() => setActiveTab('cd')}
           >
@@ -527,6 +555,9 @@ export default function WorkerDetail() {
         )}
         {hasNvmeof && (
           <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'credential'}
             className={`agent-tab${activeTab === 'credential' ? ' active' : ''}`}
             onClick={() => setActiveTab('credential')}
           >
@@ -534,6 +565,9 @@ export default function WorkerDetail() {
           </button>
         )}
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'status'}
           className={`agent-tab${activeTab === 'status' ? ' active' : ''}`}
           onClick={() => setActiveTab('status')}
         >
@@ -585,7 +619,7 @@ export default function WorkerDetail() {
           value={disks.map(diskLabel).join(', ') || t('workerDetail.noDisk')}
         />
         <InfoRow label={t('workerDetail.arch')} value={worker.arch} />
-        <InfoRow label={t('workerDetail.state')} value={worker.state} />
+        <InfoRow label={t('workerDetail.state')} value={statusLabel(t, worker.state || 'unknown')} />
       </Card>
         </>
       )}
@@ -961,7 +995,7 @@ export default function WorkerDetail() {
             name="boot_menu_default"
             value={bootForm.menu_default}
             onChange={(e) => { setBootForm((prev) => ({ ...prev, menu_default: e.target.value })) }}
-            options={[CLEAR_OPTION, ...MENU_OPTIONS]}
+            options={[CLEAR_OPTION, ...menuOptions]}
           />
           <Input
             label={t('workerDetail.menuTimeout')}
@@ -989,7 +1023,9 @@ export default function WorkerDetail() {
 
       {/* Boot Vars */}
       <Divider>{t('workerDetail.bootVars')}</Divider>
-      <CodeBlock code={bootVarsCode} language="ipxe" />
+      {bootVarsCode
+        ? <CodeBlock code={bootVarsCode} language="ipxe" />
+        : <p className="page-muted">{t('workerDetail.bootVarsUnavailable')}</p>}
         </>
       )}
 
@@ -1043,6 +1079,11 @@ export default function WorkerDetail() {
       </div>
         </>
       )}
+      <ToastStack>
+        {actionToast && (
+          <Toast tone={actionToast.tone} message={actionToast.message} onClose={() => setActionToast(null)} />
+        )}
+      </ToastStack>
     </div>
   )
 }

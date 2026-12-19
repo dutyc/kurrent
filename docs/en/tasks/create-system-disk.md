@@ -27,7 +27,7 @@ A system disk is created by cloning a master image. The master image is built on
 1. Create the system disk on the WebUI Worker detail page, or call the create endpoint:
 
    ```bash
-   curl -s -X POST "$BASE_URL/workers/worker-01/luns/disk" \
+   curl -s -X POST "$BASE_URL/workers/0a1b2c3d4e5f/luns/disk" \
      -H "Authorization: Bearer $TOKEN" \
      -H "Content-Type: application/json" \
      -d '{

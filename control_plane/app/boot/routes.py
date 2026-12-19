@@ -696,8 +696,8 @@ def _find_worker_for_boot(mac: str | None, hostname: str | None) -> tuple[str, d
 
 
 def _find_worker_by_hostname(workers: dict[str, Any], hostname: str) -> tuple[str, dict[str, Any]] | None:
-    if hostname in workers:
-        return hostname, workers[hostname]
+    if not hostname:
+        return None
     for worker_id, record_ in workers.items():
         if record_.get("hostname") == hostname:
             return worker_id, record_

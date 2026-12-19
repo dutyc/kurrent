@@ -8,10 +8,11 @@ from urllib.parse import urlparse
 
 from fastapi import Depends, HTTPException, Query, Request
 
-from .client import AgentAPIError, AgentClient, AgentConfig
+from .client import AgentAPIError, AgentClient, AgentConfig, agent_error_detail
 from ..auth.auth import authenticate, authorize_request
 from ..core.models import CreateAgentRequest, CreateCdLunRequest, CreateDiskLunRequest, MasterTagRequest, ProbeAgentRequest, UpdateAgentRequest
 from .registry import registry as agents
+from . import lun_ownership
 from ..core.ops import record
 from ..storage.tx import tx
 from ..storage import masters as master_tags
@@ -152,6 +153,9 @@ def probe_agent(req: ProbeAgentRequest, request: Request):
     client = AgentClient(probe_cfg, agents.timeout, pin_identity=bool(agent_id))
     try:
         client.healthz()
+    except AgentAPIError as exc:
+        record("agent.probe", "failed", agent=base_url, client=client_host(request), error=exc.detail)
+        raise HTTPException(502, agent_error_detail(exc, agent=base_url)) from exc
     except Exception as exc:
         record("agent.probe", "failed", agent=base_url, client=client_host(request), error=str(exc))
         raise HTTPException(502, f"agent unreachable: {exc}") from exc
@@ -159,11 +163,12 @@ def probe_agent(req: ProbeAgentRequest, request: Request):
         caps = client.capabilities()
     except AgentAPIError as exc:
         record("agent.probe", "failed", agent=base_url, client=client_host(request), error=exc.detail)
-        raise HTTPException(502, {"agent": base_url, "error": exc.detail}) from exc
+        raise HTTPException(502, agent_error_detail(exc, agent=base_url)) from exc
     if not isinstance(caps, dict):
         detail = "agent capabilities response must be a JSON object"
+        exc = AgentAPIError(base_url, 502, detail, code="agent_invalid_response")
         record("agent.probe", "failed", agent=base_url, client=client_host(request), error=detail)
-        raise HTTPException(502, {"agent": base_url, "error": detail})
+        raise HTTPException(502, agent_error_detail(exc, agent=base_url))
 
     backend = str(caps.get("backend", "stgt")).lower()
     record("agent.probe", "ok", agent=base_url, client=client_host(request), backend=backend)
@@ -182,6 +187,13 @@ def probe_agent(req: ProbeAgentRequest, request: Request):
     }
 
 
+@router.get("/agents/{agent_id}/luns/ownership")
+def get_agent_lun_ownership(agent_id: str):
+    """Agent 上 LUN 的 Worker 归属：从 Worker 台账投影绑定别名与母盘引用。"""
+    _agent_or_404(agent_id)
+    return lun_ownership.build_ownership(agent_id, workers_repo.load())
+
+
 @router.get("/agents/{agent_id}/luns")
 def list_agent_luns(agent_id: str, request: Request):
     """列出指定 Agent 上的全部 iSCSI target/LUN。"""
@@ -190,7 +202,7 @@ def list_agent_luns(agent_id: str, request: Request):
         result = client.list_luns()
     except AgentAPIError as exc:
         record("lun.list", "failed", agent=agent_id, client=client_host(request), error=exc.detail)
-        raise HTTPException(exc.status_code, {"agent": exc.agent_id, "error": exc.detail}) from exc
+        raise HTTPException(exc.status_code, agent_error_detail(exc)) from exc
     record("lun.list", "ok", agent=agent_id, client=client_host(request), count=len(result))
     return result
 
@@ -211,7 +223,7 @@ def create_agent_disk_lun(agent_id: str, req: CreateDiskLunRequest, request: Req
         result = client.create_disk(req.iqn, req.filename or "", master=req.master, size=req.size)
     except AgentAPIError as exc:
         record("lun.create_disk", "failed", agent=agent_id, client=client_host(request), iqn=req.iqn, error=exc.detail)
-        raise HTTPException(exc.status_code, {"agent": exc.agent_id, "error": exc.detail}) from exc
+        raise HTTPException(exc.status_code, agent_error_detail(exc)) from exc
     record("lun.create_disk", "ok", agent=agent_id, client=client_host(request),
            iqn=result.get("iqn", req.iqn), backing=result.get("backing"))
     return result
@@ -231,7 +243,7 @@ def create_agent_cd_lun(agent_id: str, req: CreateCdLunRequest, request: Request
         result = client.create_cd(req.iso, req.iqn or "")
     except AgentAPIError as exc:
         record("lun.create_cd", "failed", agent=agent_id, client=client_host(request), iso=req.iso, error=exc.detail)
-        raise HTTPException(exc.status_code, {"agent": exc.agent_id, "error": exc.detail}) from exc
+        raise HTTPException(exc.status_code, agent_error_detail(exc)) from exc
     record("lun.create_cd", "ok", agent=agent_id, client=client_host(request),
            iqn=result.get("iqn", req.iqn), iso=req.iso)
     return result
@@ -256,7 +268,7 @@ def delete_agent_lun(
             return {"deleted": iqn, "delete_file": delete_file, "ignored_missing": True}
         record("lun.delete", "failed", agent=agent_id, client=client_host(request), iqn=iqn,
                delete_file=delete_file, error=exc.detail)
-        raise HTTPException(exc.status_code, {"agent": exc.agent_id, "error": exc.detail}) from exc
+        raise HTTPException(exc.status_code, agent_error_detail(exc)) from exc
     record("lun.delete", "ok", agent=agent_id, client=client_host(request), iqn=iqn, delete_file=delete_file)
     return result
 
@@ -269,7 +281,7 @@ def scan_agent_luns(agent_id: str, request: Request):
         result = client.scan()
     except AgentAPIError as exc:
         record("lun.scan", "failed", agent=agent_id, client=client_host(request), error=exc.detail)
-        raise HTTPException(exc.status_code, {"agent": exc.agent_id, "error": exc.detail}) from exc
+        raise HTTPException(exc.status_code, agent_error_detail(exc)) from exc
     record("lun.scan", "ok", agent=agent_id, client=client_host(request),
            created=len(result.get("created", [])), skipped=len(result.get("skipped", [])))
     return result

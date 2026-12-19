@@ -19,9 +19,10 @@ def make_secret(key: bytes = b"0123456789abcdef0123456789abcdef") -> str:
     return "DHHC-1:01:" + base64.b64encode(key + zlib.crc32(key).to_bytes(4, "little")).decode()
 
 
-def _create_worker(client, auth_headers, worker_id: str = "worker-01") -> None:
-    res = client.post("/workers", json={"worker_id": worker_id}, headers=auth_headers)
-    assert res.status_code == 201
+def _create_worker(client, auth_headers, hostname: str = "worker-01") -> str:
+    res = client.post("/workers", json={"hostname": hostname}, headers=auth_headers)
+    assert res.status_code == 201, res.text
+    return res.json()["worker_id"]
 
 
 # ============================ DHHC-1 自检矩阵 ============================
@@ -62,10 +63,11 @@ def test_secret_hash_prefix_audit_only():
 
 
 def test_set_get_delete_roundtrip(client, auth_headers):
-    _create_worker(client, auth_headers)
+    worker_id = _create_worker(client, auth_headers)
     secret = make_secret()
 
-    res = client.put("/workers/worker-01/credential", json={"secret": secret}, headers=auth_headers)
+    res = client.put(f"/workers/{worker_id}/credential", json={"secret": secret},
+                     headers=auth_headers)
     assert res.status_code == 200
     meta = res.json()
     assert meta["exists"] is True
@@ -73,7 +75,7 @@ def test_set_get_delete_roundtrip(client, auth_headers):
     assert "secret" not in meta
 
     # GET 不返回明文，只给哈希前缀
-    res = client.get("/workers/worker-01/credential", headers=auth_headers)
+    res = client.get(f"/workers/{worker_id}/credential", headers=auth_headers)
     assert res.status_code == 200
     assert res.json()["secret_hash"] == meta["secret_hash"]
     assert secret not in res.text
@@ -83,65 +85,71 @@ def test_set_get_delete_roundtrip(client, auth_headers):
     assert secret in json.dumps(data)
     assert "sha256:" in json.dumps(data)
 
-    res = client.delete("/workers/worker-01/credential", headers=auth_headers)
+    res = client.delete(f"/workers/{worker_id}/credential", headers=auth_headers)
     assert res.status_code == 200
     assert res.json()["deleted"] is True
 
-    res = client.get("/workers/worker-01/credential", headers=auth_headers)
+    res = client.get(f"/workers/{worker_id}/credential", headers=auth_headers)
     assert res.status_code == 200
     body = res.json()
-    assert body["worker_id"] == "worker-01" and body["exists"] is False
+    assert body["worker_id"] == worker_id and body["exists"] is False
     # 无盘 worker：无推送目标（push 投影 result=none）
     assert body["push"] == {"result": "none", "updated_at": None, "agents": []}
 
     # 删除后再删 → 404
-    res = client.delete("/workers/worker-01/credential", headers=auth_headers)
+    res = client.delete(f"/workers/{worker_id}/credential", headers=auth_headers)
     assert res.status_code == 404
 
 
 def test_set_credential_worker_not_found(client, auth_headers):
-    res = client.put("/workers/nope/credential", json={"secret": make_secret()}, headers=auth_headers)
+    res = client.put("/workers/deadbeef0000/credential", json={"secret": make_secret()},
+                     headers=auth_headers)
     assert res.status_code == 404
 
 
 def test_set_credential_invalid_rejected(client, auth_headers):
-    _create_worker(client, auth_headers)
-    res = client.put("/workers/worker-01/credential", json={"secret": "DHHC-1:01:AAAA"}, headers=auth_headers)
+    worker_id = _create_worker(client, auth_headers)
+    res = client.put(f"/workers/{worker_id}/credential", json={"secret": "DHHC-1:01:AAAA"},
+                     headers=auth_headers)
     assert res.status_code == 422
     # 非法格式不落盘
     if credentials_doc()["credentials"]:
-        assert "worker-01" not in credentials_doc()["credentials"]
+        assert worker_id not in credentials_doc()["credentials"]
 
 
 def test_set_credential_idempotent(client, auth_headers):
-    _create_worker(client, auth_headers)
+    worker_id = _create_worker(client, auth_headers)
     secret = make_secret()
-    first = client.put("/workers/worker-01/credential", json={"secret": secret}, headers=auth_headers).json()
-    second = client.put("/workers/worker-01/credential", json={"secret": secret}, headers=auth_headers).json()
+    first = client.put(f"/workers/{worker_id}/credential", json={"secret": secret},
+                       headers=auth_headers).json()
+    second = client.put(f"/workers/{worker_id}/credential", json={"secret": secret},
+                        headers=auth_headers).json()
     assert second["updated_at"] == first["updated_at"]
     assert second["created_at"] == first["created_at"]
 
     # 换新密钥 → updated_at 变化，created_at 保留
     new_secret = make_secret(b"y" * 32)
-    third = client.put("/workers/worker-01/credential", json={"secret": new_secret}, headers=auth_headers).json()
+    third = client.put(f"/workers/{worker_id}/credential", json={"secret": new_secret},
+                       headers=auth_headers).json()
     assert third["updated_at"] != first["updated_at"]
     assert third["created_at"] == first["created_at"]
 
 
 def test_credential_requires_auth(client, auth_headers, monkeypatch):
     """无凭据 401（关闭开发模式；认证器链行为见 test_auth.py）。"""
-    _create_worker(client, auth_headers)
+    worker_id = _create_worker(client, auth_headers)
     monkeypatch.setenv("KURRENT_CP_INSECURE", "")
-    res = client.put("/workers/worker-01/credential", json={"secret": make_secret()})
+    res = client.put(f"/workers/{worker_id}/credential", json={"secret": make_secret()})
     assert res.status_code == 401
 
 
 def test_credential_audit_no_secret(client, auth_headers):
-    _create_worker(client, auth_headers)
+    worker_id = _create_worker(client, auth_headers)
     secret = make_secret()
-    client.put("/workers/worker-01/credential", json={"secret": secret}, headers=auth_headers)
-    client.get("/workers/worker-01/credential", headers=auth_headers)
-    client.delete("/workers/worker-01/credential", headers=auth_headers)
+    client.put(f"/workers/{worker_id}/credential", json={"secret": secret},
+               headers=auth_headers)
+    client.get(f"/workers/{worker_id}/credential", headers=auth_headers)
+    client.delete(f"/workers/{worker_id}/credential", headers=auth_headers)
 
     ops = operations_text()
     assert "credential.set" in ops
@@ -153,18 +161,20 @@ def test_credential_audit_no_secret(client, auth_headers):
 # ============================ C2：/boot-vars 注入（按 Worker 跟盘） ============================
 
 
-def _bound_worker(client, auth_headers, register_claimed_device, worker_id="worker-01", mac=MAC_A):
+def _bound_worker(client, auth_headers, register_claimed_device, hostname="worker-01", mac=MAC_A):
     """设备认领入池 + 绑定 worker（一对一）。"""
     register_claimed_device(mac)
-    res = client.post("/workers", json={"worker_id": worker_id, "mac": mac}, headers=auth_headers)
-    assert res.status_code == 201
-    return worker_id
+    res = client.post("/workers", json={"hostname": hostname, "mac": mac},
+                      headers=auth_headers)
+    assert res.status_code == 201, res.text
+    return res.json()["worker_id"]
 
 
-def _bind_existing_worker(client, auth_headers, register_claimed_device, worker_id="worker-01", mac=MAC_A):
+def _bind_existing_worker(client, auth_headers, register_claimed_device, worker_id, mac=MAC_A):
     """设备认领入池 + 显式绑定已存在 worker（bind 端点是凭据推送触发点，create_worker 内部绑定不推送）。"""
     register_claimed_device(mac)
-    res = client.post(f"/devices/{mac}/bind", params={"worker_id": worker_id}, headers=auth_headers)
+    res = client.post(f"/devices/{mac}/bind", params={"worker_id": worker_id},
+                      headers=auth_headers)
     assert res.status_code == 200
     return worker_id
 
@@ -172,41 +182,41 @@ def _bind_existing_worker(client, auth_headers, register_claimed_device, worker_
 def test_boot_vars_injects_nbft_secret(
     client, auth_headers, register_claimed_device, mock_agent_client, signed_boot_vars,
 ):
-    _bound_worker(client, auth_headers, register_claimed_device)
+    worker_id = _bound_worker(client, auth_headers, register_claimed_device)
     # 建盘（Host NQN 与盘 NQN 同域派生需盘 NQN：base = agent 上报的 capabilities.base_nqn）
     client.post("/agents", json={
         "id": "a1b2c3d4e5f6", "base_url": "http://a1b2c3d4e5f6:8000",
         "role": {"disk": True, "cd": False}, "tags": ["storage", "stgt"],
     }, headers=auth_headers)
-    res = client.post("/workers/worker-01/luns/disk", json={
+    res = client.post(f"/workers/{worker_id}/luns/disk", json={
         "type": "master", "os": "ubuntu", "name": "ubuntu-24.04-master",
     }, headers=auth_headers)
     assert res.status_code == 201, res.text
     secret = make_secret()
-    client.put("/workers/worker-01/credential", json={"secret": secret}, headers=auth_headers)
+    client.put(f"/workers/{worker_id}/credential", json={"secret": secret}, headers=auth_headers)
 
     res = signed_boot_vars(MAC_A, "worker-01")
     assert res.status_code == 200
     assert f"set nbft-secret {secret}" in res.text
     # Host NQN 与盘 NQN 同域派生（_host_nqn_for，base = 盘 NQN 前缀），与 nvmet hosts/ 登记值一致
-    assert "set hostnqn nqn.2026-07.com.test:host.worker-01" in res.text
+    assert f"set hostnqn nqn.2026-07.com.test:host.{worker_id}" in res.text
 
     # JSON 格式同样投影 nbft_secret / hostnqn
     res = signed_boot_vars(MAC_A, "worker-01", format_="json")
     assert res.json()["nbft_secret"] == secret
-    assert res.json()["hostnqn"] == "nqn.2026-07.com.test:host.worker-01"
+    assert res.json()["hostnqn"] == f"nqn.2026-07.com.test:host.{worker_id}"
 
 
 def _setup_worker_with_disk(
     client, auth_headers, register_claimed_device, mock_agent_client,
     *, backend="nvmet", port=None, credential=True,
 ):
-    """认领入池 + 绑定 worker + 注册 agent + 建默认盘 + 设凭据；返回 secret。
+    """认领入池 + 绑定 worker + 注册 agent + 建默认盘 + 设凭据；返回 (worker_id, secret)。
 
     `port` 非空时作为 `capabilities.port` 上报（模拟 Agent 侧的数据面端口就绪态）；
     `credential=False` 时吊销认证密钥（模拟未绑定/已吊销——建盘会自动签发，须显式撤销）。
     """
-    _bound_worker(client, auth_headers, register_claimed_device)
+    worker_id = _bound_worker(client, auth_headers, register_claimed_device)
     client.post("/agents", json={
         "id": "a1b2c3d4e5f6", "base_url": "http://a1b2c3d4e5f6:8000",
         "role": {"disk": True, "cd": False}, "tags": ["storage"],
@@ -215,24 +225,25 @@ def _setup_worker_with_disk(
     if port is not None:
         caps["port"] = port
     mock_agent_client.capabilities = lambda: caps
-    res = client.post("/workers/worker-01/luns/disk", json={
+    res = client.post(f"/workers/{worker_id}/luns/disk", json={
         "type": "master", "os": "ubuntu", "name": "ubuntu-24.04-master",
     }, headers=auth_headers)
     assert res.status_code == 201, res.text
     secret = make_secret()
     if credential:
-        client.put("/workers/worker-01/credential", json={"secret": secret}, headers=auth_headers)
+        client.put(f"/workers/{worker_id}/credential", json={"secret": secret},
+                   headers=auth_headers)
     else:
         # 建盘即自动签发（_issue_credential），故「无密钥」要靠显式吊销达成
-        client.delete("/workers/worker-01/credential", headers=auth_headers)
-    return secret
+        client.delete(f"/workers/{worker_id}/credential", headers=auth_headers)
+    return worker_id, secret
 
 
 def test_boot_vars_injects_nbft_tls_when_data_port_ready(
     client, auth_headers, register_claimed_device, mock_agent_client, signed_boot_vars,
 ):
     """nvmet 后端 + 数据面端口就绪 → 下发 nbft-tls-psk（密钥纯函数派生）与 nbft-tls-port。"""
-    secret = _setup_worker_with_disk(
+    _worker_id, secret = _setup_worker_with_disk(
         client, auth_headers, register_claimed_device, mock_agent_client,
         backend="nvmet",
         port={"port_id": "2", "trtype": "tcp", "trsvcid": "4421", "tsas": "tls1.3", "ready": True},
@@ -390,8 +401,9 @@ def test_boot_vars_no_secret_unbound(
 ):
     """设备入池未绑定：即使 worker 有密钥，带 mac 请求被冒领拒绝（空脚本，无注入）。"""
     register_claimed_device(MAC_A)
-    client.post("/workers", json={"worker_id": "worker-01"}, headers=auth_headers)
-    client.put("/workers/worker-01/credential", json={"secret": make_secret()}, headers=auth_headers)
+    worker_id = _create_worker(client, auth_headers)
+    client.put(f"/workers/{worker_id}/credential", json={"secret": make_secret()},
+               headers=auth_headers)
 
     res = signed_boot_vars(MAC_A, "worker-01")
     assert "nbft-secret" not in res.text
@@ -400,9 +412,9 @@ def test_boot_vars_no_secret_unbound(
 def test_boot_vars_credential_audit(
     client, auth_headers, register_claimed_device, signed_boot_vars,
 ):
-    _bound_worker(client, auth_headers, register_claimed_device)
+    worker_id = _bound_worker(client, auth_headers, register_claimed_device)
     secret = make_secret()
-    client.put("/workers/worker-01/credential", json={"secret": secret}, headers=auth_headers)
+    client.put(f"/workers/{worker_id}/credential", json={"secret": secret}, headers=auth_headers)
     signed_boot_vars(MAC_A, "worker-01")
 
     ops = operations_text()
@@ -469,7 +481,13 @@ def test_boot_vars_disabled_omits_secret_for_non_nvmet(
 
 # Host NQN = worker 维度派生（发起端身份；base = 持盘 Agent 上报的 nqnBase，
 # 测试 mock capabilities.base_nqn = nqn.2026-07.com.test）
-HOST_NQN = "nqn.2026-07.com.test:host.worker-01"
+NQN_BASE = "nqn.2026-07.com.test"
+
+
+def _host_nqn(worker_id: str) -> str:
+    return f"{NQN_BASE}:host.{worker_id}"
+
+
 # 盘标识权威 = NQN（控制面 build_nqn 生成盘 NQN，后缀带 os_tag；IQN 由 NQN 派生；推送 sub_nqns 用 NQN）
 
 
@@ -478,14 +496,14 @@ def _disk_nqn(worker_record: dict) -> str:
     return worker_record["disks"][0]["nqn"]
 
 
-def _setup_agent_and_disk(client, auth_headers, worker_id="worker-01") -> dict:
+def _setup_agent_and_disk(client, auth_headers, hostname="worker-01") -> dict:
     """注册 disk agent + 空转 worker + 建系统盘（mock_agent_client 接管 Agent 调用）。"""
     res = client.post("/agents", json={
         "id": "a1b2c3d4e5f6", "base_url": "http://a1b2c3d4e5f6:8000",
         "role": {"disk": True, "cd": False}, "tags": ["storage", "stgt"],
     }, headers=auth_headers)
     assert res.status_code == 201, res.text
-    client.post("/workers", json={"worker_id": worker_id}, headers=auth_headers)
+    worker_id = _create_worker(client, auth_headers, hostname)
     res = client.post(f"/workers/{worker_id}/luns/disk", json={
         "type": "master", "os": "ubuntu", "name": "ubuntu-24.04-master",
     }, headers=auth_headers)
@@ -493,8 +511,8 @@ def _setup_agent_and_disk(client, auth_headers, worker_id="worker-01") -> dict:
     return res.json()
 
 
-def _nvmet_agent_and_disk(client, auth_headers, mock_agent_client, worker_id="worker-01"):
-    """注册 nvmet 节点 + worker + 系统盘；返回 (nqn, snapshot 访问器)。"""
+def _nvmet_agent_and_disk(client, auth_headers, mock_agent_client, hostname="worker-01"):
+    """注册 nvmet 节点 + worker + 系统盘；返回 (worker_id, nqn)。"""
     mock_agent_client.capabilities = lambda: {
         "base_nqn": "nqn.2026-07.com.test", "cd": False, "backend": "nvmet",
         "port": {"port_id": "1", "trsvcid": "4421", "traddr": "0.0.0.0",
@@ -505,27 +523,28 @@ def _nvmet_agent_and_disk(client, auth_headers, mock_agent_client, worker_id="wo
         "role": {"disk": True, "cd": False}, "tags": ["storage"],
     }, headers=auth_headers)
     assert res.status_code == 201, res.text
-    _create_worker(client, auth_headers, worker_id)
+    worker_id = _create_worker(client, auth_headers, hostname)
     res = client.post(f"/workers/{worker_id}/luns/disk", json={
         "type": "master", "os": "ubuntu", "name": "ubuntu-24.04-master",
     }, headers=auth_headers)
     assert res.status_code == 201, res.text
-    return res.json()["disks"][0]["nqn"]
+    return worker_id, res.json()["disks"][0]["nqn"]
 
 
 def test_credential_set_pushes_host_secret_snapshot(client, auth_headers, mock_agent_client):
     """PUT credential：期望快照中 host 携带新密钥与派生 TLS-PSK，审计不记密钥。"""
-    nqn = _nvmet_agent_and_disk(client, auth_headers, mock_agent_client)
+    worker_id, nqn = _nvmet_agent_and_disk(client, auth_headers, mock_agent_client)
     secret = make_secret()
-    res = client.put("/workers/worker-01/credential", json={"secret": secret},
+    res = client.put(f"/workers/{worker_id}/credential", json={"secret": secret},
                      headers=auth_headers)
     assert res.status_code == 200
     assert res.json()["push"]["result"] == "ok"
     snap = mock_agent_client.nvme.snapshot
-    host = next(h for h in snap["hosts"] if h["hostnqn"] == HOST_NQN)
+    host_nqn = _host_nqn(worker_id)
+    host = next(h for h in snap["hosts"] if h["hostnqn"] == host_nqn)
     assert host["secret"] == secret
     assert host["tls_psk"] == _derive_tls_psk(secret)
-    assert any(g["nqn"] == nqn and g["hostnqn"] == HOST_NQN and not g["deleted"]
+    assert any(g["nqn"] == nqn and g["hostnqn"] == host_nqn and not g["deleted"]
                for g in snap["grants"])
     ops = operations_text()
     assert '"credential.push"' in ops
@@ -534,13 +553,13 @@ def test_credential_set_pushes_host_secret_snapshot(client, auth_headers, mock_a
 
 def test_credential_revoke_sends_tombstone_and_kicks(client, auth_headers, mock_agent_client):
     """DELETE credential：快照将 host/grant 标记删除并触发 kick 断开既有连接。"""
-    nqn = _nvmet_agent_and_disk(client, auth_headers, mock_agent_client)
-    client.put("/workers/worker-01/credential", json={"secret": make_secret()},
+    worker_id, nqn = _nvmet_agent_and_disk(client, auth_headers, mock_agent_client)
+    client.put(f"/workers/{worker_id}/credential", json={"secret": make_secret()},
                headers=auth_headers)
-    res = client.delete("/workers/worker-01/credential", headers=auth_headers)
+    res = client.delete(f"/workers/{worker_id}/credential", headers=auth_headers)
     assert res.status_code == 200
     snap = mock_agent_client.nvme.snapshot
-    host = next(h for h in snap["hosts"] if h["hostnqn"] == HOST_NQN)
+    host = next(h for h in snap["hosts"] if h["hostnqn"] == _host_nqn(worker_id))
     assert host["deleted"] is True
     grant = next(g for g in snap["grants"] if g["nqn"] == nqn)
     assert grant["deleted"] is True
@@ -549,41 +568,42 @@ def test_credential_revoke_sends_tombstone_and_kicks(client, auth_headers, mock_
 
 def test_push_host_nqn_derives_from_worker_id(client, auth_headers, mock_agent_client, tpm_identity):
     """Host NQN 按 worker_id 派生，与设备 UUID 无关。"""
-    _nvmet_agent_and_disk(client, auth_headers, mock_agent_client)
+    worker_id, _nqn = _nvmet_agent_and_disk(client, auth_headers, mock_agent_client)
     uuid = "550e8400-e29b-41d4-a716-446655440000"
     assert client.post("/devices", json={"mac": MAC_A, "uuid": uuid},
                        headers=auth_headers).status_code == 201
     client.post("/settings/enrollment-window", json={"ttl_minutes": 30}, headers=auth_headers)
     assert client.get("/devices/report",
                       params={"mac": MAC_A, **tpm_identity["report_params"]}).status_code == 200
-    assert client.post(f"/devices/{MAC_A}/bind", params={"worker_id": "worker-01"},
+    assert client.post(f"/devices/{MAC_A}/bind", params={"worker_id": worker_id},
                        headers=auth_headers).status_code == 200
-    client.put("/workers/worker-01/credential", json={"secret": make_secret()},
+    client.put(f"/workers/{worker_id}/credential", json={"secret": make_secret()},
                headers=auth_headers)
     hosts = [h["hostnqn"] for h in mock_agent_client.nvme.snapshot["hosts"]]
-    assert hosts == [HOST_NQN]
+    assert hosts == [_host_nqn(worker_id)]
 
 
 def test_push_on_bind_unbind(client, auth_headers, register_claimed_device, mock_agent_client):
     """绑定/解绑不改变 worker 维度的 host 资源与凭据。"""
-    _nvmet_agent_and_disk(client, auth_headers, mock_agent_client)
+    worker_id, _nqn = _nvmet_agent_and_disk(client, auth_headers, mock_agent_client)
     register_claimed_device(MAC_A)
     secret = make_secret()
-    client.put("/workers/worker-01/credential", json={"secret": secret}, headers=auth_headers)
-    res = client.post(f"/devices/{MAC_A}/bind", params={"worker_id": "worker-01"},
+    client.put(f"/workers/{worker_id}/credential", json={"secret": secret}, headers=auth_headers)
+    res = client.post(f"/devices/{MAC_A}/bind", params={"worker_id": worker_id},
                       headers=auth_headers)
     assert res.status_code == 200
-    assert any(h["hostnqn"] == HOST_NQN for h in mock_agent_client.nvme.snapshot["hosts"])
+    host_nqn = _host_nqn(worker_id)
+    assert any(h["hostnqn"] == host_nqn for h in mock_agent_client.nvme.snapshot["hosts"])
     res = client.delete(f"/devices/{MAC_A}/bind", headers=auth_headers)
     assert res.status_code == 200
     host = next(h for h in mock_agent_client.nvme.snapshot["hosts"]
-                if h["hostnqn"] == HOST_NQN)
+                if h["hostnqn"] == host_nqn)
     assert host["secret"] == secret
 
 
 def test_push_on_disk_create(client, auth_headers, register_claimed_device, mock_agent_client):
     """建盘即签发并下发：快照包含新子系统、host、grant 与默认端口挂载。"""
-    _bound_worker(client, auth_headers, register_claimed_device)
+    worker_id = _bound_worker(client, auth_headers, register_claimed_device)
     mock_agent_client.capabilities = lambda: {
         "base_nqn": "nqn.2026-07.com.test", "cd": False, "backend": "nvmet",
         "port": {"port_id": "1", "trsvcid": "4421", "traddr": "0.0.0.0",
@@ -594,25 +614,26 @@ def test_push_on_disk_create(client, auth_headers, register_claimed_device, mock
         "role": {"disk": True, "cd": False}, "tags": ["storage"],
     }, headers=auth_headers)
     assert res.status_code == 201
-    res = client.post("/workers/worker-01/luns/disk", json={
+    res = client.post(f"/workers/{worker_id}/luns/disk", json={
         "type": "master", "os": "ubuntu", "name": "ubuntu-24.04-master",
     }, headers=auth_headers)
     assert res.status_code == 201, res.text
     disk_nqn = _disk_nqn(res.json())
     snap = mock_agent_client.nvme.snapshot
+    host_nqn = _host_nqn(worker_id)
     assert any(s["nqn"] == disk_nqn for s in snap["subsystems"])
-    host = next(h for h in snap["hosts"] if h["hostnqn"] == HOST_NQN)
+    host = next(h for h in snap["hosts"] if h["hostnqn"] == host_nqn)
     assert host["secret"]
-    assert any(g["nqn"] == disk_nqn and g["hostnqn"] == HOST_NQN for g in snap["grants"])
+    assert any(g["nqn"] == disk_nqn and g["hostnqn"] == host_nqn for g in snap["grants"])
     assert any(l["port_id"] == "1" and l["nqn"] == disk_nqn for l in snap["port_links"])
 
 
 def test_push_failure_nonblocking(client, auth_headers, register_claimed_device, mock_agent_client):
     """节点不可达：凭据设置仍返回 200，审计记录 credential.push failed。"""
-    _nvmet_agent_and_disk(client, auth_headers, mock_agent_client)
-    _bind_existing_worker(client, auth_headers, register_claimed_device)
+    worker_id, _nqn = _nvmet_agent_and_disk(client, auth_headers, mock_agent_client)
+    _bind_existing_worker(client, auth_headers, register_claimed_device, worker_id)
     mock_agent_client.nvme.fail_error = (0, "agent unreachable")
-    res = client.put("/workers/worker-01/credential", json={"secret": make_secret()},
+    res = client.put(f"/workers/{worker_id}/credential", json={"secret": make_secret()},
                      headers=auth_headers)
     assert res.status_code == 200
     ops = [json.loads(line) for line in operations_text().splitlines()]
@@ -629,7 +650,7 @@ def _make_nvmet(mock_agent_client) -> None:
     mock_agent_client.capabilities = lambda: dict(NVMET_CAPS)
 
 
-def _credential_exists(client, auth_headers, worker_id: str = "worker-01") -> bool:
+def _credential_exists(client, auth_headers, worker_id: str) -> bool:
     return client.get(f"/workers/{worker_id}/credential", headers=auth_headers).json()["exists"]
 
 
@@ -653,23 +674,24 @@ def test_disk_create_issues_credential_on_nvmet(client, auth_headers, mock_agent
         "role": {"disk": True, "cd": False}, "tags": ["storage"],
     }, headers=auth_headers)
     assert res.status_code == 201, res.text
-    _create_worker(client, auth_headers)
+    worker_id = _create_worker(client, auth_headers)
     _make_nvmet(mock_agent_client)
 
-    res = client.post("/workers/worker-01/luns/disk", json={
+    res = client.post(f"/workers/{worker_id}/luns/disk", json={
         "type": "master", "os": "ubuntu", "name": "ubuntu-24.04-master",
     }, headers=auth_headers)
     assert res.status_code == 201, res.text
     disk_nqn = res.json()["disks"][0]["nqn"]
     host = next(h for h in mock_agent_client.nvme.snapshot["hosts"]
-                if h["hostnqn"] == HOST_NQN)
+                if h["hostnqn"] == _host_nqn(worker_id))
     secret = host["secret"]
     assert secret and _validate_dhhc1(secret) is None
     assert any(s["nqn"] == disk_nqn for s in mock_agent_client.nvme.snapshot["subsystems"])
 
-    body = client.get("/workers/worker-01/credential", headers=auth_headers).json()
+    body = client.get(f"/workers/{worker_id}/credential", headers=auth_headers).json()
     assert body["exists"] is True and body["push"]["result"] == "ok"
-    assert secret not in client.get("/workers/worker-01/credential", headers=auth_headers).text
+    assert secret not in client.get(f"/workers/{worker_id}/credential",
+                                   headers=auth_headers).text
 
     ops = operations_text()
     assert '"credential.issue"' in ops and secret not in ops
@@ -683,19 +705,19 @@ def test_disk_create_keeps_existing_credential_on_nvmet(client, auth_headers, mo
         "role": {"disk": True, "cd": False}, "tags": ["storage"],
     }, headers=auth_headers)
     assert res.status_code == 201, res.text
-    _create_worker(client, auth_headers)
+    worker_id = _create_worker(client, auth_headers)
     secret = make_secret()
-    client.put("/workers/worker-01/credential", json={"secret": secret}, headers=auth_headers)
-    before = client.get("/workers/worker-01/credential", headers=auth_headers).json()
+    client.put(f"/workers/{worker_id}/credential", json={"secret": secret}, headers=auth_headers)
+    before = client.get(f"/workers/{worker_id}/credential", headers=auth_headers).json()
     _make_nvmet(mock_agent_client)
-    res = client.post("/workers/worker-01/luns/disk", json={
+    res = client.post(f"/workers/{worker_id}/luns/disk", json={
         "type": "master", "os": "ubuntu", "name": "ubuntu-24.04-master",
     }, headers=auth_headers)
     assert res.status_code == 201, res.text
     host = next(h for h in mock_agent_client.nvme.snapshot["hosts"]
-                if h["hostnqn"] == HOST_NQN)
+                if h["hostnqn"] == _host_nqn(worker_id))
     assert host["secret"] == secret
-    after = client.get("/workers/worker-01/credential", headers=auth_headers).json()
+    after = client.get(f"/workers/{worker_id}/credential", headers=auth_headers).json()
     assert after["secret_hash"] == before["secret_hash"]
     assert after["created_at"] == before["created_at"]
     assert '"credential.issue"' not in operations_text()
@@ -708,12 +730,12 @@ def test_disk_create_no_credential_on_non_nvmet(client, auth_headers, mock_agent
         "role": {"disk": True, "cd": False}, "tags": ["storage"],
     }, headers=auth_headers)
     assert res.status_code == 201, res.text
-    _create_worker(client, auth_headers)
-    res = client.post("/workers/worker-01/luns/disk", json={
+    worker_id = _create_worker(client, auth_headers)
+    res = client.post(f"/workers/{worker_id}/luns/disk", json={
         "type": "master", "os": "ubuntu", "name": "ubuntu-24.04-master",
     }, headers=auth_headers)
     assert res.status_code == 201, res.text
-    assert _credential_exists(client, auth_headers) is False
+    assert _credential_exists(client, auth_headers, worker_id) is False
     assert '"credential.issue"' not in operations_text()
 
 
@@ -724,25 +746,20 @@ def test_batch_disk_create_issues_credentials(client, auth_headers, mock_agent_c
         "role": {"disk": True, "cd": False}, "enabled": True, "tags": ["storage"],
     }, headers=auth_headers)
     assert res.status_code == 201, res.text
-    for worker_id in ("w-01", "w-02"):
-        _create_worker(client, auth_headers, worker_id)
+    worker_ids = [_create_worker(client, auth_headers, hostname)
+                  for hostname in ("w-01", "w-02")]
     _make_nvmet(mock_agent_client)
     res = client.post("/workers/luns/disk/batch", json={
         "type": "master", "os": "ubuntu", "name": "ubuntu-24.04-master",
-        "workers": ["w-01", "w-02"],
+        "workers": worker_ids,
     }, headers=auth_headers)
     assert res.status_code == 200, res.text
-    assert [item["worker_id"] for item in res.json()["succeeded"]] == ["w-01", "w-02"]
-    secrets_seen = {}
-    for worker_id in ("w-01", "w-02"):
-        secret = make_secret(b"x" * 31 + bytes([len(secrets_seen)]))
-        # 建盘已自动签发；此处读取注入快照中的各自密钥
+    assert [item["worker_id"] for item in res.json()["succeeded"]] == worker_ids
     hosts = {h["hostnqn"]: h.get("secret") for h in mock_agent_client.nvme.snapshot["hosts"]}
-    assert all(h in hosts for h in (HOST_NQN.replace("worker-01", "w-01"),
-                                    HOST_NQN.replace("worker-01", "w-02")))
-    assert len({hosts[HOST_NQN.replace("worker-01", "w-01")],
-                hosts[HOST_NQN.replace("worker-01", "w-02")]}) == 2
-    for worker_id in ("w-01", "w-02"):
+    host_nqns = [_host_nqn(wid) for wid in worker_ids]
+    assert all(h in hosts for h in host_nqns)
+    assert len({hosts[h] for h in host_nqns}) == 2
+    for worker_id in worker_ids:
         assert _credential_exists(client, auth_headers, worker_id) is True
 
 
@@ -772,19 +789,21 @@ def test_derive_tls_psk_deterministic_and_distinct():
 def test_push_carries_derived_tls_psk(client, auth_headers, register_claimed_device,
                                       mock_agent_client):
     """期望快照的 host 携带派生 TLS-PSK；吊销后 host 墓碑不再携带密钥。"""
-    _nvmet_agent_and_disk(client, auth_headers, mock_agent_client)
-    _bind_existing_worker(client, auth_headers, register_claimed_device)
+    worker_id, _nqn = _nvmet_agent_and_disk(client, auth_headers, mock_agent_client)
+    _bind_existing_worker(client, auth_headers, register_claimed_device, worker_id)
     secret = make_secret()
     assert secret == make_secret()
+    host_nqn = _host_nqn(worker_id)
 
-    assert client.put("/workers/worker-01/credential", json={"secret": secret},
+    assert client.put(f"/workers/{worker_id}/credential", json={"secret": secret},
                       headers=auth_headers).status_code == 200
     host = next(h for h in mock_agent_client.nvme.snapshot["hosts"]
-                if h["hostnqn"] == HOST_NQN)
+                if h["hostnqn"] == host_nqn)
     assert host["tls_psk"] == TLS_PSK_KAT
-    assert client.delete("/workers/worker-01/credential", headers=auth_headers).status_code == 200
+    assert client.delete(f"/workers/{worker_id}/credential",
+                         headers=auth_headers).status_code == 200
     host = next(h for h in mock_agent_client.nvme.snapshot["hosts"]
-                if h["hostnqn"] == HOST_NQN)
+                if h["hostnqn"] == host_nqn)
     assert host["deleted"] is True
     assert "tls_psk" not in host and "secret" not in host
 
@@ -810,12 +829,12 @@ def test_boot_diagnostic_redacts_secrets_and_requires_auth(
     monkeypatch,
 ):
     """诊断投影与 /boot-vars 同判定但只返回布尔与占位符，绝不返回 DHHC/TLS-PSK 明文。"""
-    secret = _setup_worker_with_disk(
+    worker_id, secret = _setup_worker_with_disk(
         client, auth_headers, register_claimed_device, mock_agent_client,
         backend="nvmet",
         port={"port_id": "2", "trtype": "tcp", "trsvcid": "4421", "tsas": "tls1.3", "ready": True},
     )
-    res = client.get("/workers/worker-01/boot-diagnostic", headers=auth_headers)
+    res = client.get(f"/workers/{worker_id}/boot-diagnostic", headers=auth_headers)
     assert res.status_code == 200, res.text
     body = res.json()
     assert body["available"] is True
@@ -830,10 +849,10 @@ def test_boot_diagnostic_redacts_secrets_and_requires_auth(
     # 浏览器匿名请求同样不可能直接读取诊断投影（关闭开发模式后无凭据 → 401）
     with monkeypatch.context() as m:
         m.setenv("KURRENT_CP_INSECURE", "")
-        assert client.get("/workers/worker-01/boot-diagnostic").status_code == 401
+        assert client.get(f"/workers/{worker_id}/boot-diagnostic").status_code == 401
     # 吊销后诊断如实反映拒绝原因且仍不含密钥
-    client.delete("/workers/worker-01/credential", headers=auth_headers)
-    body = client.get("/workers/worker-01/boot-diagnostic",
+    client.delete(f"/workers/{worker_id}/credential", headers=auth_headers)
+    body = client.get(f"/workers/{worker_id}/boot-diagnostic",
                       headers=auth_headers).json()
     assert body["available"] is False
     assert body["denial_reason"] == "no_credential"
@@ -844,7 +863,7 @@ def test_boot_diagnostic_reports_agent_unavailable(
     client, auth_headers, register_claimed_device, mock_agent_client, monkeypatch,
 ):
     """storager_ip 查询失败按 agent_unavailable 拒绝并写入诊断，不伪装成投影为空。"""
-    _setup_worker_with_disk(
+    worker_id, _secret = _setup_worker_with_disk(
         client, auth_headers, register_claimed_device, mock_agent_client,
         backend="nvmet",
         port={"port_id": "2", "trtype": "tcp", "trsvcid": "4421", "tsas": "tls1.3", "ready": True},
@@ -855,9 +874,47 @@ def test_boot_diagnostic_reports_agent_unavailable(
         raise RuntimeError("agent lookup failed")
 
     monkeypatch.setattr(agents, "storager_ip_for", fail)
-    res = client.get("/workers/worker-01/boot-diagnostic", headers=auth_headers)
+    res = client.get(f"/workers/{worker_id}/boot-diagnostic", headers=auth_headers)
     assert res.status_code == 200
     body = res.json()
     assert body["available"] is False
     assert body["denial_reason"] == "agent_unavailable"
     assert "nbft_tls_psk" not in body
+
+
+# ============================ 服务端生成端点 ============================
+
+
+def test_generate_worker_credential_creates_rotates_and_never_echoes(client, auth_headers):
+    worker_id = _create_worker(client, auth_headers)
+    first = client.post(f"/workers/{worker_id}/credential/generate", headers=auth_headers)
+    assert first.status_code == 200
+    meta = first.json()
+    assert meta["exists"] is True
+    assert meta["secret_hash"].startswith("sha256:")
+    assert "secret" not in meta and "DHHC-1:" not in first.text
+    stored = credentials_doc()["credentials"][worker_id]["secret"]
+    _validate_dhhc1(stored)
+    prior_hash = meta["secret_hash"]
+
+    second = client.post(f"/workers/{worker_id}/credential/generate", headers=auth_headers)
+    assert second.status_code == 200
+    assert "DHHC-1:" not in second.text
+    assert second.json()["secret_hash"] != prior_hash
+    rotated = credentials_doc()["credentials"][worker_id]["secret"]
+    _validate_dhhc1(rotated)
+    assert rotated != stored
+
+    ops = operations_text()
+    assert "credential.generate" in ops
+    assert stored not in ops and rotated not in ops
+
+    assert client.get(f"/workers/{worker_id}/credential", headers=auth_headers).status_code == 200
+    assert client.post("/workers/deadbeef0000/credential/generate",
+                       headers=auth_headers).status_code == 404
+
+
+def test_generate_worker_credential_requires_auth(client, auth_headers, monkeypatch):
+    worker_id = _create_worker(client, auth_headers)
+    monkeypatch.setenv("KURRENT_CP_INSECURE", "")
+    assert client.post(f"/workers/{worker_id}/credential/generate").status_code == 401

@@ -102,12 +102,12 @@ USB 网卡与 WiFi 不作为无盘引导路径。
 
 ## Target 配置
 
-以下 NQN 与地址用于本地验证，示例使用生产格式 `nqn.2026-07.com.kurrent:worker-01.ubuntu.0123456789ab`。生产盘 NQN 由控制面按节点 `spec.agent.nqnBase` 生成，默认前缀为 `nqn.2026-07.com.kurrent`。`sanboot` URI 中的 NQN 必须与 target 实际子系统一致。
+以下 NQN 与地址用于本地验证，示例使用生产格式 `nqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0123456789ab`。生产盘 NQN 由控制面按节点 `spec.agent.nqnBase` 生成，默认前缀为 `nqn.2026-07.com.kurrent`。`sanboot` URI 中的 NQN 必须与 target 实际子系统一致。
 
 无认证：
 
 ```bash
-NQN="nqn.2026-07.com.kurrent:worker-01.ubuntu.0123456789ab"
+NQN="nqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0123456789ab"
 IMG=/path/to/backing.img
 SYS=/sys/kernel/config/nvmet/subsystems/$NQN
 PORT=/sys/kernel/config/nvmet/ports/1
@@ -174,13 +174,13 @@ sanboot nvme://<traddr>:<trsvcid>/<nqn>[?secret=<DHHC-1 key>]
 无认证示例：
 
 ```text
-sanboot nvme://10.0.2.2:4420/nqn.2026-07.com.kurrent:worker-01.ubuntu.0123456789ab
+sanboot nvme://10.0.2.2:4420/nqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0123456789ab
 ```
 
 带认证示例：
 
 ```text
-sanboot nvme://10.0.2.2:4420/nqn.2026-07.com.kurrent:worker-01.ubuntu.0123456789ab?secret=DHHC-1:01:...
+sanboot nvme://10.0.2.2:4420/nqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0123456789ab?secret=DHHC-1:01:...
 ```
 
 成功时日志应出现 `sending Property Set (CC)`、`namespace 1: N blocks of 4096 bytes` 与 `I/O queue established`，随后控制权交给盘上的 GRUB。
