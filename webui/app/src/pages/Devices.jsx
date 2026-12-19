@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { Link } from 'react-router-dom'
 import {
   getDevices,
@@ -19,6 +19,7 @@ import {
   getOperations,
 } from '../api/client'
 import { useI18n } from '../i18n'
+import { createWizardRequestGuard, emptyWizardPreview, switchedWizardMode } from '../api/devicesWizard'
 import Button from '../components/Button'
 import Input from '../components/Input'
 import Select from '../components/Select'
@@ -35,12 +36,14 @@ const STATE_OPTIONS = (t) => [
 ]
 
 // 注册窗口 TTL 选项：上限来自声明 spec.registration.windowMaxTtlMinutes（随 GET 返回的 limits）
-const TTL_OPTIONS = (t, max) => {
-  const values = [5, 15, 30, 60].filter((v) => v <= max)
-  if (!values.includes(max)) values.push(max)
-  values.sort((a, b) => a - b)
-  return values.map((v) => ({ value: String(v), label: t('devices.regWindow.ttlUnit', { n: v }) }))
+const TTL_VALUES = (max) => {
+  const upper = Number.isFinite(max) && max > 0 ? max : DEFAULT_MAX_TTL_MINUTES
+  const values = [5, 15, 30, 60].filter((v) => v <= upper)
+  if (!values.includes(upper)) values.push(upper)
+  return values.sort((a, b) => a - b)
 }
+const TTL_OPTIONS = (t, max) =>
+  TTL_VALUES(max).map((v) => ({ value: String(v), label: t('devices.regWindow.ttlUnit', { n: v }) }))
 
 // 缺省上限（limits 未加载时的回退，与 schema 默认值一致）
 const DEFAULT_MAX_DEVICES_UPPER = 1000
@@ -117,6 +120,8 @@ export default function Devices() {
   const windowLimits = regWindow?.limits || {}
   const maxDevicesUpper = windowLimits.max_devices ?? DEFAULT_MAX_DEVICES_UPPER
   const maxTtlMinutes = windowLimits.ttl_minutes_max ?? DEFAULT_MAX_TTL_MINUTES
+  const ttlValues = TTL_VALUES(maxTtlMinutes)
+  const ttlValue = ttlValues.includes(Number(ttlChoice)) ? ttlChoice : String(ttlValues[ttlValues.length - 1])
 
   // ===== 页面介绍弹层 =====
   const [guideOpen, setGuideOpen] = useState(false)
@@ -145,6 +150,7 @@ export default function Devices() {
   const [wizardMode, setWizardMode] = useState('graphical')
   const [manifestText, setManifestText] = useState('')
   const [preview, setPreview] = useState(null)
+  const [manifestPairs, setManifestPairs] = useState(null) // 预览锁定的清单快照：执行只使用它
   const [result, setResult] = useState(null)
   const [wizardBusy, setWizardBusy] = useState(false)
   const [wizardError, setWizardError] = useState(null)
@@ -157,11 +163,14 @@ export default function Devices() {
   const [allocDevFilter, setAllocDevFilter] = useState('')
   const [allocWkFilter, setAllocWkFilter] = useState('')
   const [pendingAlloc, setPendingAlloc] = useState(null) // 锁定分配：{ macs, worker_ids, created }
+  const wizardReq = useRef(null)
+  if (wizardReq.current === null) wizardReq.current = createWizardRequestGuard()
 
   const fetchDevices = useCallback(async () => {
     try {
       const data = await getDevices(stateFilter)
       setDevices(Array.isArray(data) ? data : [])
+      setError(null)
     } catch (e) {
       setError(e.message)
     } finally {
@@ -204,16 +213,18 @@ export default function Devices() {
     }
   }
 
-  // 绑定记录：拉取该设备审计，保留 bind/unbind 类事件，最新在前
+  // 绑定记录：按事件类型过滤后取最新一页（desc 为最新在前），避免被其它审计挤出窗口
   const fetchBindings = useCallback(async (mac) => {
     setBindings(null)
     setBindingsError(null)
     try {
-      const data = await getOperations(0, 500, mac)
-      const entries = (data.entries || []).filter(
-        (e) => e.op === 'device.bind' || e.op === 'device.unbind'
-      )
-      setBindings([...entries].reverse())
+      const [binds, unbinds] = await Promise.all([
+        getOperations(0, 500, mac, 'desc', { op: 'device.bind' }),
+        getOperations(0, 500, mac, 'desc', { op: 'device.unbind' }),
+      ])
+      const entries = [...(binds.entries || []), ...(unbinds.entries || [])]
+        .sort((a, b) => Number(b.id) - Number(a.id))
+      setBindings(entries)
     } catch (e) {
       setBindingsError(e.message)
     }
@@ -256,7 +267,7 @@ export default function Devices() {
       return
     }
     try {
-      const res = await openEnrollmentWindow(Number(ttlChoice), maxDevices)
+      const res = await openEnrollmentWindow(Number(ttlValue), maxDevices)
       setRegWindow(res)
       setCountdown(res.remaining_seconds || 0)
     } catch (e) {
@@ -438,27 +449,54 @@ export default function Devices() {
 
   const wizardBody = () => parseManifestLines(manifestText)
 
+  const bumpWizardRequest = () => wizardReq.current.begin()
+
+  const isCurrentWizardRequest = (seq) => wizardReq.current.isCurrent(seq)
+
+  const applyWizardPreview = (state) => {
+    setPreview(state.preview)
+    setManifestPairs(state.manifestPairs)
+    setPendingAlloc(state.pendingAlloc)
+    setResult(state.result)
+    setWizardError(state.wizardError)
+  }
+
+  const resetWizardPreview = () => {
+    const seq = bumpWizardRequest()
+    setWizardBusy(false)
+    applyWizardPreview(emptyWizardPreview())
+    return seq
+  }
+
+  const switchWizardMode = (mode) => {
+    const state = switchedWizardMode(mode)
+    bumpWizardRequest()
+    setWizardBusy(false)
+    setWizardMode(state.wizardMode)
+    applyWizardPreview(state)
+  }
+
   const openWizard = () => {
     setWizardOpen(true)
     setWizardMode('graphical')
     setManifestText('')
-    setPreview(null)
-    setResult(null)
-    setWizardError(null)
+    resetWizardPreview()
     setAllocDevSel([])
     setAllocWkSel([])
     setAllocPrefix('worker-')
     setAllocDevFilter('')
     setAllocWkFilter('')
-    setPendingAlloc(null)
     fetchWizardData()
   }
 
   const closeWizard = () => {
     setWizardOpen(false)
-    setPreview(null)
-    setResult(null)
-    setWizardError(null)
+    resetWizardPreview()
+  }
+
+  // 清单文本变化后旧预览与审批对象失效，必须重新预览
+  const clearManifestPreview = () => {
+    resetWizardPreview()
   }
 
   // 固定按入池时间（first_seen）升序：设备列表/绑定向导的指代顺序（“从上往下第 N 台”）；无 first_seen 排最后
@@ -484,13 +522,18 @@ export default function Devices() {
     return !term || (d.mac || '').toLowerCase().includes(term)
   })
 
-  const toggleAllocDev = (mac) =>
+  const toggleAllocDev = (mac) => {
+    resetWizardPreview()
     setAllocDevSel((prev) => (prev.includes(mac) ? prev.filter((m) => m !== mac) : [...prev, mac]))
+  }
 
-  const toggleAllocWk = (id) =>
+  const toggleAllocWk = (id) => {
+    resetWizardPreview()
     setAllocWkSel((prev) => (prev.includes(id) ? prev.filter((w) => w !== id) : [...prev, id]))
+  }
 
   const toggleAllocDevAll = () => {
+    resetWizardPreview()
     const allChecked = visibleAllocDevs.every((d) => allocDevSel.includes(d.mac))
     setAllocDevSel((prev) =>
       allChecked
@@ -500,10 +543,8 @@ export default function Devices() {
   }
 
   const handlePreview = async () => {
+    const seq = resetWizardPreview()
     setWizardBusy(true)
-    setWizardError(null)
-    setPreview(null)
-    setResult(null)
     try {
       if (wizardMode === 'manifest') {
         const pairs = wizardBody()
@@ -512,6 +553,8 @@ export default function Devices() {
           return
         }
         const res = await batchBindPreview({ mode: 'manifest', pairs })
+        if (!isCurrentWizardRequest(seq)) return
+        setManifestPairs(pairs)
         setPreview(res)
       } else {
         // 图形化顺序分配：设备按列表顺序，worker 按勾选顺序；worker 多则截断，少则按前缀自动补建
@@ -530,6 +573,7 @@ export default function Devices() {
             return
           }
           const res = await batchCreateWorkers({ count: need, name_prefix: prefix })
+          if (!isCurrentWizardRequest(seq)) return
           const ids = [...res.succeeded, ...res.skipped]
             .map((x) => x.worker_id)
             .sort((a, b) => numSuffix(a) - numSuffix(b))
@@ -538,22 +582,28 @@ export default function Devices() {
         }
         setPendingAlloc({ macs, worker_ids: workerIds, created })
         const res = await batchBindPreview({ mode: 'sequential', macs, worker_ids: workerIds })
+        if (!isCurrentWizardRequest(seq)) return
         setPreview(res)
       }
     } catch (err) {
-      setWizardError(err.message)
+      if (isCurrentWizardRequest(seq)) setWizardError(err.message)
     } finally {
-      setWizardBusy(false)
+      if (isCurrentWizardRequest(seq)) setWizardBusy(false)
     }
   }
 
   const handleExecute = async () => {
+    const seq = bumpWizardRequest()
     setWizardBusy(true)
     setWizardError(null)
     try {
       let body
       if (wizardMode === 'manifest') {
-        body = { mode: 'manifest', pairs: wizardBody() }
+        if (!manifestPairs) {
+          setWizardError(t('devices.wizard.allocPreviewFirst'))
+          return
+        }
+        body = { mode: 'manifest', pairs: manifestPairs }
       } else {
         if (!pendingAlloc) {
           setWizardError(t('devices.wizard.allocPreviewFirst'))
@@ -562,18 +612,20 @@ export default function Devices() {
         body = { mode: 'sequential', macs: pendingAlloc.macs, worker_ids: pendingAlloc.worker_ids }
       }
       const res = await batchBind(body)
+      if (!isCurrentWizardRequest(seq)) return
       setResult(res)
       await fetchDevices()
     } catch (err) {
-      setWizardError(err.message)
+      if (isCurrentWizardRequest(seq)) setWizardError(err.message)
     } finally {
-      setWizardBusy(false)
+      if (isCurrentWizardRequest(seq)) setWizardBusy(false)
     }
   }
 
   // 结果页重试：graphical 模式沿用锁定的分配（不重复补建），manifest 重新解析
   const handleRetry = async () => {
     if (wizardMode === 'graphical' && pendingAlloc) {
+      const seq = bumpWizardRequest()
       setWizardBusy(true)
       setWizardError(null)
       setPreview(null)
@@ -584,22 +636,31 @@ export default function Devices() {
           macs: pendingAlloc.macs,
           worker_ids: pendingAlloc.worker_ids,
         })
+        if (!isCurrentWizardRequest(seq)) return
         setPreview(res)
       } catch (err) {
-        setWizardError(err.message)
+        if (isCurrentWizardRequest(seq)) setWizardError(err.message)
       } finally {
-        setWizardBusy(false)
+        if (isCurrentWizardRequest(seq)) setWizardBusy(false)
       }
       return
     }
     await handlePreview()
   }
 
+  const mismatchFields = (m) => (m?.fingerprint_mismatch?.fields || []).join(', ')
+  const mismatchTitle = (m) => {
+    const fields = mismatchFields(m)
+    return fields
+      ? t('devices.wizard.mismatchReason', { reason: fields })
+      : t('devices.wizard.mismatchTag')
+  }
+
   const handleExport = () => {
     try {
       const rows = [
         ['mac', 'worker_id', 'category', 'reason'],
-        ...(preview?.matched || []).map((m) => [m.mac, m.worker_id, 'matched', m.fingerprint_mismatch?.reason || '']),
+        ...(preview?.matched || []).map((m) => [m.mac, m.worker_id, 'matched', mismatchFields(m)]),
         ...(preview?.conflicts || []).map((c) => [c.mac, c.worker_id, 'conflict', c.reason]),
         ...(preview?.not_found || []).map((n) => [n.mac, n.worker_id, 'not_found', n.reason]),
       ]
@@ -794,7 +855,8 @@ export default function Devices() {
                 type="radio"
                 name="wizard-mode"
                 checked={wizardMode === 'manifest'}
-                onChange={() => setWizardMode('manifest')}
+                disabled={wizardBusy}
+                onChange={() => switchWizardMode('manifest')}
               />
               <span>
                 {t('devices.wizard.modeManifest')}
@@ -806,7 +868,8 @@ export default function Devices() {
                 type="radio"
                 name="wizard-mode"
                 checked={wizardMode === 'graphical'}
-                onChange={() => setWizardMode('graphical')}
+                disabled={wizardBusy}
+                onChange={() => switchWizardMode('graphical')}
               />
               <span>
                 {t('devices.wizard.modeGraphical')}
@@ -823,9 +886,13 @@ export default function Devices() {
                   <input
                     type="file"
                     accept=".txt,.csv,text/plain"
+                    disabled={wizardBusy}
                     onChange={async (e) => {
                       const f = e.target.files?.[0]
-                      if (f) setManifestText(await readFile(f))
+                      if (f) {
+                        setManifestText(await readFile(f))
+                        clearManifestPreview()
+                      }
                       e.target.value = ''
                     }}
                   />
@@ -835,7 +902,11 @@ export default function Devices() {
               <textarea
                 className="devices-textarea devices-textarea-mono"
                 value={manifestText}
-                onChange={(e) => setManifestText(e.target.value)}
+                onChange={(e) => {
+                  setManifestText(e.target.value)
+                  clearManifestPreview()
+                }}
+                readOnly={wizardBusy}
                 placeholder={t('devices.wizard.pastePlaceholder')}
                 rows={8}
               />
@@ -866,6 +937,7 @@ export default function Devices() {
                         <input
                           type="checkbox"
                           checked={allocDevSel.includes(d.mac)}
+                          disabled={wizardBusy}
                           onChange={() => toggleAllocDev(d.mac)}
                         />
                         <span className="alloc-mac td-mono">{d.mac}</span>
@@ -884,6 +956,7 @@ export default function Devices() {
                       <input
                         type="checkbox"
                         checked={visibleAllocDevs.every((d) => allocDevSel.includes(d.mac))}
+                        disabled={wizardBusy}
                         onChange={toggleAllocDevAll}
                       />
                       {t('devices.wizard.allocDevicesAll')}
@@ -916,6 +989,7 @@ export default function Devices() {
                           <input
                             type="checkbox"
                             checked={allocWkSel.includes(w.worker_id)}
+                            disabled={wizardBusy}
                             onChange={() => toggleAllocWk(w.worker_id)}
                           />
                           <span className="alloc-mac td-mono">{w.worker_id}</span>
@@ -943,7 +1017,11 @@ export default function Devices() {
                     <label>{t('devices.wizard.allocPrefixLabel')}</label>
                     <Input
                       value={allocPrefix}
-                      onChange={(e) => setAllocPrefix(e.target.value)}
+                      disabled={wizardBusy}
+                      onChange={(e) => {
+                        resetWizardPreview()
+                        setAllocPrefix(e.target.value)
+                      }}
                       style={{ width: 120 }}
                     />
                   </span>
@@ -959,7 +1037,7 @@ export default function Devices() {
               <Button variant="primary" onClick={handlePreview} disabled={wizardBusy}>
                 {wizardBusy ? t('devices.wizard.previewing') : t('devices.wizard.preview')}
               </Button>
-              <Button variant="ghost" onClick={closeWizard}>
+              <Button variant="ghost" onClick={closeWizard} disabled={wizardBusy}>
                 {t('devices.wizard.close')}
               </Button>
             </div>
@@ -998,7 +1076,7 @@ export default function Devices() {
                       <td>{t('devices.wizard.matched')}</td>
                       <td>
                         {m.fingerprint_mismatch && (
-                          <span className="mismatch-tag" title={m.fingerprint_mismatch.reason}>
+                          <span className="mismatch-tag" title={mismatchTitle(m)}>
                             {t('devices.wizard.mismatchTag')}
                           </span>
                         )}
@@ -1033,7 +1111,7 @@ export default function Devices() {
                   message={t('devices.wizard.confirmExecute', { n: preview.summary.ok })}
                   onConfirm={handleExecute}
                 />
-                <Button variant="ghost" onClick={closeWizard}>
+                <Button variant="ghost" onClick={closeWizard} disabled={wizardBusy}>
                   {t('devices.wizard.close')}
                 </Button>
               </div>
@@ -1053,7 +1131,7 @@ export default function Devices() {
                     <li key={`s-${s.mac}`}>
                       <b>{s.mac}</b> → {s.worker_id}
                       {s.fingerprint_mismatch && (
-                        <span className="mismatch-tag" title={s.fingerprint_mismatch.reason}>
+                        <span className="mismatch-tag" title={mismatchTitle(s)}>
                           {t('devices.wizard.mismatchTag')}
                         </span>
                       )}
@@ -1083,7 +1161,7 @@ export default function Devices() {
                 <Button variant="primary" onClick={handleRetry} disabled={wizardBusy}>
                   {t('devices.wizard.retry')}
                 </Button>
-                <Button variant="ghost" onClick={closeWizard}>
+                <Button variant="ghost" onClick={closeWizard} disabled={wizardBusy}>
                   {t('devices.wizard.done')}
                 </Button>
               </div>
@@ -1127,7 +1205,7 @@ export default function Devices() {
               <Select
                 label=""
                 name="reg-ttl"
-                value={ttlChoice}
+                value={ttlValue}
                 onChange={(e) => setTtlChoice(e.target.value)}
                 options={TTL_OPTIONS(t, maxTtlMinutes)}
                 style={{ minWidth: 110 }}

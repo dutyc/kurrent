@@ -648,10 +648,14 @@ func tlsSnippetCheck(env HostEnv) HostCheck {
 }
 
 // deploymentChecks 校验状态根与部署记录：状态必须落在仓库之外、目录 0700 且属于
-// 当前用户；记录存在且可解析。未注入部署上下文（单元测试）时不产生检查项。
+// 当前用户；记录存在且可解析。未配置状态根时显式 SKIP（--strict 视为失败）。
 func deploymentChecks(env HostEnv, root string) []HostCheck {
 	if !env.DeploymentChecked {
-		return nil
+		const detail = "not checked: no state root configured (pass --state-dir or set KURRENT_STATE_DIR)"
+		return []HostCheck{
+			{ID: "control.state-root", Title: "state root outside the repository", Status: checkSkip, Detail: detail},
+			{ID: "control.Deployment-record", Title: "deployment record", Status: checkSkip, Detail: detail},
+		}
 	}
 	stateRoot := env.StateRoot
 	if stateRoot == "" {

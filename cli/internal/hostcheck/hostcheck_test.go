@@ -283,6 +283,32 @@ func TestSkipIsNotPass(t *testing.T) {
 	}
 }
 
+func TestDeploymentChecksSkipWithoutStateRoot(t *testing.T) {
+	env := HostEnv{
+		lookPath: fakeTools("ss"),
+		output:   fakeCommands(map[string]string{commandKey("ss", "-H", "-lnt"): ""}),
+		uid:      func() int { return 1000 },
+	}
+	report := RunHostChecks(env, t.TempDir(), RoleControl)
+	for _, id := range []string{"control.state-root", "control.Deployment-record"} {
+		if got := statusOf(report, id); got != checkSkip {
+			t.Errorf("%s = %s, want skip", id, got)
+		}
+	}
+	for _, c := range report.Checks {
+		if (c.ID == "control.state-root" || c.ID == "control.Deployment-record") &&
+			!strings.Contains(c.Detail, "no state root configured") {
+			t.Errorf("%s detail = %q, want no-state-root explanation", c.ID, c.Detail)
+		}
+	}
+	if report.Blocks(false) {
+		t.Fatal("missing state root must not block by default")
+	}
+	if !report.Blocks(true) {
+		t.Fatal("--strict must treat skipped deployment checks as a failure")
+	}
+}
+
 func TestControlContainerChecks(t *testing.T) {
 	psKey := commandKey("docker", "ps", "--format", composePSFormat)
 	cpInspectKey := commandKey("docker", "inspect", "cp1", "--format", testMountFormat)

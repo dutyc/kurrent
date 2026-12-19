@@ -34,6 +34,7 @@ export function agentSummary(agents) {
 export function attestationFailures(devices) {
   if (!Array.isArray(devices)) return null
   return devices.filter((device) => {
+    if (device?.state === 'revoked') return false
     const attestation = device?.attestation || {}
     return (
       attestation.state === 'mismatch' ||

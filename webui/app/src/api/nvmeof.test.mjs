@@ -25,6 +25,10 @@ test('ownerKind and ownerWorker classify ownership', () => {
   assert.equal(ownerKind('operator'), 'operator')
   assert.equal(ownerKind('foreign'), 'foreign')
   assert.equal(ownerKind('system:worker-01'), 'system')
+  assert.equal(ownerKind('system'), 'system')
+  assert.equal(ownerKind(''), 'unknown')
+  assert.equal(ownerKind(undefined), 'unknown')
+  assert.equal(ownerKind('something-else'), 'unknown')
   assert.equal(ownerWorker('system:worker-01'), 'worker-01')
   assert.equal(ownerWorker('operator'), '')
 })
@@ -116,4 +120,33 @@ test('adoptReady requires operator parents before adopting dependent foreign obj
   assert.equal(adoptReady(adopted, ns), true)
   assert.equal(adoptReady(adopted, grant), true)
   assert.equal(adoptReady(adopted, link), true)
+})
+
+test('adoptReady rejects missing or deleted parents and accepts the protected port', () => {
+  const operatorSub = { id: 'n1', kind: 'subsystem', owner: 'operator' }
+  const operatorVol = { id: 'v1', kind: 'volume', owner: 'operator' }
+  const operatorHost = { id: 'h1', kind: 'host', owner: 'operator' }
+  const ns = { id: 'n1/1', kind: 'namespace', owner: 'foreign', spec: { nqn: 'n1', volume: 'v1' } }
+  const grant = { id: 'n1/h1', kind: 'grant', owner: 'foreign', spec: { nqn: 'n1', hostnqn: 'h1' } }
+  const link = { id: '1/n1', kind: 'port_link', owner: 'foreign', spec: { port_id: '1', nqn: 'n1' } }
+  const base = { resources: { subsystems: [operatorSub], volumes: [operatorVol], hosts: [operatorHost], ports: [] } }
+  // missing port is not adoptable even when the subsystem is operator-owned
+  assert.equal(adoptReady(base, link), false)
+  const protectedPort = { id: '1', kind: 'port', owner: 'system', protected: true }
+  assert.equal(adoptReady({ ...base, resources: { ...base.resources, ports: [protectedPort] } }, link), true)
+  assert.equal(adoptReady({
+    ...base,
+    resources: { ...base.resources, ports: [{ ...protectedPort, deleted: true }] },
+  }, link), false)
+
+  for (const deleted of [
+    { resources: { ...base.resources, subsystems: [{ ...operatorSub, deleted: true }] } },
+    { resources: { ...base.resources, volumes: [{ ...operatorVol, deleted: true }] } },
+  ]) {
+    assert.equal(adoptReady(deleted, ns), false)
+  }
+  const deletedHost = { resources: { ...base.resources, hosts: [{ ...operatorHost, deleted: true }] } }
+  assert.equal(adoptReady(deletedHost, grant), false)
+  assert.equal(adoptReady(base, ns), true)
+  assert.equal(adoptReady(base, grant), true)
 })

@@ -8,7 +8,9 @@
 package deploy
 
 import (
+	"bytes"
 	"crypto/rand"
+	"encoding/json"
 	"fmt"
 	"io"
 	"io/fs"
@@ -22,8 +24,9 @@ import (
 
 // effectiveUID / statPath 变量化供测试注入属主与存在性判定。
 var (
-	effectiveUID = os.Geteuid
-	statPath     = os.Stat
+	effectiveUID  = os.Geteuid
+	statPath      = os.Stat
+	removeAllPath = os.RemoveAll
 )
 
 const chownRemediation = `sudo chown -R "$(id -u):$(id -g)" %s`
@@ -310,10 +313,17 @@ func PreflightControlPlane(q DeployQuery, legacy legacyLayout, adopt bool) error
 			return err
 		}
 		// 迁移失败（凭据交换/自检）后状态根已有本机副本，记录仍为 bootstrapping：
-		// 这是同一次事务的续跑，不能按“目标非空”拒绝；其余情况仍须空目录。
+		// 这是同一次事务的续跑，不能按“目标非空”拒绝；其余情况按角色检查子树。
 		if !resumableBootstrap(q) {
-			if err := AssertStateTargetEmpty(q.StateDir); err != nil {
+			if err := AssertControlPlaneTargetAdoptable(q.RepoRoot, q); err != nil {
 				return err
+			}
+			storagerDir := filepath.Join(q.RepoRoot, "storager")
+			if DetectLegacyStorageState(storagerDir).Present() ||
+				q.Record == nil || !q.Record.Roles.Storage {
+				if err := AssertStorageTargetAdoptable(storagerDir, q); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -337,29 +347,285 @@ func AssertRecordedStatePresent(q DeployQuery) error {
 	return nil
 }
 
-// AssertStateTargetEmpty 迁移前要求状态根不存在或为空：绝不往有数据的目录里合并旧状态。
 // resumableBootstrap 判断状态根是否属于一次中断的本机部署（记录匹配且仍在 bootstrapping）。
 func resumableBootstrap(q DeployQuery) bool {
 	rec := q.Record
 	return rec != nil &&
 		rec.StateDir == q.StateDir &&
-		rec.RepoRoot == q.RepoRoot &&
 		rec.Roles.ControlPlane &&
 		rec.Status == StatusBootstrapping
 }
 
-func AssertStateTargetEmpty(stateDir string) error {
-	entries, err := os.ReadDir(stateDir)
+const stateMigrationMarker = ".adopt-state.json"
+
+type stateMigrationMark struct {
+	StateDir  string `json:"stateDir"`
+	Committed bool   `json:"committed"`
+}
+
+func readMigrationMarker(path string, q DeployQuery) (stateMigrationMark, bool) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return stateMigrationMark{}, false
+	}
+	var mark stateMigrationMark
+	if json.Unmarshal(data, &mark) != nil || mark.StateDir == "" ||
+		filepath.Clean(mark.StateDir) != filepath.Clean(q.StateDir) {
+		return stateMigrationMark{}, false
+	}
+	return mark, true
+}
+
+func migrationMarkerMatches(path string, q DeployQuery) bool {
+	_, ok := readMigrationMarker(path, q)
+	return ok
+}
+
+// MarkControlPlaneMigration records an in-progress control-plane adoption so a
+// retry after a later failure is allowed without treating unrelated state as resumable.
+func MarkControlPlaneMigration(q DeployQuery) error {
+	return writeMigrationMarker(controlPlaneMigrationMarkerPath(q), q, false)
+}
+
+func CommitControlPlaneMigration(q DeployQuery) error {
+	return writeMigrationMarker(controlPlaneMigrationMarkerPath(q), q, true)
+}
+
+func ControlPlaneMigrationCommitted(q DeployQuery) bool {
+	mark, ok := readMigrationMarker(controlPlaneMigrationMarkerPath(q), q)
+	return ok && mark.Committed
+}
+
+func ClearControlPlaneMigration(q DeployQuery) error {
+	return clearMigrationMarker(controlPlaneMigrationMarkerPath(q), "control-plane")
+}
+
+func controlPlaneMigrationMarkerPath(q DeployQuery) string {
+	return filepath.Join(q.ControlPlane().Root, stateMigrationMarker)
+}
+
+// MarkStorageMigration records an in-progress storage adoption so a retry after
+// a later failure is allowed without treating unrelated storage state as resumable.
+func MarkStorageMigration(q DeployQuery) error {
+	return writeMigrationMarker(storageMigrationMarkerPath(q), q, false)
+}
+
+func CommitStorageMigration(q DeployQuery) error {
+	return writeMigrationMarker(storageMigrationMarkerPath(q), q, true)
+}
+
+func StorageMigrationCommitted(q DeployQuery) bool {
+	mark, ok := readMigrationMarker(storageMigrationMarkerPath(q), q)
+	return ok && mark.Committed
+}
+
+func ClearStorageMigration(q DeployQuery) error {
+	return clearMigrationMarker(storageMigrationMarkerPath(q), "storage")
+}
+
+func storageMigrationMarkerPath(q DeployQuery) string {
+	return filepath.Join(q.Storager("").Root, stateMigrationMarker)
+}
+
+func writeMigrationMarker(path string, q DeployQuery, committed bool) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return fmt.Errorf("create %s: %w", filepath.Dir(path), err)
+	}
+	data, err := json.Marshal(stateMigrationMark{
+		StateDir:  q.StateDir,
+		Committed: committed,
+	})
+	if err != nil {
+		return fmt.Errorf("encode migration marker: %w", err)
+	}
+	if err := fsx.WriteFileAtomic(path, append(data, '\n'), 0o600); err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	return nil
+}
+
+func clearMigrationMarker(path, label string) error {
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("remove %s migration marker: %w", label, err)
+	}
+	return nil
+}
+
+// AssertControlPlaneTargetAdoptable checks only the control-plane subtree so a
+// shared state root with storage state is allowed. A non-empty subtree is accepted
+// when it carries this deployment's migration marker or only contains files
+// already copied from the legacy control-plane state.
+func AssertControlPlaneTargetAdoptable(repoRoot string, q DeployQuery) error {
+	target := q.ControlPlane().Root
+	entries, err := os.ReadDir(target)
 	if os.IsNotExist(err) {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("inspect state directory %s: %w", stateDir, err)
+		return fmt.Errorf("inspect control-plane state directory %s: %w", target, err)
 	}
-	if len(entries) > 0 {
-		return fmt.Errorf("state directory already contains data: %s (choose an empty --state-dir before adopting legacy state)", stateDir)
+	if len(entries) == 0 {
+		return nil
 	}
-	return nil
+	if migrationMarkerMatches(controlPlaneMigrationMarkerPath(q), q) {
+		return nil
+	}
+	if controlPlaneTargetMatchesLegacy(repoRoot, q, target) {
+		return nil
+	}
+	return fmt.Errorf("control-plane state directory already contains data: %s (choose an empty --state-dir or remove %s before adopting legacy state)",
+		target, target)
+}
+
+func controlPlaneTargetMatchesLegacy(repoRoot string, q DeployQuery, target string) bool {
+	legacy := LegacyControlPlanePaths(repoRoot)
+	legacyDnsmasq := map[string]bool{
+		"dnsmasq.conf": true, "dhcp-hosts.conf": true, "dnsmasq.leases": true,
+	}
+	ok := true
+	_ = filepath.WalkDir(target, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			ok = false
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(target, path)
+		if err != nil {
+			ok = false
+			return err
+		}
+		parts := strings.Split(rel, string(os.PathSeparator))
+		var src string
+		switch {
+		case parts[0] == "state":
+			src = filepath.Join(legacy.State, filepath.Join(parts[1:]...))
+		case len(parts) == 2 && parts[0] == "dnsmasq" && legacyDnsmasq[parts[1]]:
+			src = filepath.Join(repoRoot, "dnsmasq", parts[1])
+		}
+		if src == "" || !filesEqual(path, src) {
+			ok = false
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return ok
+}
+
+// AssertStorageTargetAdoptable checks only the storager subtree so a shared
+// state root with control-plane state is allowed. A non-empty storager subtree
+// is accepted when it carries the marker for an interrupted adoption or only
+// contains files already copied from this legacy state (including the CP trust anchor).
+func AssertStorageTargetAdoptable(storagerDir string, q DeployQuery) error {
+	target := q.Storager("").Root
+	entries, err := os.ReadDir(target)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("inspect storage state directory %s: %w", target, err)
+	}
+	if len(entries) == 0 {
+		return nil
+	}
+	if migrationMarkerMatches(storageMigrationMarkerPath(q), q) {
+		return nil
+	}
+	if storageTargetMatchesLegacy(storagerDir, q, target) {
+		return nil
+	}
+	return fmt.Errorf("storage state directory already contains data: %s (choose an empty --state-dir or remove %s before adopting legacy state)",
+		target, target)
+}
+
+func storageTargetMatchesLegacy(storagerDir string, q DeployQuery, target string) bool {
+	repoRoot := filepath.Dir(storagerDir)
+	legacySources := []struct{ targetRel, source string }{
+		{"state", filepath.Join(storagerDir, "state")},
+		{"bootstrap", filepath.Join(storagerDir, "bootstrap")},
+		{"logs", filepath.Join(storagerDir, "agent", "logs")},
+	}
+	ok := true
+	_ = filepath.WalkDir(target, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			ok = false
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(target, path)
+		if err != nil {
+			ok = false
+			return err
+		}
+		parts := strings.Split(rel, string(os.PathSeparator))
+		if len(parts) == 2 && parts[0] == "certs" && parts[1] == "cp-ca.crt" {
+			return nil
+		}
+		var src string
+		for _, item := range legacySources {
+			if parts[0] == item.targetRel {
+				src = filepath.Join(item.source, filepath.Join(parts[1:]...))
+				break
+			}
+		}
+		if src == "" && len(parts) >= 2 && parts[0] == "pki" &&
+			(strings.HasPrefix(parts[1], "agent-") || strings.HasPrefix(parts[1], "nvmet-")) {
+			src = filepath.Join(repoRoot, "control_plane", "state", "pki", "components",
+				filepath.Join(parts[1:]...))
+		}
+		if src == "" || !filesEqual(path, src) {
+			ok = false
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return ok
+}
+
+const maxAdoptionCompareBytes = 256 << 20
+
+func filesEqual(a, b string) bool {
+	fa, err := os.Lstat(a)
+	if err != nil || !fa.Mode().IsRegular() {
+		return false
+	}
+	fb, err := os.Lstat(b)
+	if err != nil || !fb.Mode().IsRegular() {
+		return false
+	}
+	if fa.Size() != fb.Size() || fa.Size() > maxAdoptionCompareBytes {
+		return false
+	}
+	f1, err := os.Open(a)
+	if err != nil {
+		return false
+	}
+	defer f1.Close()
+	f2, err := os.Open(b)
+	if err != nil {
+		return false
+	}
+	defer f2.Close()
+	buf1 := make([]byte, 64*1024)
+	buf2 := make([]byte, 64*1024)
+	for {
+		n1, err1 := io.ReadFull(f1, buf1)
+		n2, err2 := io.ReadFull(f2, buf2)
+		if n1 != n2 || !bytes.Equal(buf1[:n1], buf2[:n2]) {
+			return false
+		}
+		done1 := err1 == io.EOF || err1 == io.ErrUnexpectedEOF
+		done2 := err2 == io.EOF || err2 == io.ErrUnexpectedEOF
+		if done1 || done2 {
+			return done1 && done2
+		}
+		if err1 != nil || err2 != nil {
+			return false
+		}
+	}
 }
 
 // PrepareControlPlaneState 创建控制面状态布局并种下 compose 文件挂载点。
@@ -554,11 +820,127 @@ func adoptNodePKI(legacyState, stateRoot string) error {
 		}
 		src := filepath.Join(srcRoot, name)
 		dst := filepath.Join(stateRoot, "storager", "pki", name)
-		if err := copyTreeVerified(src, dst); err != nil {
+		if err := adoptNodePKIDir(src, dst); err != nil {
 			return fmt.Errorf("migrate node PKI %s: %w", name, err)
 		}
 	}
 	return nil
+}
+
+// adoptNodePKIDir 在新状态根已有 PKI 时保留既有文件：全部一致或缺失时才补齐，
+// 任一文件分叉则整目录跳过，避免旧控制面副本覆盖运行中节点已轮换的证书。
+func adoptNodePKIDir(src, dst string) error {
+	dstInfo, err := os.Lstat(dst)
+	if os.IsNotExist(err) {
+		return copyTreeVerified(src, dst)
+	}
+	if err != nil {
+		return err
+	}
+	if !dstInfo.IsDir() || dstInfo.Mode()&fs.ModeSymlink != 0 {
+		return fmt.Errorf("node PKI target %s is not a directory", dst)
+	}
+	missing, diverged, err := comparePKITree(src, dst)
+	if err != nil {
+		return err
+	}
+	if diverged {
+		fmt.Fprintf(os.Stderr, "kurrent: keeping existing node PKI %s (differs from legacy control-plane state)\n", dst)
+		return nil
+	}
+	for _, rel := range missing {
+		srcPath := filepath.Join(src, rel)
+		dstPath := filepath.Join(dst, rel)
+		info, err := os.Lstat(srcPath)
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("refusing to migrate special file %s", srcPath)
+		}
+		if err := os.MkdirAll(filepath.Dir(dstPath), 0o700); err != nil {
+			return err
+		}
+		if err := copyFile(srcPath, dstPath, info.Mode().Perm()); err != nil {
+			return err
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	return verifyTree(src, dst)
+}
+
+func comparePKITree(src, dst string) ([]string, bool, error) {
+	srcFiles := make(map[string]struct{})
+	err := filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		if d.Type()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("refusing to migrate symlink %s", path)
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("refusing to migrate special file %s", path)
+		}
+		srcFiles[rel] = struct{}{}
+		return nil
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	var missing []string
+	diverged := false
+	for rel := range srcFiles {
+		srcPath := filepath.Join(src, rel)
+		dstPath := filepath.Join(dst, rel)
+		info, err := os.Lstat(dstPath)
+		if os.IsNotExist(err) {
+			missing = append(missing, rel)
+			continue
+		}
+		if err != nil {
+			return nil, false, err
+		}
+		if !info.Mode().IsRegular() || !filesEqual(dstPath, srcPath) {
+			diverged = true
+			break
+		}
+	}
+	if !diverged {
+		err = filepath.WalkDir(dst, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() {
+				return nil
+			}
+			rel, err := filepath.Rel(dst, path)
+			if err != nil {
+				return err
+			}
+			if _, ok := srcFiles[rel]; !ok {
+				diverged = true
+				return fs.SkipAll
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, false, err
+		}
+	}
+	return missing, diverged, nil
 }
 
 // AdoptStorageState 把旧节点状态复制到新状态根。
@@ -605,7 +987,7 @@ func RemoveLegacyControlPlaneState(repoRoot string) error {
 		filepath.Join(repoRoot, "dnsmasq", "dhcp-hosts.conf"),
 		filepath.Join(repoRoot, "dnsmasq", "dnsmasq.leases"),
 	} {
-		if err := os.RemoveAll(p); err != nil {
+		if err := removeAllPath(p); err != nil {
 			return fmt.Errorf("remove legacy %s: %w", p, err)
 		}
 	}
@@ -619,7 +1001,7 @@ func RemoveLegacyStorageState(storagerDir string) error {
 		filepath.Join(storagerDir, "bootstrap"),
 		filepath.Join(storagerDir, "agent", "logs"),
 	} {
-		if err := os.RemoveAll(p); err != nil {
+		if err := removeAllPath(p); err != nil {
 			return fmt.Errorf("remove legacy %s: %w", p, err)
 		}
 	}

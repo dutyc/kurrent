@@ -191,6 +191,7 @@ function serviceCheck(assets, probes) {
   }
   if (chain.length === 0 || issues.length > 0) return { status: 'blocked', detail }
   if (detail.menuStatus !== 'ok') return { status: 'degraded', detail }
+  if (probes === null) return { status: 'unknown', detail }
   if (unreachable.length > 0) return { status: 'blocked', detail }
   return { status: 'normal', detail }
 }
@@ -287,9 +288,10 @@ export function buildBootChecks({
   probes = null,
   now = Date.now(),
 } = {}) {
+  const service = serviceCheck(assets, probes)
   const checks = [
     { id: 'firmware', ...firmwareCheck(assets) },
-    { id: 'service', ...serviceCheck(assets, probes) },
+    { id: 'service', ...service },
     { id: 'dataPlane', ...dataPlaneCheck(agents) },
     { id: 'workers', ...workerCheck(workers) },
     { id: 'report', ...reportCheck(devices, now) },
@@ -298,12 +300,15 @@ export function buildBootChecks({
   if (secureBoot) checks.splice(1, 0, { id: 'secureBoot', ...secureBoot })
   const counted = checks.filter((check) => check.status !== 'unknown')
   const normal = counted.filter((check) => check.status === 'normal').length
+  const servicePending = Boolean(assets) && probes === null && service.status === 'unknown'
   const overall = counted.some((check) => check.status === 'blocked')
     ? 'blocked'
     : counted.some((check) => check.status === 'degraded')
       ? 'degraded'
-      : counted.length > 0
-        ? 'normal'
-        : 'unknown'
+      : servicePending
+        ? 'unknown'
+        : counted.length > 0
+          ? 'normal'
+          : 'unknown'
   return { checks, overall, counted: counted.length, normal }
 }

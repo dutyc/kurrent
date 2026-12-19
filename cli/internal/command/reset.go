@@ -412,7 +412,7 @@ func (r *resetRun) controlComposeFile() string {
 
 func (r *resetRun) storageComposeFile() string {
 	dir := "nvmeof"
-	if r.backend == "iscsi" {
+	if r.backend == "stgt" || r.backend == "lio" {
 		dir = "iscsi"
 	}
 	path := filepath.Join(r.q.RepoRoot, "storager", dir, "docker-compose.yml")

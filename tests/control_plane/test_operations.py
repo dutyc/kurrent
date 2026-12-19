@@ -60,6 +60,21 @@ class TestOperations:
         assert body["entries"][0]["id"] > body["entries"][1]["id"]
         assert body["next_cursor"] == body["entries"][0]["id"]
 
+    def test_latest_page_desc_before_pagination(self, client, auth_headers):
+        for mac in (MAC_A, MAC_B, "00:11:22:33:44:99"):
+            client.post("/devices", json={"mac": mac}, headers=auth_headers)
+        page1 = client.get(
+            "/operations", params={"limit": 2, "order": "desc"}, headers=auth_headers
+        ).json()
+        assert [e["mac"] for e in page1["entries"]] == ["00:11:22:33:44:99", MAC_B]
+        page2 = client.get(
+            "/operations",
+            params={"limit": 2, "order": "desc", "before": page1["entries"][-1]["id"]},
+            headers=auth_headers,
+        ).json()
+        assert [e["mac"] for e in page2["entries"]] == [MAC_A]
+        assert page2["entries"][0]["id"] < page1["entries"][-1]["id"]
+
     def test_negative_limit_rejected(self, client, auth_headers):
         client.post("/devices", json={"mac": MAC_A}, headers=auth_headers)
         for params in ({"limit": -1}, {"limit": -1, "order": "desc"}):

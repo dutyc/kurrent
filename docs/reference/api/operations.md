@@ -17,6 +17,7 @@ title: "运维与验证"
 | 参数 | 必填 | 默认值 | 说明 |
 |---|---:|---|---|
 | `since` | 否 | `0` | 只返回 `id > since` 的记录 |
+| `before` | 否 | — | 只返回 `id < before` 的记录；配合 `order=desc` 读取更早一页 |
 | `limit` | 否 | `1000` | 最多返回多少条 |
 | `mac` | 否 | — | 仅返回该设备（MAC）的操作（规范化后按 `mac` 字段过滤，先过滤再计 `limit`），用于设备绑定记录查看 |
 | `op` | 否 | — | 仅返回该操作类型（如 `platform.enroll`、`storage.resource.create.namespace`），先过滤再计 `limit` |
@@ -26,7 +27,7 @@ title: "运维与验证"
 | `resource_id` | 否 | — | 按存储资源标识过滤 |
 | `actor` | 否 | — | 按操作主体过滤 |
 | `status` | 否 | — | 按操作状态过滤（如 `ok` / `pending` / `partial` / `failed` / `skipped`） |
-| `order` | 否 | `asc` | `asc` 按写入顺序返回；`desc` 只取最新一页并按新到旧返回（概览类查询用），`next_cursor` 为该页最新条目的 `id` |
+| `order` | 否 | `asc` | `asc` 按写入顺序返回；`desc` 按新到旧返回最新一页，`next_cursor` 为该页最新条目的 `id`；向更早记录翻页时把该页最早条目的 `id` 作为 `before` |
 
 ### curl
 
@@ -48,6 +49,13 @@ curl -s "$BASE_URL/operations?since=10&limit=100" \
 
 ```bash
 curl -s "$BASE_URL/operations?limit=10&order=desc" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+读取更早一页（传入上一页最早条目的 `id`）：
+
+```bash
+curl -s "$BASE_URL/operations?limit=10&order=desc&before=42" \
   -H "Authorization: Bearer $TOKEN"
 ```
 

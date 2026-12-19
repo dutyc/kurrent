@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # P1/P2/P3 部署形态验收：在真实容器上验证 I1/I2/I9/I11、主体类隔离、会话吊销、
-# token scope、CRL 落盘与审计字段。前置：docker compose up -d 已运行；宿主机有 curl/python3。
-set -u
+# token scope、CRL 落盘与审计字段。前置：docker compose up -d 已运行；宿主机有 curl/python3/ss。
+set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 # 运行时状态在仓库外的状态根；旧布局仍在仓库内时回退到 control_plane/state。
@@ -59,14 +59,14 @@ check_code 200 "admin certificate accesses the management plane" \
 check_code 401 "/config rejects forged identity headers" \
     "$(code -H 'X-Client-Cert-DN: CN=admin,O=admin' "$BASE/api/cp/config")"
 CONFIG_JSON=$(curl -sk --max-time 5 --cert "$CERT" --key "$KEY" "$BASE/api/cp/config")
-if printf '%s' "$CONFIG_JSON" | grep -q '"configHash"'; then
+if grep -q '"configHash"' <<< "$CONFIG_JSON"; then
     pass "GET /config returns the effective declaration and configHash"
 else
     fail "GET /config did not return configHash"
 fi
 WINDOW_JSON=$(curl -sk --max-time 5 --cert "$CERT" --key "$KEY" \
     "$BASE/api/cp/settings/enrollment-window")
-if printf '%s' "$WINDOW_JSON" | grep -q '"limits"'; then
+if grep -q '"limits"' <<< "$WINDOW_JSON"; then
     pass "registration window returns limit declarations"
 else
     fail "registration window did not return limits"
@@ -117,7 +117,12 @@ if docker exec kurrent-webui test -s /etc/nginx/pki/ca-bundle.pem; then
 else
     fail "nginx container is missing /etc/nginx/pki/ca-bundle.pem"
 fi
-if docker exec kurrent-webui sh -c 'ls /etc/nginx/pki/*.key 2>/dev/null' | grep -q .; then
+NGINX_KEYS=$(docker exec kurrent-webui sh -c \
+    'for f in /etc/nginx/pki/*.key; do [ -e "$f" ] && printf "%s\n" "$f"; done; exit 0')
+NGINX_KEYS_RC=$?
+if [ "$NGINX_KEYS_RC" -ne 0 ]; then
+    fail "could not inspect PKI files in the nginx container (rc=$NGINX_KEYS_RC)"
+elif [ -n "$NGINX_KEYS" ]; then
     fail "a PKI private key is present in the nginx container"
 else
     pass "no PKI private key in the nginx container"
@@ -173,10 +178,12 @@ else
     printf 'SKIP  component CRL response assertion (no usable component certificate)\n'
 fi
 check_code 200 "public nodes.crl is anonymously available" "$(code "$BASE/crl/nodes.crl")"
-if curl -sk --max-time 5 "$BASE/crl/nodes.crl" | head -1 | grep -q 'BEGIN X509 CRL'; then
-    pass "public nodes.crl returns PEM"
-else
+if ! CRL_PEM=$(curl -sk --max-time 5 "$BASE/crl/nodes.crl"); then
+    fail "public nodes.crl could not be fetched"
+elif [[ "$CRL_PEM" != *"-----BEGIN X509 CRL-----"* ]]; then
     fail "public nodes.crl is not a PEM CRL"
+else
+    pass "public nodes.crl returns PEM"
 fi
 check_code 405 "public nodes.crl rejects POST" "$(code -X POST "$BASE/crl/nodes.crl")"
 check_code 401 "the control CA ledger requires authentication" "$(code "$BASE/api/cp/pki/control")"
@@ -225,7 +232,11 @@ if [ -n "$TOKEN" ]; then
         "$(code -X DELETE -H "Authorization: Bearer $TOKEN" "$BASE/api/cp/devices/revoked")"
     check_code 200 "revoke the readonly token" \
         "$(code -X DELETE --cert "$CERT" --key "$KEY" "$BASE/api/cp/pki/tokens/$TOKEN_ID")"
-    if docker exec kurrent-control-plane python -c 'import sqlite3; c=sqlite3.connect("/app/state/audit.db"); [print("|".join(str(v) for v in r)) for r in c.execute("select * from auth_audit")]' | grep -qF "$TOKEN"; then
+    AUDIT_DUMP=$(docker exec kurrent-control-plane python -c 'import sqlite3; c=sqlite3.connect("/app/state/audit.db"); [print("|".join(str(v) for v in r)) for r in c.execute("select * from auth_audit")]')
+    AUDIT_RC=$?
+    if [ "$AUDIT_RC" -ne 0 ]; then
+        fail "could not read the audit records (rc=$AUDIT_RC)"
+    elif grep -qF -- "$TOKEN" <<< "$AUDIT_DUMP"; then
         fail "the audit records contain a plaintext token"
     else
         pass "the audit records do not contain a plaintext token"
@@ -246,8 +257,12 @@ if [ -n "$ENROLL_TOKEN" ]; then
         "$(code -H "Authorization: Bearer $ENROLL_TOKEN" "$BASE/api/cp/pki/tokens")"
     check_code 403 "enroll token cannot exchange a session" \
         "$(code -X POST -H "Authorization: Bearer $ENROLL_TOKEN" "$BASE/api/cp/session")"
+    check_code 403 "enroll token cannot bind an explicit agent_id" \
+        "$(code -X POST -H "Authorization: Bearer $ENROLL_TOKEN" \
+            -H 'Content-Type: application/json' -d '{"usage":"bootstrap","agent_id":"abcdef123456"}' \
+            "$BASE/api/cp/pki/tokens")"
     BOOT_JSON=$(curl -sk --max-time 5 -H "Authorization: Bearer $ENROLL_TOKEN" \
-        -H 'Content-Type: application/json' -d '{"usage":"bootstrap","agent_id":"abcdef123456"}' \
+        -H 'Content-Type: application/json' -d '{"usage":"bootstrap"}' \
         "$BASE/api/cp/pki/tokens")
     BOOT_ID=$(printf '%s' "$BOOT_JSON" | python3 -c \
         'import json,sys; d=json.load(sys.stdin); print(d.get("token","").split(".")[0])' 2>/dev/null)
@@ -266,8 +281,11 @@ fi
 
 # ── nvmet 部署最小权限：Agent 不需要 docker.sock ──
 if docker inspect storager-agent >/dev/null 2>&1; then
-    if docker inspect storager-agent --format '{{range .Mounts}}{{.Destination}} {{end}}' \
-        | grep -q '/var/run/docker.sock'; then
+    MOUNTS=$(docker inspect storager-agent --format '{{range .Mounts}}{{.Destination}} {{end}}')
+    MOUNTS_RC=$?
+    if [ "$MOUNTS_RC" -ne 0 ]; then
+        fail "could not inspect storager-agent mounts (rc=$MOUNTS_RC)"
+    elif grep -q '/var/run/docker.sock' <<< "$MOUNTS"; then
         fail "storager-agent still mounts docker.sock"
     else
         pass "storager-agent does not mount docker.sock"
@@ -275,10 +293,18 @@ if docker inspect storager-agent >/dev/null 2>&1; then
 fi
 
 # ── nvmet-host 管理面收口：共享卷 UDS，无 TCP 监听 ──
-if ss -H -lnt 2>/dev/null | grep -q ':4841 '; then
-    fail "the host still listens on TCP 4841"
+if ! command -v ss >/dev/null 2>&1; then
+    fail "ss is required to verify the host does not listen on TCP 4841"
 else
-    pass "the host does not listen on TCP 4841"
+    LISTENERS=$(ss -H -lnt)
+    LISTENERS_RC=$?
+    if [ "$LISTENERS_RC" -ne 0 ]; then
+        fail "could not list host TCP listeners (rc=$LISTENERS_RC)"
+    elif grep -q ':4841 ' <<< "$LISTENERS"; then
+        fail "the host still listens on TCP 4841"
+    else
+        pass "the host does not listen on TCP 4841"
+    fi
 fi
 if docker exec kurrent-nvmet-host test -S /run/kurrent/nvmet/nvmet-host.sock; then
     pass "the nvmet-host UDS exists"
@@ -324,14 +350,17 @@ fi
 rm -f "$TFTP_LINK"
 
 # ── 管理面响应不可缓存 ──
-if curl -sk --max-time 5 --cert "$CERT" --key "$KEY" -D - -o /dev/null \
-    "$BASE/api/cp/devices" | grep -qi '^cache-control: no-store'; then
+if ! CACHE_HEADERS=$(curl -sk --max-time 5 --cert "$CERT" --key "$KEY" -D - -o /dev/null \
+    "$BASE/api/cp/devices"); then
+    fail "could not fetch management response headers"
+elif grep -qi '^cache-control: no-store' <<< "$CACHE_HEADERS"; then
     pass "management responses carry Cache-Control: no-store"
 else
     fail "management responses are missing Cache-Control: no-store"
 fi
-BOOT_VARS=$(curl -sk --max-time 5 "$BASE/boot-vars?hostname=worker-01&format=json")
-if printf '%s' "$BOOT_VARS" | grep -q 'nbft_secret\|nbft_tls_psk'; then
+if ! BOOT_VARS=$(curl -sk --max-time 5 "$BASE/boot-vars?hostname=worker-01&format=json"); then
+    fail "could not fetch an unsigned /boot-vars response"
+elif grep -q 'nbft_secret\|nbft_tls_psk' <<< "$BOOT_VARS"; then
     fail "an unsigned /boot-vars response contains data-plane credentials"
 else
     pass "an unsigned /boot-vars response has no data-plane credentials"

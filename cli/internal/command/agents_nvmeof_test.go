@@ -116,6 +116,33 @@ func TestAgentsNvmeofHelpLeavesResolve(t *testing.T) {
 	}
 }
 
+func TestAgentsNvmeofPortAddressFamilyMatchesBackend(t *testing.T) {
+	isolateCLI(t)
+	stub := newAPIStub(t, 201, `{"status":"ok","operation_id":"op-port"}`)
+	code, _, stderr := captureCLI(t, func() {
+		cmdAgentsNvmeof([]string{"ports", "create", "a1b2c3d4e5f6",
+			"--port-id", "3", "--trsvcid", "4431", "--adrfam", "ipv6", "--traddr", "::ffff:192.0.2.1"})
+	})
+	if code != 0 {
+		t.Fatalf("IPv4-mapped IPv6 should be accepted as ipv6: code=%d stderr=%s", code, stderr)
+	}
+	if stub.HitCount() != 1 {
+		t.Fatalf("API calls = %+v", stub.Calls())
+	}
+	isolateCLI(t)
+	stub = newAPIStub(t, 201, `{"status":"ok","operation_id":"op-port"}`)
+	code, _, stderr = captureCLI(t, func() {
+		cmdAgentsNvmeof([]string{"ports", "create", "a1b2c3d4e5f6",
+			"--port-id", "3", "--trsvcid", "4431", "--adrfam", "ipv4", "--traddr", "::ffff:192.0.2.1"})
+	})
+	if code != 2 || !strings.Contains(stderr, "not a valid ipv4 address") {
+		t.Fatalf("mapped IPv6 must not be accepted as ipv4: code=%d stderr=%s", code, stderr)
+	}
+	if stub.HitCount() != 0 {
+		t.Fatalf("invalid request reached API: %+v", stub.Calls())
+	}
+}
+
 func TestAgentsNvmeofUsageValidationHasNoSideEffects(t *testing.T) {
 	cases := [][]string{
 		{"volumes", "create", "a1b2c3d4e5f6", "--name", "data.img"},

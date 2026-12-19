@@ -64,24 +64,7 @@ func hostCheckCmd(args []string) {
 	if err != nil {
 		cli.Fatal("%v", err)
 	}
-	env := hostcheck.HostEnvPaths
-	stateDirFlag := p.opt("state-dir", "")
-	q, qerr := deploy.ResolveDeployment(root, stateDirFlag)
-	env.DeploymentChecked = true
-	env.Deployment = q.Record
-	switch {
-	case qerr != nil:
-		env.DeploymentErr = qerr.Error()
-		env.ControlStateDir = filepath.Join(root, "control_plane", "state")
-		env.StateRoot = root
-	case q.Record == nil && stateDirFlag == "" && strings.TrimSpace(os.Getenv("KURRENT_STATE_DIR")) == "":
-		// 旧布局（无记录、未指定状态根）：按仓库内状态检查，并把“状态在仓库内”报为失败
-		env.ControlStateDir = filepath.Join(root, "control_plane", "state")
-		env.StateRoot = root
-	default:
-		env.ControlStateDir = q.ControlPlane().State
-		env.StateRoot = q.StateDir
-	}
+	env := buildHostCheckEnv(root, p.opt("state-dir", ""))
 
 	var role hostcheck.HostRole
 	if raw := p.opt("role", ""); raw != "" {
@@ -109,4 +92,34 @@ func hostCheckCmd(args []string) {
 	if report.Blocks(report.Strict) {
 		cli.Exit(1)
 	}
+}
+
+func buildHostCheckEnv(root, stateDirFlag string) hostcheck.HostEnv {
+	env := hostcheck.HostEnvPaths
+	var q deploy.DeployQuery
+	q, qerr := deploy.ResolveDeployment(root, stateDirFlag)
+	_, stateErr := deploy.ResolveStateRoot(stateDirFlag)
+	env.Deployment = q.Record
+	switch {
+	case stateErr != nil:
+		// No state root configured for a read-only check: skip deployment-specific checks.
+		env.DeploymentChecked = false
+		env.ControlStateDir = filepath.Join(root, "control_plane", "state")
+		env.StateRoot = root
+	case qerr != nil:
+		env.DeploymentChecked = true
+		env.DeploymentErr = qerr.Error()
+		env.ControlStateDir = filepath.Join(root, "control_plane", "state")
+		env.StateRoot = root
+	case q.Record == nil && stateDirFlag == "" && strings.TrimSpace(os.Getenv("KURRENT_STATE_DIR")) == "":
+		// 旧布局（无记录、未指定状态根）：按仓库内状态检查，并把“状态在仓库内”报为失败
+		env.DeploymentChecked = true
+		env.ControlStateDir = filepath.Join(root, "control_plane", "state")
+		env.StateRoot = root
+	default:
+		env.DeploymentChecked = true
+		env.ControlStateDir = q.ControlPlane().State
+		env.StateRoot = q.StateDir
+	}
+	return env
 }

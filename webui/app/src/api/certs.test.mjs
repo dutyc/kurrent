@@ -64,7 +64,8 @@ test('groupComponentCerts：每类取最新，历史过期证书不影响状态'
   assert.equal(row.status, 'ok')
   assert.equal(row.total, 2)
   assert.deepEqual(row.kinds, ['client', 'serving'])
-  assert.deepEqual(row.serials.sort(), ['02', '04'])
+  // 后端按「未吊销」集合吊销：过期的历史证书仍在确认范围内的序列号中
+  assert.deepEqual(row.serials.sort(), ['01', '02', '04'])
   assert.equal(row.expiresAt, '2027-01-01T00:00:00Z')
 })
 
@@ -109,13 +110,61 @@ test('groupComponentCerts：两类全失效 → 已吊销（含过期）', () =>
   assert.deepEqual(row.serials, ['02'])
 })
 
-test('groupControlCerts：按 CN 取最新并保留序列号', () => {
+test('groupUserCerts：较新证书已吊销时仍保留较旧的有效证书', () => {
+  const [row] = groupUserCerts([
+    cert({ cn: 'dave', serial: '10', created_at: '2026-03-01T00:00:00Z',
+      revoked_at: '2026-04-01T00:00:00Z', reason: 'superseded' }),
+    cert({ cn: 'dave', serial: '09', created_at: '2026-01-01T00:00:00Z',
+      expires_at: '2027-02-01T00:00:00Z' }),
+  ], NOW)
+  assert.equal(row.status, 'ok')
+  assert.equal(row.activeCount, 1)
+  assert.equal(row.certs[0].serial, '09')
+  assert.deepEqual(row.serials, ['09'])
+  assert.equal(row.expiresAt, '2027-02-01T00:00:00Z')
+})
+
+test('groupComponentCerts：同类较新证书已吊销时回退到较旧有效证书', () => {
+  const [row] = groupComponentCerts([
+    cert({ agent_id: 'node-d', kind: 'client', serial: '11',
+      created_at: '2026-03-01T00:00:00Z', revoked_at: '2026-04-01T00:00:00Z' }),
+    cert({ agent_id: 'node-d', kind: 'client', serial: '10',
+      created_at: '2026-01-01T00:00:00Z' }),
+  ], NOW)
+  assert.equal(row.status, 'ok')
+  assert.equal(row.activeCount, 1)
+  assert.equal(row.certs[0].serial, '10')
+  assert.deepEqual(row.serials, ['10'])
+})
+
+test('groupControlCerts：较新证书已吊销时仍保留较旧有效证书', () => {
+  const [row] = groupControlCerts([
+    cert({ cn: 'control-plane', serial: '08', created_at: '2026-04-01T00:00:00Z',
+      revoked_at: '2026-05-01T00:00:00Z' }),
+    cert({ cn: 'control-plane', serial: '07', created_at: '2026-01-01T00:00:00Z' }),
+  ], NOW)
+  assert.equal(row.status, 'ok')
+  assert.equal(row.certs[0].serial, '07')
+  assert.deepEqual(row.serials, ['07'])
+})
+
+test('groupControlCerts：按 CN 取最新并保留所有有效序列号', () => {
   const [row] = groupControlCerts([
     cert({ cn: 'control-plane', serial: '07', created_at: '2026-04-01T00:00:00Z' }),
     cert({ cn: 'control-plane', serial: '05', created_at: '2026-01-01T00:00:00Z' }),
   ], NOW)
   assert.equal(row.certs[0].serial, '07')
-  assert.deepEqual(row.serials, ['07'])
+  assert.deepEqual(row.serials, ['07', '05'])
+})
+
+test('groupUserCerts：存在有效证书时仍保留过期但未吊销的序列号', () => {
+  const [row] = groupUserCerts([
+    cert({ cn: 'erin', serial: '03', created_at: '2026-05-01T00:00:00Z' }),
+    cert({ cn: 'erin', serial: '02', created_at: '2026-02-01T00:00:00Z',
+      expires_at: '2026-06-01T00:00:00Z' }),
+  ], NOW)
+  assert.equal(row.status, 'ok')
+  assert.deepEqual(row.serials, ['03', '02'])
 })
 
 test('revokedCertCount：统计历史吊销证书数（不是身份数）', () => {

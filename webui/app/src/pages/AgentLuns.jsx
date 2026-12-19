@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import {
   getAgentLuns,
@@ -75,6 +75,8 @@ function formatSize(bytes) {
 export default function AgentLuns() {
   const { t } = useI18n()
   const { id } = useParams()
+  const idRef = useRef(id)
+  idRef.current = id
   const [agent, setAgent] = useState(null)
   const [luns, setLuns] = useState([])
   const [workers, setWorkers] = useState([])
@@ -96,18 +98,23 @@ export default function AgentLuns() {
   const [activeTab, setActiveTab] = useState('targets')
 
   const refresh = useCallback(async () => {
-    const data = await getAgentLuns(id)
+    const targetId = id
+    const data = await getAgentLuns(targetId)
+    if (idRef.current !== targetId) return
     setLuns(Array.isArray(data) ? data : [])
   }, [id])
 
   const refreshAgent = useCallback(async () => {
+    const targetId = id
     const [agents, mastersData] = await Promise.all([
       getAgents(true).catch(() => null),
       getMasters().catch(() => null),
     ])
+    if (idRef.current !== targetId) return
     if (Array.isArray(agents)) {
-      const found = (agents.find((a) => a.id === id)) || null
+      const found = (agents.find((a) => a.id === targetId)) || null
       const resolved = await withNvmetCapabilities(found)
+      if (idRef.current !== targetId) return
       setAgent((prev) => {
         if (!resolved) return null
         if (!resolved.capabilities && prev?.capabilities) {
@@ -117,12 +124,24 @@ export default function AgentLuns() {
       })
     }
     setMasters(
-      (mastersData?.agents || []).find((entry) => entry.agent === id)?.masters || []
+      (mastersData?.agents || []).find((entry) => entry.agent === targetId)?.masters || []
     )
   }, [id])
 
   useEffect(() => {
     let cancelled = false
+    setLoading(true)
+    setError(null)
+    setAgent(null)
+    setLuns([])
+    setWorkers([])
+    setMasters([])
+    setShowDiskForm(false)
+    setShowCdForm(false)
+    setCreateError(null)
+    setMasterTagEdit(null)
+    setMasterTagForm({ os: '', os_version: '', remark: '' })
+    setActiveTab('targets')
     async function load() {
       try {
         const [agents, workersData, mastersData] = await Promise.all([
@@ -264,8 +283,10 @@ export default function AgentLuns() {
   }
 
   const refreshMasters = useCallback(async () => {
+    const targetId = id
     const data = await getMasters().catch(() => null)
-    setMasters((data?.agents || []).find((entry) => entry.agent === id)?.masters || [])
+    if (idRef.current !== targetId) return
+    setMasters((data?.agents || []).find((entry) => entry.agent === targetId)?.masters || [])
   }, [id])
 
   // 登记母盘标签：保存后刷新台账（备注性质，不校验母盘存在性）

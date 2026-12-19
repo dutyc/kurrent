@@ -517,8 +517,9 @@ curl -s -X PUT "$BASE_URL/agents/a1b2c3d4e5f6/nvmeof/ports/3/subsystems/nqn.2026
 | 参数 | 必填 | 默认值 | 说明 |
 |---|---:|---|---|
 | `since` | 否 | `0` | 只返回 `id > since` 的记录 |
+| `before` | 否 | — | 只返回 `id < before` 的记录；配合 `order=desc` 读取更早一页 |
 | `limit` | 否 | `200` | 最多返回条数，最小 0 |
-| `order` | 否 | `desc` | `asc` 按写入顺序；`desc` 取最新一页 |
+| `order` | 否 | `desc` | `asc` 按写入顺序；`desc` 按新到旧返回最新一页，`before` 取该页最早条目的 `id` 可读取更早记录 |
 | `operation_id` | 否 | — | 按操作编号过滤，用于跨资源串联一次变更 |
 | `resource_kind` | 否 | — | 按资源类型过滤 |
 | `resource_id` | 否 | — | 按资源标识过滤 |

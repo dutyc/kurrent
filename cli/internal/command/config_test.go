@@ -26,6 +26,22 @@ func TestConfigValidateControlPlane(t *testing.T) {
 	}
 }
 
+func TestConfigValidateWithoutStateRoot(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("requires non-root default state-root behavior")
+	}
+	repo, cp, _, logFile := newFakeRepo(t)
+	writeControlPlaneConfig(t, cp, cpYAML)
+	t.Setenv("KURRENT_STATE_DIR", "")
+	t.Setenv("KURRENT_DEPLOYMENT_FILE", "")
+	if err := configInspect("validate", parseConfigArgs(t, "--dir", repo)); err != nil {
+		t.Fatal(err)
+	}
+	if log := readLog(t, logFile); !strings.Contains(log, "build kurrent-control-plane") {
+		t.Fatalf("validation did not run:\n%s", log)
+	}
+}
+
 func TestConfigShowNode(t *testing.T) {
 	repo, _, storager, logFile := newFakeRepo(t)
 	if err := os.WriteFile(filepath.Join(storager, "kurrent.yaml"), []byte(nodeYAML), 0o644); err != nil {

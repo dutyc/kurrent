@@ -205,6 +205,17 @@ class TestAgentProbe:
         assert res.status_code == 502
         assert res.json()["detail"] == {"agent": "http://d4e5f6012345:8000", "error": "capabilities exploded"}
 
+    def test_probe_capabilities_non_object_502(self, client, auth_headers, monkeypatch):
+        """capabilities 返回合法 JSON 但非对象：受控 502，不穿透为 500。"""
+        monkeypatch.setattr(AgentClient, "healthz", lambda self: {"status": "ok"})
+        monkeypatch.setattr(AgentClient, "capabilities", lambda self: ["stgt"])
+        res = client.post("/agents/probe", json={"base_url": "http://x:8000"}, headers=auth_headers)
+        assert res.status_code == 502
+        assert res.json()["detail"] == {
+            "agent": "http://x:8000",
+            "error": "agent capabilities response must be a JSON object",
+        }
+
     def test_probe_identity_pin_follows_agent_id(self, client, auth_headers, monkeypatch):
         """给定 agent_id 时钉住 serving 证书 CN；未给定时只要求是 agent-<12hex>。"""
         seen = []

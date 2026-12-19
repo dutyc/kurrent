@@ -68,6 +68,270 @@ func TestInitBasic(t *testing.T) {
 	}
 }
 
+func TestInitAdoptStateAllowsSharedStateRoot(t *testing.T) {
+	repo, cp, storager, _ := newFakeRepo(t)
+	writeControlPlaneConfig(t, cp, cpYAML)
+	stateRoot := nodeStateRoot(t, storager)
+	if err := deploy.WriteDeploymentRecord(&deploy.DeploymentRecord{
+		RepoRoot: repo, StateDir: stateRoot,
+		Roles:  deploy.DeploymentRoles{Storage: true},
+		Status: deploy.StatusReady,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	storageState := filepath.Join(stateRoot, "storager", "state")
+	if err := os.MkdirAll(storageState, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(storageState, "agent.id"),
+		[]byte(nodeAgentID+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	legacyState := filepath.Join(cp, "state")
+	if err := os.MkdirAll(legacyState, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacyState, "workers.yml"),
+		[]byte("workers: {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := initRun(initOpts{
+		dir: cp, configFile: filepath.Join(cp, "kurrent.yaml"),
+		adoptState: true, healthWait: 100 * time.Millisecond,
+	}); err != nil {
+		t.Fatalf("shared-root adoption failed: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(storageState, "agent.id"))
+	if err != nil || strings.TrimSpace(string(data)) != nodeAgentID {
+		t.Fatalf("storage state was disturbed: %q, %v", data, err)
+	}
+	if _, err := os.Stat(filepath.Join(stateRoot, "control-plane", "state", "workers.yml")); err != nil {
+		t.Fatalf("legacy control-plane state was not adopted: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(legacyState, "workers.yml")); !os.IsNotExist(err) {
+		t.Fatalf("legacy control-plane state should be removed: %v", err)
+	}
+	rec, err := deploy.ReadDeploymentRecord(stateRoot)
+	if err != nil || rec == nil {
+		t.Fatalf("deployment record = %+v, %v", rec, err)
+	}
+	if !rec.Roles.ControlPlane || !rec.Roles.Storage || rec.Status != deploy.StatusReady {
+		t.Fatalf("record = %+v, want both roles ready", rec)
+	}
+}
+
+func TestInitAdoptStateSkipsCompletedCopyDuringCleanupRetry(t *testing.T) {
+	_, cp, storager, _ := newFakeRepo(t)
+	writeControlPlaneConfig(t, cp, cpYAML)
+	opts := initOpts{
+		dir: cp, configFile: filepath.Join(cp, "kurrent.yaml"),
+		healthWait: 100 * time.Millisecond,
+	}
+	if err := initRun(opts); err != nil {
+		t.Fatal(err)
+	}
+	stateRoot := nodeStateRoot(t, storager)
+	liveState := filepath.Join(stateRoot, "control-plane", "state")
+	legacyState := filepath.Join(cp, "state")
+	if err := os.MkdirAll(liveState, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(liveState, "workers.yml"), []byte("live-value\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacyState, "workers.yml"), []byte("stale-legacy\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	q, err := deploy.ResolveDeployment(cp, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := deploy.MarkControlPlaneMigration(q); err != nil {
+		t.Fatal(err)
+	}
+	if err := deploy.CommitControlPlaneMigration(q); err != nil {
+		t.Fatal(err)
+	}
+	opts.adoptState = true
+	if err := initRun(opts); err != nil {
+		t.Fatalf("cleanup retry failed: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(liveState, "workers.yml"))
+	if err != nil || string(data) != "live-value\n" {
+		t.Fatalf("completed migration was re-copied over live state: %q, %v", data, err)
+	}
+	if _, err := os.Stat(legacyState); !os.IsNotExist(err) {
+		t.Fatalf("legacy state should be removed on cleanup retry: %v", err)
+	}
+	if deploy.ControlPlaneMigrationCommitted(q) {
+		t.Fatal("migration marker should be cleared on cleanup retry")
+	}
+}
+
+func TestInitAdoptStateRecoversAfterBootstrapFailure(t *testing.T) {
+	repo, cp, storager, _ := newFakeRepo(t)
+	writeControlPlaneConfig(t, cp, cpYAML)
+	stateRoot := nodeStateRoot(t, storager)
+	legacy := filepath.Join(cp, "state")
+	if err := os.WriteFile(filepath.Join(legacy, "workers.yml"),
+		[]byte("workers: {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	opts := initOpts{
+		dir: cp, configFile: filepath.Join(cp, "kurrent.yaml"),
+		adoptState: true, healthWait: 100 * time.Millisecond,
+	}
+	t.Setenv("FAKE_DOCKER_FAIL", "up -d")
+	if err := initRun(opts); err == nil {
+		t.Fatal("a compose up failure after writing the bootstrapping record must fail")
+	}
+	rec, err := deploy.ReadDeploymentRecord(stateRoot)
+	if err != nil || rec == nil || rec.Status != deploy.StatusBootstrapping {
+		t.Fatalf("record after bootstrap failure = %+v, %v; want bootstrapping", rec, err)
+	}
+	if _, err := os.Stat(deploy.DeploymentRecordPath(stateRoot)); err != nil {
+		t.Fatalf("bootstrapping record missing: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(stateRoot, "control-plane", ".adopt-state.json")); err != nil {
+		t.Fatalf("control-plane migration marker was cleared too early: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(legacy, "workers.yml")); err != nil {
+		t.Fatalf("legacy state was removed before a successful start: %v", err)
+	}
+	t.Setenv("FAKE_DOCKER_FAIL", "")
+	if err := initRun(opts); err != nil {
+		t.Fatalf("retry after bootstrapping failure failed: %v", err)
+	}
+	rec, err = deploy.ReadDeploymentRecord(stateRoot)
+	if err != nil || rec == nil || rec.Status != deploy.StatusReady {
+		t.Fatalf("record after retry = %+v, %v; want ready", rec, err)
+	}
+	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
+		t.Fatalf("legacy state should be removed after a successful retry: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(stateRoot, "control-plane", ".adopt-state.json")); !os.IsNotExist(err) {
+		t.Fatalf("control-plane marker should be cleared after a successful retry: %v", err)
+	}
+	_ = repo
+}
+
+func TestInitAdoptStatePreservesRunningStoragePKI(t *testing.T) {
+	repo, cp, storager, _ := newFakeRepo(t)
+	writeControlPlaneConfig(t, cp, cpYAML)
+	stateRoot := nodeStateRoot(t, storager)
+	if err := deploy.WriteDeploymentRecord(&deploy.DeploymentRecord{
+		RepoRoot: repo, StateDir: stateRoot,
+		Roles:  deploy.DeploymentRoles{Storage: true},
+		Status: deploy.StatusReady,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	legacy := filepath.Join(cp, "state")
+	legacyPKI := filepath.Join(legacy, "pki", "components", "agent-111111111111")
+	if err := os.MkdirAll(legacyPKI, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacy, "workers.yml"),
+		[]byte("workers: {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacyPKI, "client.crt"),
+		[]byte("legacy-crt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	livePKI := filepath.Join(stateRoot, "storager", "pki", "agent-111111111111")
+	if err := os.MkdirAll(livePKI, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(livePKI, "client.crt"),
+		[]byte("live-crt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := initRun(initOpts{
+		dir: cp, configFile: filepath.Join(cp, "kurrent.yaml"),
+		adoptState: true, healthWait: 100 * time.Millisecond,
+	}); err != nil {
+		t.Fatalf("shared-root adoption failed: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(livePKI, "client.crt"))
+	if err != nil || string(data) != "live-crt" {
+		t.Fatalf("running storage node PKI was overwritten: %q, %v", data, err)
+	}
+	if _, err := os.Stat(filepath.Join(legacy, "pki")); !os.IsNotExist(err) {
+		t.Fatalf("legacy control-plane state should be removed after adoption: %v", err)
+	}
+}
+
+func TestInitAdoptStateResumesInterruptedAdoption(t *testing.T) {
+	repo, cp, storager, _ := newFakeRepo(t)
+	writeControlPlaneConfig(t, cp, cpYAML)
+	stateRoot := nodeStateRoot(t, storager)
+	legacyControl := filepath.Join(cp, "state")
+	if err := os.MkdirAll(legacyControl, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacyControl, "workers.yml"),
+		[]byte("workers: {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	legacyStorage := filepath.Join(storager, "state")
+	if err := os.MkdirAll(legacyStorage, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacyStorage, "agent.id"),
+		[]byte(nodeAgentID+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(legacyStorage, "broken-link")
+	if err := os.Symlink(filepath.Join(t.TempDir(), "outside"), link); err != nil {
+		t.Fatal(err)
+	}
+	opts := initOpts{
+		dir: cp, configFile: filepath.Join(cp, "kurrent.yaml"),
+		adoptState: true, healthWait: 100 * time.Millisecond,
+	}
+	if err := initRun(opts); err == nil || !strings.Contains(err.Error(), "migrate legacy node state") {
+		t.Fatalf("err = %v, want storage adoption failure", err)
+	}
+	for _, marker := range []string{
+		filepath.Join(stateRoot, "control-plane", ".adopt-state.json"),
+		filepath.Join(stateRoot, "storager", ".adopt-state.json"),
+	} {
+		if _, err := os.Stat(marker); err != nil {
+			t.Fatalf("interrupted migration marker missing %s: %v", marker, err)
+		}
+	}
+	if _, err := os.Stat(deploy.DeploymentRecordPath(stateRoot)); !os.IsNotExist(err) {
+		t.Fatalf("failed adoption before record write left a deployment record: %v", err)
+	}
+
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := initRun(opts); err != nil {
+		t.Fatalf("resuming interrupted adoption failed: %v", err)
+	}
+	for _, marker := range []string{
+		filepath.Join(stateRoot, "control-plane", ".adopt-state.json"),
+		filepath.Join(stateRoot, "storager", ".adopt-state.json"),
+	} {
+		if _, err := os.Stat(marker); !os.IsNotExist(err) {
+			t.Fatalf("migration marker should be cleared after completion: %s, %v", marker, err)
+		}
+	}
+	if _, err := os.Stat(legacyControl); !os.IsNotExist(err) {
+		t.Fatalf("legacy control-plane state should be removed: %v", err)
+	}
+	if _, err := os.Stat(legacyStorage); !os.IsNotExist(err) {
+		t.Fatalf("legacy storage state should be removed: %v", err)
+	}
+	rec, err := deploy.ReadDeploymentRecord(stateRoot)
+	if err != nil || rec == nil || !rec.Roles.ControlPlane || rec.Status != deploy.StatusReady {
+		t.Fatalf("record = %+v, %v; want control plane ready", rec, err)
+	}
+	_ = repo
+}
+
 func TestInitIdempotentRerun(t *testing.T) {
 	// 声明收敛语义（配置即声明）：kurrent.yaml 已存在 = 正常重跑（改声明后重跑生效），不拒绝
 	_, cp, _, _ := newFakeRepo(t)

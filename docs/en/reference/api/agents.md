@@ -508,8 +508,9 @@ Reads operation records for a node, with the same filter fields as `/operations`
 | Parameter | Required | Default | Description |
 |---|---:|---|---|
 | `since` | No | `0` | Only return records with `id > since` |
+| `before` | No | — | Only return records with `id < before`; used with `order=desc` to read an older page |
 | `limit` | No | `200` | Maximum number of records, minimum 0 |
-| `order` | No | `desc` | `asc` returns write order; `desc` returns the latest page |
+| `order` | No | `desc` | `asc` returns write order; `desc` returns the latest page newest first; pass the oldest record's `id` from the page as `before` to read older records |
 | `operation_id` | No | — | Filter by operation ID to correlate one change across resources |
 | `resource_kind` | No | — | Filter by resource kind |
 | `resource_id` | No | — | Filter by resource identifier |

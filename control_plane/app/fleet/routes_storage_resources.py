@@ -105,11 +105,13 @@ def get_nvmeof_operations(
         order: Literal["asc", "desc"] = "desc",
         operation_id: str | None = None, resource_kind: str | None = None,
         resource_id: str | None = None, actor: str | None = None,
-        status: str | None = None, op: str | None = None):
+        status: str | None = None, op: str | None = None,
+        before: int | None = Query(None, ge=0)):
     return _run(lambda: operations_store.read(
         since=since, limit=limit, desc=order == "desc", agent_id=agent_id,
         operation_id=operation_id, resource_kind=resource_kind,
-        resource_id=resource_id, actor=actor, status=status, op=op))
+        resource_id=resource_id, actor=actor, status=status, op=op,
+        before=before))
 
 
 @router.post("/{agent_id}/nvmeof/volumes", status_code=201)

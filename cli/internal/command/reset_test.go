@@ -532,6 +532,38 @@ func TestResetStorageRoleSelectsLocalWorkers(t *testing.T) {
 	}
 }
 
+func TestResetIscsiBackendsSelectIscsiCompose(t *testing.T) {
+	for _, backend := range []string{"stgt", "lio"} {
+		t.Run(backend, func(t *testing.T) {
+			isolateCLI(t)
+			t.Setenv("KURRENT_DEPLOYMENT_FILE", "")
+			repo, state := resetRepo(t)
+			if err := os.MkdirAll(filepath.Join(repo, "storager", "iscsi"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			compose := filepath.Join(repo, "storager", "iscsi", "docker-compose.yml")
+			if err := os.WriteFile(compose, []byte("services: {}\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			decl := "apiVersion: kurrent.io/v1\nkind: NodeConfiguration\nspec:\n  agent:\n    backend: " + backend + "\n"
+			if err := os.WriteFile(filepath.Join(repo, "storager", "kurrent.yaml"), []byte(decl), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			exec := stubResetExec(t)
+			newResetAPI(t, "[]")
+			code, _, stderr := captureCLI(t, func() {
+				resetDeployment(resetArgs(repo, state, "--force", "--role", "storage"))
+			})
+			if code != 0 {
+				t.Fatalf("code=%d stderr=%s", code, stderr)
+			}
+			if len(exec.compose) != 1 || !strings.Contains(exec.compose[0], compose) {
+				t.Fatalf("compose calls = %v, want %s", exec.compose, compose)
+			}
+		})
+	}
+}
+
 func TestResetUnreachableControlPlaneRequiresForce(t *testing.T) {
 	isolateCLI(t)
 	t.Setenv("KURRENT_DEPLOYMENT_FILE", "")
