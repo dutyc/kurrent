@@ -1,8 +1,8 @@
 # 直接依赖与传递依赖全部钉死：三个镜像在不同时间构建时不得装出不同版本。
-fastapi==0.167.0
-uvicorn==0.56.0
+fastapi==0.168.3
+uvicorn==0.58.0
 httpx==0.29.0
-PyYAML==6.0.4
+PyYAML==6.0.5
 cryptography==51.0.1
 
 # 传递依赖（pip 解析结果，含安全修复：certifi 2026.10.19 / opentelemetry-api 1.45.2）
@@ -15,7 +15,7 @@ click==8.5.1
 h11==0.16.0
 httpcore==1.0.9
 idna==3.22
-opentelemetry-api==1.46.1
+opentelemetry-api==1.46.2
 packaging==26.4
 pycparser==3.12
 pydantic==2.14.4

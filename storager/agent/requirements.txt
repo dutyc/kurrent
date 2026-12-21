@@ -1,9 +1,9 @@
 # 直接依赖与传递依赖全部钉死：三个镜像在不同时间构建时不得装出不同版本。
-fastapi==0.167.0
-uvicorn==0.56.0
+fastapi==0.168.3
+uvicorn==0.58.0
 docker==7.2.0
 cryptography==51.0.1
-pyyaml==6.0.4
+pyyaml==6.0.5
 
 # 传递依赖（pip 解析结果，含安全修复：urllib3 2.8.0 / certifi 2026.10.19 / opentelemetry-api 1.45.2）
 annotated-doc==0.0.7
@@ -15,7 +15,7 @@ charset-normalizer==3.5.3
 click==8.5.1
 h11==0.16.0
 idna==3.22
-opentelemetry-api==1.46.1
+opentelemetry-api==1.46.2
 packaging==26.4
 pycparser==3.12
 pydantic==2.14.4
@@ -24,4 +24,4 @@ requests==2.34.2
 starlette==1.10.0
 typing_extensions==4.16.0
 typing-inspection==0.4.5
-urllib3==2.8.0
+urllib3==2.8.1
