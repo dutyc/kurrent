@@ -10,9 +10,10 @@
   --vp-c-bg-soft: #e9e5dc;
   --vp-c-text-1: #151412;
   --vp-c-text-2: #4c4842;
-  --vp-c-text-3: #8a847a;
+  --vp-c-text-3: #6f6a61;
   --vp-c-divider: rgba(21, 20, 18, 0.14);
   --vp-c-gutter: #ece8df;
+  --vp-sidebar-bg-color: var(--vp-c-bg);
 
   /* 品牌色 = 墨色（无彩色强调） */
   --vp-c-brand-1: #151412;
@@ -29,32 +30,40 @@
   --vp-button-brand-active-text: #f4f1ea;
 
   --vp-code-block-bg: #ece8df;
+
+  /* 纸边滚动条 */
+  --k-scrollbar-thumb: rgba(21, 20, 18, 0.30);
+  --k-scrollbar-thumb-hover: rgba(21, 20, 18, 0.52);
 }
 
 .dark {
-  --vp-c-bg: #12110f;
-  --vp-c-bg-alt: #191714;
-  --vp-c-bg-elv: #1e1b17;
-  --vp-c-bg-soft: #1a1815;
-  --vp-c-text-1: #ece8df;
-  --vp-c-text-2: #bdb7ab;
-  --vp-c-text-3: #857f73;
-  --vp-c-divider: rgba(236, 232, 223, 0.14);
-  --vp-c-gutter: #191714;
+  --vp-c-bg: #121212;
+  --vp-c-bg-alt: #1a1a1a;
+  --vp-c-bg-elv: #202020;
+  --vp-c-bg-soft: #1b1b1b;
+  --vp-c-text-1: #ededed;
+  --vp-c-text-2: #b8b8b8;
+  --vp-c-text-3: #8a8a8a;
+  --vp-c-divider: rgba(255, 255, 255, 0.14);
+  --vp-c-gutter: #1a1a1a;
 
-  --vp-c-brand-1: #ece8df;
-  --vp-c-brand-2: #bdb7ab;
-  --vp-c-brand-3: #ece8df;
-  --vp-c-brand-soft: rgba(236, 232, 223, 0.14);
+  --vp-c-brand-1: #ededed;
+  --vp-c-brand-2: #b8b8b8;
+  --vp-c-brand-3: #ededed;
+  --vp-c-brand-soft: rgba(255, 255, 255, 0.14);
 
-  --vp-button-brand-bg: #ece8df;
-  --vp-button-brand-hover-bg: #cfc9bc;
-  --vp-button-brand-active-bg: #cfc9bc;
-  --vp-button-brand-text: #12110f;
-  --vp-button-brand-hover-text: #12110f;
-  --vp-button-brand-active-text: #12110f;
+  --vp-button-brand-bg: #ededed;
+  --vp-button-brand-hover-bg: #d2d2d2;
+  --vp-button-brand-active-bg: #d2d2d2;
+  --vp-button-brand-text: #121212;
+  --vp-button-brand-hover-text: #121212;
+  --vp-button-brand-active-text: #121212;
 
-  --vp-code-block-bg: #191714;
+  --vp-code-block-bg: #1a1a1a;
+
+  /* 纸边滚动条 */
+  --k-scrollbar-thumb: rgba(255, 255, 255, 0.30);
+  --k-scrollbar-thumb-hover: rgba(255, 255, 255, 0.52);
 }
 
 /* 文档标题沿用首页的宋体骨架；正文标题与章节标题拉开字号层级 */
@@ -235,4 +244,223 @@
   font-weight: 600;
   color: var(--vp-c-text-1);
   background-color: var(--vp-c-bg-elv);
+}
+
+/* —— 滚动条：纸边留白方案，正文与目录共用 —— */
+html {
+  scrollbar-gutter: stable;
+}
+
+html::-webkit-scrollbar,
+.VPSidebar::-webkit-scrollbar {
+  width: 16px;
+  height: 16px;
+}
+
+html::-webkit-scrollbar-track,
+.VPSidebar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+html::-webkit-scrollbar-thumb,
+.VPSidebar::-webkit-scrollbar-thumb {
+  background: var(--k-scrollbar-thumb);
+  border: 6px solid transparent;
+  border-radius: 999px;
+  background-clip: content-box;
+}
+
+html::-webkit-scrollbar-thumb:hover,
+.VPSidebar::-webkit-scrollbar-thumb:hover {
+  background: var(--k-scrollbar-thumb-hover);
+  background-clip: content-box;
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  html,
+  .VPSidebar {
+    scrollbar-width: thin;
+    scrollbar-color: var(--k-scrollbar-thumb) transparent;
+  }
+}
+
+/* 目录滚动条从导航栏下沿开始，不覆盖 logo 区域；顶部栏整条统一底色 */
+@media (min-width: 960px) {
+  body .Layout .VPSidebar {
+    top: calc(var(--vp-layout-top-height, 0px) + var(--vp-nav-height));
+    padding-top: 0;
+  }
+
+  body .Layout .VPSidebar .curtain {
+    display: none;
+  }
+
+  body .Layout .VPNavBar.has-sidebar {
+    background-color: var(--vp-nav-bg-color);
+  }
+
+  body .Layout .VPNavBar.has-sidebar .title,
+  body .Layout .VPNavBarTitle.has-sidebar .title {
+    background-color: transparent;
+    border-bottom-color: transparent;
+  }
+}
+
+/* —— 文章“复制 Markdown”按钮 —— */
+.VPDoc .content-container {
+  position: relative;
+}
+
+.copy-md-bar {
+  position: absolute;
+  top: 2px;
+  right: 0;
+  z-index: 2;
+}
+
+.VPDoc .vp-doc h1 {
+  padding-right: 188px;
+}
+
+.copy-md-menu {
+  position: relative;
+}
+
+.copy-md-split {
+  display: inline-flex;
+  align-items: stretch;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 4px;
+  background: var(--vp-c-bg-elv);
+  transition: border-color 150ms ease;
+}
+
+.copy-md-split:hover,
+.copy-md-split.copied {
+  border-color: var(--vp-c-text-2);
+}
+
+.copy-md-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 4px 0 0 4px;
+  background: transparent;
+  color: var(--vp-c-text-1);
+  font-family: var(--vp-font-family-base);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 150ms ease, color 150ms ease;
+}
+
+.copy-md-button:hover,
+.copy-md-split.copied .copy-md-button {
+  background: var(--vp-c-bg-soft);
+  color: var(--vp-c-text-1);
+}
+
+.copy-md-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid var(--vp-c-divider);
+  border-radius: 0 4px 4px 0;
+  background: transparent;
+  color: var(--vp-c-text-2);
+  cursor: pointer;
+  transition: background 150ms ease, color 150ms ease;
+}
+
+.copy-md-toggle:hover,
+.copy-md-toggle[aria-expanded='true'] {
+  background: var(--vp-c-bg-soft);
+  color: var(--vp-c-text-1);
+}
+
+.copy-md-chevron {
+  width: 12px;
+  height: 12px;
+  transition: transform 150ms ease;
+}
+
+.copy-md-toggle[aria-expanded='true'] .copy-md-chevron {
+  transform: rotate(180deg);
+}
+
+.copy-md-button:focus-visible,
+.copy-md-toggle:focus-visible,
+.copy-md-item:focus-visible {
+  outline: 2px solid var(--vp-c-brand-1);
+  outline-offset: 2px;
+}
+
+.copy-md-icon {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+}
+
+.copy-md-dropdown {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 3;
+  min-width: 164px;
+  padding: 4px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 6px;
+  background: var(--vp-c-bg-elv);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
+}
+
+.dark .copy-md-dropdown {
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.copy-md-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 10px;
+  border-radius: 4px;
+  color: var(--vp-c-text-1);
+  font-size: 12px;
+  line-height: 1.2;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.copy-md-item:hover {
+  background: var(--vp-c-bg-soft);
+}
+
+.copy-md-external {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  color: var(--vp-c-text-3);
+}
+
+@media (max-width: 640px) {
+  .copy-md-bar {
+    position: static;
+    display: flex;
+    justify-content: flex-end;
+    margin-bottom: 10px;
+  }
+
+  .VPDoc .vp-doc h1 {
+    padding-right: 0;
+  }
 }

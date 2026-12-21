@@ -2,10 +2,79 @@
 // 品牌：Kurrent（周流）· Make bare metal flow · logo = 六虚（docs/public/logo.svg）
 // 构建环境注入（GitHub Pages 等子路径部署）：VITEPRESS_BASE=/kurrent/ 设站点 base；
 // VITEPRESS_NO_CLEAN=1 时产物保留 .html 扩展名（GitHub Pages 对无扩展名文件不友好）。
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vitepress'
+import type { Plugin } from 'vite'
 
 // 站点 base（head 数组中的链接不自动加 base 前缀，须与 favicon 等拼接同源）
 const base = process.env.VITEPRESS_BASE || '/'
+const docsRoot = resolve(fileURLToPath(new URL('..', import.meta.url)))
+
+// 开发服务器：直接打开 .md 时显式声明 UTF-8，避免浏览器按本地编码解码
+const markdownUtf8Plugin: Plugin = {
+  name: 'kurrent-markdown-utf8',
+  enforce: 'pre',
+  configureServer(server) {
+    server.middlewares.use((req, res, next) => {
+      const [rawPath, query = ''] = (req.url || '').split('?')
+      let pathname: string
+      try {
+        pathname = decodeURIComponent(rawPath)
+      } catch {
+        res.statusCode = 400
+        res.setHeader('Content-Type', 'text/plain; charset=utf-8')
+        res.end('Bad Request')
+        return
+      }
+      if (!pathname.endsWith('.md')) return next()
+      const dest = req.headers['sec-fetch-dest']
+      const accept = req.headers.accept || ''
+      const isRawFetch = new URLSearchParams(query).has('raw')
+      if (!isRawFetch && dest !== 'document' && !(dest === undefined && accept.includes('text/html'))) return next()
+      let relative = pathname.replace(/^\/+/, '')
+      const basePrefix = base.replace(/^\/+|\/+$/g, '')
+      if (basePrefix && relative.startsWith(`${basePrefix}/`)) {
+        relative = relative.slice(basePrefix.length + 1)
+      }
+      if (relative.startsWith('.vitepress/')) return next()
+      const filePath = resolve(docsRoot, relative)
+      if (!filePath.startsWith(`${docsRoot}${sep}`) || !existsSync(filePath)) return next()
+      res.statusCode = 200
+      res.setHeader('Content-Type', 'text/markdown; charset=utf-8')
+      res.end(readFileSync(filePath))
+    })
+  },
+}
+
+// VitePress 1.6.4 的本地搜索组件在 HMR accept 中使用带前导斜杠的虚拟模块 URL，
+// 内置插件只识别不带斜杠的 id，Vite 6.4 解析该路径时会告警。
+const localSearchHmrPlugin: Plugin = {
+  name: 'kurrent-local-search-hmr',
+  enforce: 'pre',
+  resolveId(id) {
+    if (id === '/@localSearchIndex' || id.startsWith('/@localSearchIndex')) return id
+  },
+}
+
+// 复制页面 Markdown 源文件到构建产物，供“打开 Markdown”直接访问
+function copyMarkdownSources(srcDir: string, outDir: string) {
+  const walk = (dir: string, rel = '') => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isDirectory()) {
+        if (entry.name.startsWith('.')) continue
+        walk(join(dir, entry.name), rel ? join(rel, entry.name) : entry.name)
+      } else if (entry.isFile() && entry.name.endsWith('.md')) {
+        const dest = join(outDir, rel, entry.name)
+        const content = readFileSync(join(dir, entry.name), 'utf8')
+        mkdirSync(dirname(dest), { recursive: true })
+        writeFileSync(dest, content.startsWith('\uFEFF') ? content : `\uFEFF${content}`, 'utf8')
+      }
+    }
+  }
+  walk(srcDir)
+}
 
 const zhSidebar = [
   {
@@ -261,8 +330,12 @@ export default defineConfig({
   cleanUrls: process.env.VITEPRESS_NO_CLEAN !== '1',
   // Shiki 无 iPXE 语法，按 bash 着色以保留变量与命令高亮
   markdown: { languageAlias: { ipxe: 'bash' } },
+  buildEnd(siteConfig) {
+    copyMarkdownSources(siteConfig.srcDir, siteConfig.outDir)
+  },
   // 首页自绘组件需要自行拼文档页链接；与 cleanUrls 同源，避免 Pages 构建下漏 .html
   vite: {
+    plugins: [markdownUtf8Plugin, localSearchHmrPlugin],
     // 完整 API 参考页本身体积超过默认 500 kB 告警阈值，属预期
     build: { chunkSizeWarningLimit: 800 },
     define: {
@@ -336,6 +409,12 @@ export default defineConfig({
         ],
         sidebar: zhSidebar,
         outline: { label: '本页目录' },
+        notFound: {
+          title: '页面不存在',
+          quote: '请检查地址是否正确，或从文档首页重新进入。',
+          linkText: '返回首页',
+          linkLabel: '返回首页',
+        },
         docFooter: { prev: '上一篇', next: '下一篇' },
         darkModeSwitchLabel: '主题',
         lightModeSwitchTitle: '切换到浅色模式',
@@ -353,6 +432,8 @@ export default defineConfig({
     en: {
       label: 'English',
       lang: 'en',
+      title: 'Kurrent',
+      description: 'Make bare metal flow — cloud-native stateless bare-metal delivery',
       themeConfig: {
         logo: { light: '/logo.svg', dark: '/logo-dark.svg' },
         nav: [
@@ -362,6 +443,12 @@ export default defineConfig({
         ],
         sidebar: enSidebar,
         outline: { label: 'On this page' },
+        notFound: {
+          title: 'PAGE NOT FOUND',
+          quote: 'Check the address or start again from the documentation home.',
+          linkText: 'Take me home',
+          linkLabel: 'Go home',
+        },
         docFooter: { prev: 'Previous', next: 'Next' },
         darkModeSwitchLabel: 'Theme',
         lightModeSwitchTitle: 'Switch to light mode',

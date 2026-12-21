@@ -1,12 +1,13 @@
 <script setup>
 import { computed } from 'vue'
 import { useData } from 'vitepress'
+import HomeSearch from './HomeSearch.vue'
 
 const props = defineProps({
   lang: { type: String, default: 'zh' },
 })
 
-const { site } = useData()
+const { site, isDark } = useData()
 // 自定义首页的链接须自行拼 base 与 .html（Pages 构建关闭 cleanUrls）
 const docHref = (path) => {
   const suffix = __KURRENT_DOCS_CLEAN__ ? '' : (path.endsWith('/') ? 'index.html' : '.html')
@@ -17,6 +18,13 @@ const linkHref = (href) => (href.startsWith('http') ? href : docHref(href.replac
 const langHref = computed(() => (props.lang === 'en' ? site.value.base : `${site.value.base}en/`))
 const langLabel = props.lang === 'en' ? '中文' : 'English'
 const langHreflang = props.lang === 'en' ? 'zh-CN' : 'en'
+const themeTitle = computed(() => props.lang === 'en'
+  ? (isDark.value ? 'Switch to light mode' : 'Switch to dark mode')
+  : (isDark.value ? '切换到浅色模式' : '切换到深色模式'))
+
+function toggleTheme() {
+  isDark.value = !isDark.value
+}
 
 const zh = {
   nav: { docs: '文档', github: 'GitHub ↗' },
@@ -69,7 +77,7 @@ const zh = {
     h2: '已验证发行版。',
     sub: '下列发行版已完成整机冷启动验证；验证范围不构成发行版限制。',
     items: [
-      ['/ 整机启动', '7 个发行版', 'Debian 12/13 · Ubuntu 24.04/26.04<br>Fedora 44 · AlmaLinux 10.2 · openSUSE Leap 16.0<br>冷启动至系统登录'],
+      ['/ 整机启动', '8 个发行版', 'Debian 12/13 · Ubuntu 24.04/26.04<br>Fedora 44 · AlmaLinux 10.2 · openSUSE Leap 16.0 · Arch Linux<br>冷启动至系统登录'],
       ['/ 数据面', '4421', 'NVMe/TCP · TLS 1.3<br>固件段与内核段共用'],
       ['/ 认证', 'DHHC-1', '建盘即签发<br>轮换 / 吊销即时生效'],
       ['/ 明文', '无', '缺密钥或端口未就绪<br>拒绝引导'],
@@ -142,7 +150,7 @@ const en = {
     h2: 'Verified distributions.',
     sub: 'The following distributions have completed whole-machine cold-boot verification; the list does not limit what can boot.',
     items: [
-      ['/ Whole machine', '7 distributions', 'Debian 12/13 · Ubuntu 24.04/26.04<br>Fedora 44 · AlmaLinux 10.2 · openSUSE Leap 16.0<br>Cold boot to system login'],
+      ['/ Whole machine', '8 distributions', 'Debian 12/13 · Ubuntu 24.04/26.04<br>Fedora 44 · AlmaLinux 10.2 · openSUSE Leap 16.0 · Arch Linux<br>Cold boot to system login'],
       ['/ Data plane', '4421', 'NVMe/TCP · TLS 1.3<br>shared by firmware and kernel'],
       ['/ Authentication', 'DHHC-1', 'Issued at disk creation<br>rotation / revocation immediate'],
       ['/ Plaintext', 'None', 'Missing key or unready port<br>boot refused'],
@@ -184,9 +192,19 @@ const c = computed(() => (props.lang === 'en' ? en : zh))
         </a>
         <div class="mast-meta">{{ c.meta }}</div>
         <nav class="mast-nav">
+          <HomeSearch :lang="lang" />
           <a :href="docHref(lang === 'en' ? 'en/concepts/overview' : 'concepts/overview')">{{ c.nav.docs }}</a>
           <a href="https://github.com/dutyc/kurrent" target="_blank" rel="noopener">{{ c.nav.github }}</a>
           <a class="lang" :href="langHref" :hreflang="langHreflang">{{ langLabel }}</a>
+          <button type="button" class="theme-toggle" :title="themeTitle" :aria-label="themeTitle" @click="toggleTheme">
+            <svg v-if="isDark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42M17.65 17.65l1.42 1.42M2 12h2M20 12h2M4.93 19.07l1.42-1.42M17.65 6.35l1.42-1.42" stroke-linecap="round" />
+            </svg>
+            <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+              <path d="M20.2 15.2A8.5 8.5 0 0 1 8.8 3.8a8.5 8.5 0 1 0 11.4 11.4Z" stroke-linejoin="round" />
+            </svg>
+          </button>
         </nav>
       </div>
     </div>
@@ -344,9 +362,10 @@ const c = computed(() => (props.lang === 'en' ? en : zh))
   --paper: #f4f1ea;
   --ink: #151412;
   --ink-2: #4c4842;
-  --ink-3: #8a847a;
+  --ink-3: #6f6a61;
   --rule: rgba(21, 20, 18, 0.16);
   --rule-2: rgba(21, 20, 18, 0.08);
+  --code-bg: rgba(21, 20, 18, 0.05);
   --serif: "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", "STSong", "SimSun", serif;
   --sans: "PingFang SC", "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", system-ui, sans-serif;
   --mono: "SFMono-Regular", "Cascadia Mono", "Roboto Mono", Menlo, Consolas, monospace;
@@ -357,6 +376,15 @@ const c = computed(() => (props.lang === 'en' ? en : zh))
   line-height: 1.7;
   -webkit-font-smoothing: antialiased;
   box-sizing: border-box;
+}
+:global(html.dark .k-home) {
+  --paper: #121212;
+  --ink: #ededed;
+  --ink-2: #b8b8b8;
+  --ink-3: #9a9a9a;
+  --rule: rgba(255, 255, 255, 0.16);
+  --rule-2: rgba(255, 255, 255, 0.08);
+  --code-bg: rgba(255, 255, 255, 0.08);
 }
 .k-home *,
 .k-home *::before,
@@ -411,14 +439,14 @@ const c = computed(() => (props.lang === 'en' ? en : zh))
 }
 .k-home .wordmark small {
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: 10px;
   letter-spacing: 0.22em;
   color: var(--ink-3);
   margin-left: 2px;
 }
 .k-home .mast-meta {
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: 10px;
   letter-spacing: 0.18em;
   color: var(--ink-3);
   text-transform: uppercase;
@@ -428,11 +456,15 @@ const c = computed(() => (props.lang === 'en' ? en : zh))
 .k-home .mast-nav {
   display: flex;
   justify-content: flex-end;
+  align-items: center;
   gap: 26px;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ink-2);
 }
 .k-home .mast-nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
   white-space: nowrap;
   border-bottom: 1px solid transparent;
   padding-bottom: 2px;
@@ -442,9 +474,32 @@ const c = computed(() => (props.lang === 'en' ? en : zh))
 }
 .k-home .mast-nav a.lang {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: 11px;
   letter-spacing: 0.14em;
   color: var(--ink);
+}
+.k-home .theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.k-home .theme-toggle:hover {
+  color: var(--ink);
+}
+.k-home .theme-toggle:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.k-home .theme-toggle svg {
+  width: 15px;
+  height: 15px;
 }
 
 /* hero */
@@ -484,7 +539,7 @@ const c = computed(() => (props.lang === 'en' ? en : zh))
 }
 .k-home .eyebrow {
   font-family: var(--mono);
-  font-size: 9.5px;
+  font-size: 10.5px;
   letter-spacing: 0.26em;
   color: var(--ink-3);
   text-transform: uppercase;
@@ -538,7 +593,7 @@ const c = computed(() => (props.lang === 'en' ? en : zh))
 }
 .k-home .prop .cap {
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: 10px;
   letter-spacing: 0.22em;
   color: var(--ink-3);
   text-transform: uppercase;
@@ -579,7 +634,7 @@ const c = computed(() => (props.lang === 'en' ? en : zh))
 }
 .k-home .side {
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: 10px;
   letter-spacing: 0.22em;
   color: var(--ink-3);
   text-transform: uppercase;
@@ -661,7 +716,7 @@ const c = computed(() => (props.lang === 'en' ? en : zh))
   right: 0;
   bottom: -22px;
   font-family: var(--mono);
-  font-size: 8.5px;
+  font-size: 9.5px;
   letter-spacing: 0.16em;
   color: var(--ink-3);
 }
@@ -681,7 +736,7 @@ const c = computed(() => (props.lang === 'en' ? en : zh))
 }
 .k-home .ledger-row.head {
   font-family: var(--mono);
-  font-size: 8.5px;
+  font-size: 9.5px;
   letter-spacing: 0.2em;
   color: var(--ink-3);
   text-transform: uppercase;
@@ -700,7 +755,7 @@ const c = computed(() => (props.lang === 'en' ? en : zh))
   font-family: var(--mono);
   font-size: 11px;
   color: var(--ink);
-  background: rgba(21, 20, 18, 0.05);
+  background: var(--code-bg);
   padding: 1px 5px;
 }
 .k-home .ledger-row .h {
@@ -778,7 +833,7 @@ const c = computed(() => (props.lang === 'en' ? en : zh))
 }
 .k-home .ev .n {
   font-family: var(--mono);
-  font-size: 8.5px;
+  font-size: 9.5px;
   letter-spacing: 0.18em;
   color: var(--ink-3);
   margin-bottom: 14px;
@@ -818,7 +873,7 @@ const c = computed(() => (props.lang === 'en' ? en : zh))
 }
 .k-home .doc .num {
   font-family: var(--mono);
-  font-size: 9.5px;
+  font-size: 10px;
   color: var(--ink-3);
 }
 .k-home .doc .t {
@@ -856,7 +911,7 @@ const c = computed(() => (props.lang === 'en' ? en : zh))
 }
 .k-home .colophon {
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: 10px;
   letter-spacing: 0.16em;
   color: var(--ink-3);
   line-height: 2;
@@ -943,7 +998,11 @@ const c = computed(() => (props.lang === 'en' ? en : zh))
     justify-content: flex-start;
     flex-wrap: wrap;
     gap: 18px;
-    font-size: 11px;
+    font-size: 12px;
+  }
+  .k-home .mast-nav a,
+  .k-home .theme-toggle {
+    min-height: 36px;
   }
   .k-home h1 {
     font-size: 44px;
