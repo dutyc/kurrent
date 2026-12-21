@@ -50,8 +50,8 @@ curl -s -X POST "$BASE_URL/workers/0a1b2c3d4e5f/luns/disk" \
   -d '{
     "type": "master",
     "os": "ubuntu",
-    "os_version": "22.04",
-    "name": "_tpl_ubuntu_2204.img"
+    "os_version": "24.04",
+    "name": "_tpl_ubuntu_2404.img"
   }'
 ```
 
@@ -85,12 +85,12 @@ curl -s -X POST "$BASE_URL/workers/0a1b2c3d4e5f/luns/disk" \
       "filename": "0a1b2c3d4e5f.ubuntu.0d26b6f33a89.img",
       "backing": "/home/iscsi_img/0a1b2c3d4e5f.ubuntu.0d26b6f33a89.img",
       "os": "ubuntu",
-      "os_version": "22.04",
+      "os_version": "24.04",
       "os_tag": "0d26b6f33a89",
       "remark": "",
       "source": {
         "type": "master",
-        "name": "_tpl_ubuntu_2204.img"
+        "name": "_tpl_ubuntu_2404.img"
       }
     }
   ],
@@ -177,7 +177,7 @@ curl -s -X POST "$BASE_URL/workers/luns/disk/batch" \
   -d '{
     "type": "master",
     "os": "ubuntu",
-    "name": "_tpl_ubuntu_2204.img",
+    "name": "_tpl_ubuntu_2404.img",
     "workers": ["0a1b2c3d4e5f", "1a2b3c4d5e6f", "2a3b4c5d6e7f"],
     "placement": { "candidates": ["a1b2c3d4e5f6", "b2c3d4e5f601"] },
     "dry_run": true
@@ -196,7 +196,7 @@ curl -s -X POST "$BASE_URL/workers/luns/disk/batch" \
       "reason": "already has a ubuntu system disk" }
   ],
   "warnings": [
-    { "agent": "e5f601234567", "reason": "does not have master _tpl_ubuntu_2204.img" }
+    { "agent": "e5f601234567", "reason": "does not have master _tpl_ubuntu_2404.img" }
   ]
 }
 ```
@@ -212,7 +212,7 @@ curl -s -X POST "$BASE_URL/workers/luns/disk/batch" \
   -d '{
     "type": "master",
     "os": "ubuntu",
-    "name": "_tpl_ubuntu_2204.img",
+    "name": "_tpl_ubuntu_2404.img",
     "targets": [
       { "worker_id": "0a1b2c3d4e5f", "agent": "a1b2c3d4e5f6" },
       { "worker_id": "1a2b3c4d5e6f", "agent": "a1b2c3d4e5f6" },
@@ -230,7 +230,7 @@ curl -s -X POST "$BASE_URL/workers/luns/disk/batch" \
     { "worker_id": "2a3b4c5d6e7f", "agent": "e5f601234567", "iqn": "iqn.2026-07.com.kurrent:2a3b4c5d6e7f.ubuntu.a1b2c3d4e5f6" }
   ],
   "skipped": [
-    { "worker_id": "1a2b3c4d5e6f", "reason": "already has a ubuntu 22.04 system disk" }
+    { "worker_id": "1a2b3c4d5e6f", "reason": "already has a ubuntu 24.04 system disk" }
   ],
   "failed": [
     { "worker_id": "3a4b5c6d7e8f", "agent": "a1b2c3d4e5f6", "error": "worker not found: 3a4b5c6d7e8f" }
@@ -259,7 +259,7 @@ This section lists common errors from Worker registration (`POST /workers`) and 
 
 ### Description
 
-**What the “default boot disk” is for**: a Worker can have multiple system disks (at most one per OS+version pair, e.g., `ubuntu 22.04` + `windows`; different versions of the same OS can coexist). On every boot, the iPXE menu auto-selects one item after its timeout — by default it selects the default boot disk configured here (`boot-os`), which also decides which disk’s connection info `/boot-vars` projects (`disk_nqn` / `storager_ip` come from the default boot disk, see [Boot and Device Admission](./boot.md)). When `menu_default` is set, the menu auto-selects that item instead, while the projected connection info still comes from the default disk. Without either, the menu auto-selects `reboot` with a 1 ms timeout and loops rebooting until the admin finishes configuration — never silently booting into the wrong OS.
+**What the “default boot disk” is for**: a Worker can have multiple system disks (at most one per OS+version pair, e.g., `ubuntu 24.04` + `windows`; different versions of the same OS can coexist). On every boot, the iPXE menu auto-selects one item after its timeout — by default it selects the default boot disk configured here (`boot-os`), which also decides which disk’s connection info `/boot-vars` projects (`disk_nqn` / `storager_ip` come from the default boot disk, see [Boot and Device Admission](./boot.md)). When `menu_default` is set, the menu auto-selects that item instead, while the projected connection info still comes from the default disk. Without either, the menu auto-selects `reboot` with a 1 ms timeout and loops rebooting until the admin finishes configuration — never silently booting into the wrong OS.
 
 **Note**: `disk` is the disk-level random identifier `os_tag` (generated at disk creation, 12 hex chars, the data-plane unique key), not an OS name; when multiple versions of the same OS coexist, only the os_tag can precisely locate the **specific disk** to boot by default.
 

@@ -257,7 +257,7 @@ curl -s "$BASE_URL/workers" \
         "filename": "0a1b2c3d4e5f.ubuntu.0d26b6f33a89.img",
         "backing": "/home/iscsi_img/0a1b2c3d4e5f.ubuntu.0d26b6f33a89.img",
         "os": "ubuntu",
-        "os_version": "22.04",
+        "os_version": "24.04",
         "os_tag": "0d26b6f33a89",
         "remark": "",
         "source": {
@@ -342,12 +342,12 @@ curl -s "$BASE_URL/workers/0a1b2c3d4e5f/status" \
         "filename": "0a1b2c3d4e5f.ubuntu.0d26b6f33a89.img",
         "backing": "/home/iscsi_img/0a1b2c3d4e5f.ubuntu.0d26b6f33a89.img",
         "os": "ubuntu",
-        "os_version": "22.04",
+        "os_version": "24.04",
         "os_tag": "0d26b6f33a89",
         "remark": "",
         "source": {
           "type": "master",
-          "name": "_tpl_ubuntu_2204.img"
+          "name": "_tpl_ubuntu_2404.img"
         }
       }
     ],

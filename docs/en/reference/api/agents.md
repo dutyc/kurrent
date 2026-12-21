@@ -273,25 +273,25 @@ Master tags are control-plane annotations (the `masters` table in `state/kurrent
 #### curl
 
 ```bash
-curl -s -X PUT "$BASE_URL/agents/a1b2c3d4e5f6/masters/_tpl_ubuntu_2204.img/tag" \
+curl -s -X PUT "$BASE_URL/agents/a1b2c3d4e5f6/masters/_tpl_ubuntu_2404.img/tag" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "os": "ubuntu",
-    "os_version": "22.04"
+    "os_version": "24.04"
   }'
 ```
 
 #### Success response
 
 ```json
-{ "agent": "a1b2c3d4e5f6", "name": "_tpl_ubuntu_2204.img", "os": "ubuntu", "os_version": "22.04" }
+{ "agent": "a1b2c3d4e5f6", "name": "_tpl_ubuntu_2404.img", "os": "ubuntu", "os_version": "24.04" }
 ```
 
 ### DELETE (clear)
 
 ```bash
-curl -s -X DELETE "$BASE_URL/agents/a1b2c3d4e5f6/masters/_tpl_ubuntu_2204.img/tag" \
+curl -s -X DELETE "$BASE_URL/agents/a1b2c3d4e5f6/masters/_tpl_ubuntu_2404.img/tag" \
   -H "Authorization: Bearer $TOKEN"
 ```
 
@@ -640,7 +640,7 @@ curl -s -X POST "$BASE_URL/agents/a1b2c3d4e5f6/luns/disk" \
   -H "Content-Type: application/json" \
   -d '{
     "iqn": "iqn.2026-07.com.kurrent:1a2b3c4d5e6f.ubuntu.0d26b6f33a89",
-    "master": "_tpl_ubuntu_2204.img"
+    "master": "_tpl_ubuntu_2404.img"
   }'
 
 # Create empty disk
@@ -759,7 +759,7 @@ curl -s -X POST "$BASE_URL/agents/a1b2c3d4e5f6/luns/scan" \
 
 ### Description
 
-Aggregates and lists the master images from all **enabled disk-role** Agents (`enabled=true` and `role.disk=true`). Master images are identified by the storage Agent’s background scanning thread (every 30 seconds by default), which looks for image files in `DISK_DIR` whose names contain the `_tpl_` marker (case-insensitive, e.g., `_tpl_ubuntu_2204.img`).
+Aggregates and lists the master images from all **enabled disk-role** Agents (`enabled=true` and `role.disk=true`). Master images are identified by the storage Agent’s background scanning thread (every 30 seconds by default), which looks for image files in `DISK_DIR` whose names contain the `_tpl_` marker (case-insensitive, e.g., `_tpl_ubuntu_2404.img`).
 
 Used by the WebUI for the master clone drop-down list. **It has no linkage to Worker creation APIs** — purely a read-only query, does not change any state or write inventory.
 
@@ -787,7 +787,7 @@ curl -s "$BASE_URL/masters" \
       "agent": "a1b2c3d4e5f6",
       "storager_ip": "192.168.80.3",
       "masters": [
-        {"name": "_tpl_ubuntu_2204.img", "size": 10737418240, "mtime": 1785643200, "gpt": "4k"},
+        {"name": "_tpl_ubuntu_2404.img", "size": 10737418240, "mtime": 1785643200, "gpt": "4k"},
         {"name": "_tpl_debian_12.img", "size": 8589934592, "mtime": 1785729600, "gpt": "4k"}
       ]
     }

@@ -5,7 +5,9 @@ import { inBrowser } from 'vitepress'
 import DefaultTheme from 'vitepress/theme'
 import './custom.css'
 import KurrentHome from './components/KurrentHome.vue'
+import CopyMarkdown from './components/CopyMarkdown.vue'
 import DiagramZoom from './components/DiagramZoom.vue'
+import { copyText } from './clipboard'
 
 // 复制按钮的反馈兜底：默认实现只在 navigator.clipboard 成功时标 .copied，
 // 剪贴板被拒时没有任何反馈。这里在默认实现未生效时用 execCommand 回退补一次真实复制，
@@ -35,33 +37,11 @@ if (inBrowser) {
   })
 }
 
-async function copyText(text: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text)
-      return true
-    }
-  } catch {}
-  try {
-    const ta = document.createElement('textarea')
-    ta.value = text
-    ta.setAttribute('readonly', '')
-    ta.style.position = 'absolute'
-    ta.style.left = '-9999px'
-    document.body.appendChild(ta)
-    ta.select()
-    const ok = document.execCommand('copy')
-    document.body.removeChild(ta)
-    return ok
-  } catch {
-    return false
-  }
-}
-
 export default {
   extends: DefaultTheme,
   Layout() {
     return h(DefaultTheme.Layout, null, {
+      'doc-before': () => h(CopyMarkdown),
       'layout-bottom': () => h(DiagramZoom),
     })
   },

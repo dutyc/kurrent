@@ -33,8 +33,8 @@ A system disk is created by cloning a master image. The master image is built on
      -d '{
        "type": "master",
        "os": "ubuntu",
-       "os_version": "22.04",
-       "name": "_tpl_ubuntu_2204.img"
+       "os_version": "24.04",
+       "name": "_tpl_ubuntu_2404.img"
      }'
    ```
 
