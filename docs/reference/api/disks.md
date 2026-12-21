@@ -54,8 +54,8 @@ curl -s -X POST "$BASE_URL/workers/0a1b2c3d4e5f/luns/disk" \
   -d '{
     "type": "master",
     "os": "ubuntu",
-    "os_version": "22.04",
-    "name": "_tpl_ubuntu_2204.img"
+    "os_version": "24.04",
+    "name": "_tpl_ubuntu_2404.img"
   }'
 ```
 
@@ -89,12 +89,12 @@ curl -s -X POST "$BASE_URL/workers/0a1b2c3d4e5f/luns/disk" \
       "filename": "0a1b2c3d4e5f.ubuntu.0d26b6f33a89.img",
       "backing": "/home/iscsi_img/0a1b2c3d4e5f.ubuntu.0d26b6f33a89.img",
       "os": "ubuntu",
-      "os_version": "22.04",
+      "os_version": "24.04",
       "os_tag": "0d26b6f33a89",
       "remark": "",
       "source": {
         "type": "master",
-        "name": "_tpl_ubuntu_2204.img"
+        "name": "_tpl_ubuntu_2404.img"
       }
     }
   ],
@@ -185,7 +185,7 @@ curl -s -X POST "$BASE_URL/workers/luns/disk/batch" \
   -d '{
     "type": "master",
     "os": "ubuntu",
-    "name": "_tpl_ubuntu_2204.img",
+    "name": "_tpl_ubuntu_2404.img",
     "workers": ["0a1b2c3d4e5f", "1a2b3c4d5e6f", "2a3b4c5d6e7f"],
     "placement": { "candidates": ["a1b2c3d4e5f6", "b2c3d4e5f601"] },
     "dry_run": true
@@ -204,7 +204,7 @@ curl -s -X POST "$BASE_URL/workers/luns/disk/batch" \
       "reason": "already has a ubuntu system disk" }
   ],
   "warnings": [
-    { "agent": "e5f601234567", "reason": "does not have master _tpl_ubuntu_2204.img" }
+    { "agent": "e5f601234567", "reason": "does not have master _tpl_ubuntu_2404.img" }
   ]
 }
 ```
@@ -220,7 +220,7 @@ curl -s -X POST "$BASE_URL/workers/luns/disk/batch" \
   -d '{
     "type": "master",
     "os": "ubuntu",
-    "name": "_tpl_ubuntu_2204.img",
+    "name": "_tpl_ubuntu_2404.img",
     "targets": [
       { "worker_id": "0a1b2c3d4e5f", "agent": "a1b2c3d4e5f6" },
       { "worker_id": "1a2b3c4d5e6f", "agent": "a1b2c3d4e5f6" },
@@ -238,7 +238,7 @@ curl -s -X POST "$BASE_URL/workers/luns/disk/batch" \
     { "worker_id": "2a3b4c5d6e7f", "agent": "e5f601234567", "iqn": "iqn.2026-07.com.kurrent:2a3b4c5d6e7f.ubuntu.a1b2c3d4e5f6" }
   ],
   "skipped": [
-    { "worker_id": "1a2b3c4d5e6f", "reason": "already has a ubuntu 22.04 system disk" }
+    { "worker_id": "1a2b3c4d5e6f", "reason": "already has a ubuntu 24.04 system disk" }
   ],
   "failed": [
     { "worker_id": "3a4b5c6d7e8f", "agent": "a1b2c3d4e5f6", "error": "worker not found: 3a4b5c6d7e8f" }
@@ -267,7 +267,7 @@ curl -s -X POST "$BASE_URL/workers/luns/disk/batch" \
 
 ### 说明
 
-**「默认启动盘」是干什么的**：一台 Worker 可以挂多块系统盘（同一系统同一版本至多一块，如 `ubuntu 22.04` + `windows`，同系统不同版本可并存）。每次开机，iPXE 菜单在超时后会自动选中某一项启动——默认情况下选本端点的默认启动盘（`boot-os`），它同时决定 `/boot-vars` 投影哪块盘的连接信息（`disk_nqn` / `storager_ip` 取默认启动盘，见[引导链](./boot.md)）；设置了 `menu_default` 覆盖时，自动选中该项，而投影的连接信息仍取默认盘。
+**「默认启动盘」是干什么的**：一台 Worker 可以挂多块系统盘（同一系统同一版本至多一块，如 `ubuntu 24.04` + `windows`，同系统不同版本可并存）。每次开机，iPXE 菜单在超时后会自动选中某一项启动——默认情况下选本端点的默认启动盘（`boot-os`），它同时决定 `/boot-vars` 投影哪块盘的连接信息（`disk_nqn` / `storager_ip` 取默认启动盘，见[引导链](./boot.md)）；设置了 `menu_default` 覆盖时，自动选中该项，而投影的连接信息仍取默认盘。
 
 不设置时菜单自动选 `reboot`，配合 1 毫秒超时循环重启，等待管理员完成配置，避免静默进错系统。
 

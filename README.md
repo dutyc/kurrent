@@ -30,11 +30,11 @@ The [documentation site](https://dutyc.github.io/kurrent/en/) covers deployment,
 
 ## Delivery Flow
 
-A device joins the pool on first boot; after binding a Worker, creating a system disk and setting the default disk in the Web UI, it boots. One Worker can carry multiple system disks and switch between them in the menu. [System Disk Customization](https://dutyc.github.io/kurrent/en/tasks/system-disk.html) and [Deployment](https://dutyc.github.io/kurrent/en/setup/deployment.html) cover image preparation and the first boot. Cold boot is verified on Debian 12/13, Ubuntu 24.04/26.04, Fedora 44, AlmaLinux 10.2, openSUSE Leap 16.0; see the [distribution matrix](https://dutyc.github.io/kurrent/en/reference/distributions.html) for details, and the verification set does not limit which distributions can boot.
+A device joins the pool on first boot; after binding a Worker, creating a system disk and setting the default disk in the Web UI, it boots. One Worker can carry multiple system disks and switch between them in the menu. [System Disk Customization](https://dutyc.github.io/kurrent/en/tasks/system-disk.html) and [Deployment](https://dutyc.github.io/kurrent/en/setup/deployment.html) cover image preparation and the first boot. Cold boot is verified on Debian 12/13, Ubuntu 24.04/26.04, Fedora 44, AlmaLinux 10.2, openSUSE Leap 16.0 and Arch Linux; see the [distribution matrix](https://dutyc.github.io/kurrent/en/reference/distributions.html) for details, and the verification set does not limit which distributions can boot.
 
 ## Firmware Repo
 
-The boot-chain firmware is built by the companion repository **[Kurrent Firmware](https://github.com/dutyc/kurrent-firmware)**: Kurrent makes compute stateless, the firmware repository makes boot firmware stateless. Build and deployment steps are documented in [Firmware Build and Deployment](https://dutyc.github.io/kurrent/en/firmware/index.html).
+The boot-chain firmware is built by the companion repository **[Kurrent Firmware](https://github.com/dutyc/kurrent-firmware)**: Kurrent makes compute stateless, the firmware repository makes boot firmware stateless. Build and deployment steps are documented in [Build Signed Firmware](https://dutyc.github.io/kurrent/en/tasks/build-firmware.html) and [Deliver Signed Firmware](https://dutyc.github.io/kurrent/en/tasks/deploy-firmware.html).
 
 ## Roadmap
 

@@ -280,25 +280,25 @@ curl -s -X PUT "$BASE_URL/agents/c3d4e5f60123" \
 #### curl
 
 ```bash
-curl -s -X PUT "$BASE_URL/agents/a1b2c3d4e5f6/masters/_tpl_ubuntu_2204.img/tag" \
+curl -s -X PUT "$BASE_URL/agents/a1b2c3d4e5f6/masters/_tpl_ubuntu_2404.img/tag" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "os": "ubuntu",
-    "os_version": "22.04"
+    "os_version": "24.04"
   }'
 ```
 
 #### 成功返回
 
 ```json
-{ "agent": "a1b2c3d4e5f6", "name": "_tpl_ubuntu_2204.img", "os": "ubuntu", "os_version": "22.04" }
+{ "agent": "a1b2c3d4e5f6", "name": "_tpl_ubuntu_2404.img", "os": "ubuntu", "os_version": "24.04" }
 ```
 
 ### DELETE（清除）
 
 ```bash
-curl -s -X DELETE "$BASE_URL/agents/a1b2c3d4e5f6/masters/_tpl_ubuntu_2204.img/tag" \
+curl -s -X DELETE "$BASE_URL/agents/a1b2c3d4e5f6/masters/_tpl_ubuntu_2404.img/tag" \
   -H "Authorization: Bearer $TOKEN"
 ```
 
@@ -651,7 +651,7 @@ curl -s -X POST "$BASE_URL/agents/a1b2c3d4e5f6/luns/disk" \
   -H "Content-Type: application/json" \
   -d '{
     "iqn": "iqn.2026-07.com.kurrent:1a2b3c4d5e6f.ubuntu.0d26b6f33a89",
-    "master": "_tpl_ubuntu_2204.img"
+    "master": "_tpl_ubuntu_2404.img"
   }'
 
 # 建空白盘
@@ -772,7 +772,7 @@ curl -s -X POST "$BASE_URL/agents/a1b2c3d4e5f6/luns/scan" \
 
 ### 说明
 
-聚合列出全部**启用磁盘角色**（`enabled=true` 且 `role.disk=true`）Agent 上的母盘清单。母盘由存储节点 Agent 的后台扫描线程周期扫描（默认每 30 秒），识别 `DISK_DIR` 下文件名含 `_tpl_` 标记（大小写不敏感）的镜像文件（如 `_tpl_ubuntu_2204.img`）。
+聚合列出全部**启用磁盘角色**（`enabled=true` 且 `role.disk=true`）Agent 上的母盘清单。母盘由存储节点 Agent 的后台扫描线程周期扫描（默认每 30 秒），识别 `DISK_DIR` 下文件名含 `_tpl_` 标记（大小写不敏感）的镜像文件（如 `_tpl_ubuntu_2404.img`）。
 
 供 WebUI 母盘克隆下拉列表选盘。**与创建 Worker 的 API 无联动**——纯只读查询，不改任何状态，不写台账。
 
@@ -800,7 +800,7 @@ curl -s "$BASE_URL/masters" \
       "agent": "a1b2c3d4e5f6",
       "storager_ip": "192.168.80.3",
       "masters": [
-        {"name": "_tpl_ubuntu_2204.img", "size": 10737418240, "mtime": 1785643200, "gpt": "4k"},
+        {"name": "_tpl_ubuntu_2404.img", "size": 10737418240, "mtime": 1785643200, "gpt": "4k"},
         {"name": "_tpl_debian_12.img", "size": 8589934592, "mtime": 1785729600, "gpt": "4k"}
       ]
     }
