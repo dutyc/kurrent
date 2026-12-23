@@ -43,6 +43,8 @@
 # boot vars for 0a1b2c3d4e5f
 set disk-nqn nqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0d26b6f33a89
 set storager-ip 192.168.80.3
+set data-plane-adrfam ipv4
+set storager-uri-host 192.168.80.3
 set hostnqn nqn.2026-07.com.kurrent:host.0a1b2c3d4e5f
 set nbft-secret DHHC-1:01:<base64>
 set nbft-tls-psk <64 hex>
@@ -52,7 +54,7 @@ set menu-default boot-os
 set menu-timeout 5000
 ```
 
-这些变量告诉固件：连哪台存储节点（`storager-ip`）、挂哪块盘（`disk-nqn`）、以什么身份连（`hostnqn`）、用什么密钥认证（`nbft-secret`）和加密（`nbft-tls-psk`）。固件按这些变量在端口 `4421` 上完成 DH-HMAC-CHAP 认证与 TLS 1.3 握手，没有明文回退。示例中的密钥与 PSK 为占位符，实际值只下发给证明通过的设备。
+这些变量告诉固件：连哪台存储节点（`storager-ip` 与用于 URI 的 `storager-uri-host`）、使用哪个地址族（`data-plane-adrfam`）、挂哪块盘（`disk-nqn`）、以什么身份连（`hostnqn`）、用什么密钥认证（`nbft-secret`）和加密（`nbft-tls-psk`）。固件按这些变量在端口 `4421` 上完成 DH-HMAC-CHAP 认证与 TLS 1.3 握手，没有明文回退。示例中的密钥与 PSK 为占位符，实际值只下发给证明通过的设备。
 
 ## 交接给内核
 

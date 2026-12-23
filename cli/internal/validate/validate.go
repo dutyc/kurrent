@@ -73,8 +73,15 @@ func ValidateIP(label, raw string) (string, error) {
 	if s == "" {
 		return "", nil
 	}
-	if net.ParseIP(s) == nil {
+	if strings.Contains(s, "%") {
+		return "", fmt.Errorf("%s must be an IPv4 or IPv6 address literal without a zone id: %q", label, raw)
+	}
+	ip := net.ParseIP(s)
+	if ip == nil {
 		return "", fmt.Errorf("%s must be an IP address: %q", label, raw)
+	}
+	if strings.Contains(s, ":") && ip.To4() != nil {
+		return "", fmt.Errorf("%s must not be an IPv4-mapped IPv6 address: %q", label, raw)
 	}
 	return s, nil
 }

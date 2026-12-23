@@ -46,12 +46,12 @@ Whether a NIC provides an SNP stack can only be confirmed in UEFI setup or from 
 
 ## Network and ports
 
-- **Management plane**: browsers and storage nodes reach 443.
-- **Boot plane**: devices reach DHCP (67/UDP), TFTP (69/UDP) and boot HTTPS (4443); `spec.networking.interface` binds this side.
+- **Management plane**: browsers and storage nodes reach 443 over IPv4 or IPv6 (include the IPv6 address in `spec.serverCert.san` for IPv6 access).
+- **Boot plane**: the current first hop uses UEFI IPv4 network boot, with devices reaching DHCP (67/UDP), TFTP (69/UDP) and boot HTTPS (4443); `spec.networking.interface` binds this side. The optional `spec.networking.ipv6` block provides DHCPv6 and RA on the same interface.
 
 Prefer a dedicated NIC or VLAN for each side; with one NIC the PXE segment must be isolated.
 
-Devices must be able to route to the storage node's 4421. The full port table is in [Architecture](../concepts/architecture/index.md#ports).
+Devices must be able to route to the storage node's 4421 over IPv4 or IPv6, selected by the address family of the node's `spec.agent.storagerIp`. The full port table is in [Architecture](../concepts/architecture/index.md#ports).
 
 ## Host dependencies
 

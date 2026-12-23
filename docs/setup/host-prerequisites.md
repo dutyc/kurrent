@@ -46,12 +46,12 @@ SNP 栈只能从 UEFI 设置或厂商文档确认；命令需要 `mokutil` 与 `
 
 ## 网络与端口
 
-- **管理面**：浏览器与存储节点访问 443。
-- **引导面**：设备访问 DHCP（67/UDP）、TFTP（69/UDP）与引导 HTTPS（4443）；`spec.networking.interface` 绑定这一侧。
+- **管理面**：浏览器与存储节点访问 443；可使用 IPv4 或 IPv6（IPv6 访问需将对应地址列入 `spec.serverCert.san`）。
+- **引导面**：当前首跳使用 UEFI IPv4 网络启动，设备访问 DHCP（67/UDP）、TFTP（69/UDP）与引导 HTTPS（4443）；`spec.networking.interface` 绑定这一侧。可选 `spec.networking.ipv6` 在同一接口提供 DHCPv6 与 RA。
 
 两侧建议用独立网卡或 VLAN；单网卡时 PXE 网段必须隔离。
 
-设备必须能路由到存储节点 4421。完整端口表见[架构总览](../concepts/architecture/index.md#端口)。
+设备必须能路由到存储节点 4421（IPv4 或 IPv6，由节点 `spec.agent.storagerIp` 的地址族决定）。完整端口表见[架构总览](../concepts/architecture/index.md#端口)。
 
 ## 主机依赖
 

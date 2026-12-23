@@ -42,6 +42,17 @@ PXE deployment network declaration and the sole authority for `dnsmasq.conf`.
 | `dhcpRange` | string | yes | `start,end`, both inside the subnet, excluding network/broadcast | DHCP pool |
 | `gateway` | string | yes | IPv4 inside the subnet | DHCP option 3 |
 | `dns` | string | yes | IPv4 | DHCP option 6 |
+| `ipv6` | object | no | See below | Optional DHCPv6 and RA configuration on the same interface |
+
+When present, `ipv6` enables the DHCPv6 pool and RA; An explicit `ipv6: null` is rejected; omit the key when it is not needed. When omitted, dnsmasq serves IPv4 only. The default route is advertised by dnsmasq RA from the interface link-local address, so this block has no separate gateway field.
+
+| Field | Type | Required | Constraint | Meaning |
+| --- | --- | --- | --- | --- |
+| `ipv6.subnet` | string | yes | IPv6 CIDR without a zone id, not covering the IPv4-mapped range `::ffff:0:0/96` | IPv6 service subnet |
+| `ipv6.dhcpRange` | string | yes | `start,end`, both IPv6 inside the subnet, `start <= end`, excluding the network address, unspecified, multicast, zone ids and IPv4-mapped IPv6 addresses | DHCPv6 pool |
+| `ipv6.dns` | string | yes | IPv6 without a zone id or IPv4-mapped IPv6 address | DHCPv6 DNS |
+
+The current network-boot first hop and boot scripts use IPv4; the `ipv6` block supplies IPv6 addresses and routing for devices paired with IPv6 data-plane storage nodes.
 
 ### `spec.pki`
 
@@ -137,6 +148,11 @@ spec:
     dhcpRange: 192.168.80.50,192.168.80.100
     gateway: 192.168.80.2
     dns: 223.5.5.5
+    # Optional: enable DHCPv6 and RA on the same interface
+    # ipv6:
+    #   subnet: fd00:80::/64
+    #   dhcpRange: fd00:80::100,fd00:80::200
+    #   dns: fd00:80::1
   pki:
     bootstrapTokenTtlMinutes: 60
     bootstrapTokenMaxTtlMinutes: 1440
@@ -185,7 +201,7 @@ The node declaration has no `metadata` block: the node identity (12 lowercase he
 | --- | --- | --- | --- | --- |
 | `backend` | string | no | `nvmet` / `stgt` / `lio`, default `nvmet` | Data-plane backend |
 | `advertiseUrl` | string | no | http(s) URL, may be empty | Agent address reachable from the control plane; written to the registry on the first enroll, after which address changes are made in the control plane via `PUT /agents/{id}` |
-| `storagerIp` | string | no | IP address | Data-plane address written verbatim by `/boot-vars` into the boot script as the gateway; auto-registration requires an IP literal (mandatory when `advertiseUrl` uses a hostname, otherwise enroll returns 400) |
+| `storagerIp` | string | required for nvmet; may be empty for stgt/lio | IPv4 or IPv6 literal without a zone id or IPv4-mapped IPv6 address | Data-plane address; its address family selects whether the node's protected data-plane port binds `0.0.0.0` or `::`. Required when `backend` is `nvmet` (`join --storager-ip` writes it), otherwise declaration validation fails; auto-registration requires an IP literal (mandatory when `advertiseUrl` uses a hostname, otherwise enroll returns 400) |
 | `diskDir` | string | yes | Absolute host path | Disk image directory; join injects it as `KURRENT_DISK_DIR` for the compose mount |
 | `nqnBase` | string | yes | `nqn.<yyyy-mm>.<reverse-domain>` | Namespace for Host NQN and disk NQNs |
 
@@ -232,10 +248,10 @@ sudo kurrent config status   # configHash, derived files, certificate drift
 kurrent config print node-defaults > storager/kurrent.yaml
 $EDITOR storager/kurrent.yaml
 sudo kurrent config validate --node
-sudo kurrent join https://<control-plane> --token <token> --agent-id <agent_id>
+sudo kurrent join https://<control-plane> --token <token> --agent-id <agent_id> --storager-ip <data-plane-ip>
 ```
 
-`join` generates the declaration from the template when missing and merges the control-plane address when it exists; the first run writes the node identity to `storager/state/agent.id` (`--agent-id` is required then and must match the state file on reruns). Node declaration errors fail before writing, not at container startup.
+`join` generates the declaration from the template when missing and merges the control-plane address when it exists; `--storager-ip` writes `spec.agent.storagerIp` and overrides the declared value, and is required for nvmet when generating a declaration or when the declaration leaves it empty. The first run writes the node identity to `storager/state/agent.id` (`--agent-id` is required then and must match the state file on reruns). Node declaration errors fail before writing, not at container startup.
 
 ## configHash and drift
 

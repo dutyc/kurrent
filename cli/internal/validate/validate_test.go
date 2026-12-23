@@ -68,3 +68,18 @@ func TestValidateSerialAndReason(t *testing.T) {
 		t.Fatalf("unknown reason err = %v", err)
 	}
 }
+
+func TestValidateIPRejectsZoneAndMappedIPv6(t *testing.T) {
+	for _, raw := range []string{"192.168.1.10", "2001:db8::10", "::"} {
+		if got, err := ValidateIP("--storager-ip", raw); err != nil || got != raw {
+			t.Errorf("ValidateIP(%q) = %q, %v", raw, got, err)
+		}
+	}
+	for _, raw := range []string{
+		"host.docker.internal", "192.168.1.999", "fe80::1%eth0", "::ffff:192.168.1.10",
+	} {
+		if _, err := ValidateIP("--storager-ip", raw); err == nil {
+			t.Errorf("ValidateIP(%q) must fail", raw)
+		}
+	}
+}

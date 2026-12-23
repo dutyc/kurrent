@@ -18,7 +18,8 @@ Once the checks pass, the control plane projects the model into boot variables:
 | Variable | Content |
 | --- | --- |
 | `disk-nqn` | Full NQN of the default disk |
-| `storager-ip` | Storage node holding the disk |
+| `storager-ip` | Bare storage-node address holding the disk (IPv4 or IPv6) |
+| `data-plane-adrfam` / `storager-uri-host` | Data-plane address family and the host form for the `nvme://` URI (bracketed for IPv6) |
 | `hostnqn` | Initiator Host NQN for the Worker |
 | `nbft-secret` | DH-HMAC-CHAP authentication key |
 | `nbft-tls-psk` / `nbft-tls-port` | TLS PSK derived from the key, and the data-plane port |
@@ -39,16 +40,17 @@ Non-credential variables are served only when attestation enforcement is explici
 The `sanboot` target looks like:
 
 ```text
-nvme://<storager>:<tls_port>/<disk_nqn>?secret=<dhhc1>&tls_psk=<psk>&tls_trsvcid=<tls_port>
+nvme://<storager-uri-host>:<tls_port>/<disk_nqn>?secret=<dhhc1>&tls_psk=<psk>&tls_trsvcid=<tls_port>
 ```
 
-It completes in two layers: DH-HMAC-CHAP answers who may connect, and TLS 1.3 protects content on the same port `4421`. Firmware performs the TLS handshake itself; there is no plaintext fallback port.
+It completes in two layers: DH-HMAC-CHAP answers who may connect, and TLS 1.3 protects content on the same port `4421`. Firmware performs the TLS handshake itself; there is no plaintext fallback port. The IPv4 branch sets the IPv4 gateway from `storager-ip`; the IPv6 branch uses RA/DHCPv6 routes.
 
 ## Failures
 
 - the Worker cannot be resolved (MAC unbound, hostname has no match, no dnsmasq projection): empty script;
 - a pooled but unbound device: `menu-default=reboot`, rebooting on a short timeout until bound; a Worker without a default disk also returns `reboot`;
 - the nvmet backend lacks an authentication key or a ready port: the payload is withheld with reason `no_credential` / `port_not_ready`;
+- the data-plane address is not a literal IP or its family differs from the port `adrfam`: the payload is withheld with reason `invalid_storager_ip` / `data_plane_family_mismatch`;
 - with attestation enforcement explicitly disabled, the nvmet backend still refuses credentials as `unverified`;
 - the device-side handshake fails: the PSK never reached the storage node keyring, `tlshd` is below 1.5.0, or the kernel lacks NVMe/TCP TLS support.
 

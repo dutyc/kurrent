@@ -331,3 +331,14 @@ def test_http_redirect_uses_rendered_san_and_port_snippet():
     watcher = (ROOT / "webui" / "deploy" / "nginx" / "kurrent-watch.sh").read_text(
         encoding="utf-8")
     assert "http-redirect.conf" in watcher
+
+
+def test_management_listeners_accept_ipv6_and_ipv4():
+    """80/443 同时监听 IPv4 与 IPv6：管理面 IPv6 访问不依赖宿主代理的双栈行为。"""
+    text = CONF.read_text(encoding="utf-8")
+    server80 = _server_block(text, "80")
+    assert re.search(r"^\s*listen\s+80;", server80, re.M)
+    assert re.search(r"^\s*listen\s+\[::\]:80;", server80, re.M)
+    spa = _server_block(text, "443")
+    assert re.search(r"^\s*listen\s+443\s+ssl;", spa, re.M)
+    assert re.search(r"^\s*listen\s+\[::\]:443\s+ssl;", spa, re.M)

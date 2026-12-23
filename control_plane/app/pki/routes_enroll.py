@@ -97,7 +97,11 @@ def _issue(agent_id: str, component: str, req: EnrollReq) -> dict:
         # 主机名（单机实验的 host.docker.internal 等）设备不可路由。
         data_ip = (req.storager_ip or "").strip() or base_url_host
         try:
-            ipaddress.ip_address(data_ip)
+            if "%" in data_ip:
+                raise ValueError("zone id is not allowed")
+            data_addr = ipaddress.ip_address(data_ip)
+            if data_addr.version == 6 and data_addr.ipv4_mapped is not None:
+                raise ValueError("IPv4-mapped IPv6 address is not allowed")
         except ValueError:
             raise HTTPException(
                 400,

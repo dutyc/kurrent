@@ -168,6 +168,7 @@ kind: NodeConfiguration
 spec:
   agent:
     backend: nvmet
+    storagerIp: 192.168.1.20
     advertiseUrl: https://192.168.1.20:4840
     diskDir: /pool1/storager_img
     nqnBase: nqn.2026-07.com.kurrent
@@ -176,24 +177,25 @@ spec:
 ```
 
 - `advertiseUrl` 是控制面访问 Agent 的 4840 地址；分机部署必须写节点管理地址。
+- `storagerIp` 是设备访问数据面 4421 的地址（IPv4 或 IPv6 字面量，nvmet 后端必填）；`join` 的 `--storager-ip` 会覆盖该字段。
 - `diskDir` 是已挂载数据盘的绝对路径。
 - `nqnBase` 在集群内保持一致。
 
-同机部署（控制面与存储节点同一宿主）时，控制面运行在容器内，`advertiseUrl` 要写 `https://host.docker.internal:4840`（compose 已把它指向宿主）；`storager_ip` 在 WebUI Agents 详情设为 PXE 网段地址（如 `192.168.80.1`），供设备访问 4421；宿主基线用 `kurrent host check --role all`。
+同机部署（控制面与存储节点同一宿主）时，控制面运行在容器内，`advertiseUrl` 要写 `https://host.docker.internal:4840`（compose 已把它指向宿主）；`storagerIp` 写 PXE 网段地址（如 `192.168.80.1`），供设备访问 4421，注册后也可在 WebUI Agents 详情调整；宿主基线用 `kurrent host check --role all`。
 
 身份不在声明里，join 写入 `storager/state/agent.id`。
 
 ### 2.2 加入
 
 ```bash
-sudo kurrent join https://192.168.1.10 --token <token> --agent-id 3f2a9c1d8b7e
+sudo kurrent join https://192.168.1.10 --token <token> --agent-id 3f2a9c1d8b7e --storager-ip 192.168.1.20
 ```
 
 分机部署首次加入时，节点还没有控制面的信任锚，需要先把控制面服务器证书复制到节点。`<state>` 换成控制面的实际状态根（系统部署为 `/var/lib/kurrent`），远端路径用绝对路径：
 
 ```bash
 ssh admin@192.168.1.10 'sudo cat /var/lib/kurrent/control-plane/state/certs/server.crt' > /tmp/cp-ca.crt
-sudo kurrent join https://192.168.1.10 --token <token> --agent-id 3f2a9c1d8b7e --cp-ca /tmp/cp-ca.crt
+sudo kurrent join https://192.168.1.10 --token <token> --agent-id 3f2a9c1d8b7e --storager-ip 192.168.1.20 --cp-ca /tmp/cp-ca.crt
 ```
 
 校验失败不写盘，重跑幂等；流程见[CLI 参考](../reference/cli.md#节点加入)。

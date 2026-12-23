@@ -98,14 +98,14 @@ sudo kurrent config status
 kurrent token create --agent-id 3f2a9c1d8b7e --cp-url https://192.168.80.1
 
 # 节点：粘贴上一步输出的命令
-kurrent join https://192.168.80.1 --token <token> --agent-id 3f2a9c1d8b7e
+kurrent join https://192.168.80.1 --token <token> --agent-id 3f2a9c1d8b7e --storager-ip 192.168.80.10
 ```
 
 `--agent-id` 是节点身份，只接受 12 位小写十六进制。省略时由控制面在签发 bootstrap token 时分配；显式传入则绑定已有身份，用于恢复。`kurrent token create` 与 WebUI 都只消费响应返回的 `agent_id`。
 
 join 首次执行把身份写入节点状态根下的 `storager/state/agent.id`，之后重跑须与状态文件一致。昵称属于控制面台账，用 `kurrent agents edit <id> --remark <text>` 设置。
 
-控制面入口是 origin 地址（可带反向代理路径）；误贴的 `/api/cp` 后缀会在写声明前自动去除。
+控制面入口是 origin 地址（可带反向代理路径）；误贴的 `/api/cp` 后缀会在写声明前自动去除。`--storager-ip` 写入 `spec.agent.storagerIp`（IPv4/IPv6 字面量，不得带 zone id 或为 IPv4-mapped IPv6 地址）；nvmet 后端自动生成声明或声明未填该字段时必须提供，stgt/lio 可省略。
 
 `join` 的行为：
 
@@ -117,7 +117,7 @@ join 首次执行把身份写入节点状态根下的 `storager/state/agent.id`�
 - 等待派生的 `nvmet-host` 凭据写出后重启该组件；
 - 幂等，可重跑。
 
-`--dir` 可指向仓库根或 `storager` 目录；`--state-dir` 指定节点状态根；`--cp-ca` 提供分机部署的控制面信任锚；`--adopt-state` 把仓库内旧节点状态迁移到状态根。默认 `diskDir` 位于 checkout 内时 join 会告警（移动仓库会连同盘镜像移动），需要固定位置时在声明中写仓库外绝对路径。
+`--dir` 可指向仓库根或 `storager` 目录；`--state-dir` 指定节点状态根；`--cp-ca` 提供分机部署的控制面信任锚；`--storager-ip` 提供或覆盖数据面地址；`--adopt-state` 把仓库内旧节点状态迁移到状态根。默认 `diskDir` 位于 checkout 内时 join 会告警（移动仓库会连同盘镜像移动），需要固定位置时在声明中写仓库外绝对路径。
 
 ## 宿主检查
 

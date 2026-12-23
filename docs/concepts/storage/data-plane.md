@@ -9,6 +9,7 @@
 - **认证与加密分层**。DH-HMAC-CHAP 认证谁能连，TLS 1.3 保护内容。
 - **Host NQN**。每个 Worker 有独立 Host NQN，target 侧按 `allowed_hosts` 登记；严格模式认证不会接受 Unknown Host。
 - **凭据按 Worker 归属**。DHHC-1 认证密钥按 Worker 保存，同一 Worker 的多块盘共用一把。
+- **单节点单地址族**。每个存储节点以 `spec.agent.storagerIp` 的地址族决定数据面：IPv4 绑定 `0.0.0.0`，IPv6 绑定 `::`。端口能力投影包含 `adrfam` 与 `traddr`，`/boot-vars` 下发 `data_plane_adrfam` 与 `storager_uri_host`；固件段与内核段连接同一家族。
 
 ## TLS PSK 的下发条件
 
@@ -27,6 +28,7 @@
 
 - 端口未就绪时，`/boot-vars` 拒绝下发凭据；
 - 内核缺少 NVMe/TCP TLS 配置、`tlshd < 1.5.0` 或服务未运行时，nvmet-host 上报端口未就绪；
+- 端口 `adrfam` 必须与节点 `spec.agent.storagerIp` 的地址族一致；不一致时控制面以 `data_plane_family_mismatch` 拒绝引导，不拼接错误家族的地址；
 - 数据面失败不会回落明文，也不会改用另一个端口。
 
 ## 常见失败

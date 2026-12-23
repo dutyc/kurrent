@@ -30,7 +30,7 @@ AK creation, enrollment and attestation are covered in [Device Identity](./boot-
 
 ## Data Plane
 
-`/boot-vars` checks resolution, binding, attestation and credential conditions in order, then projects the model into `disk-nqn`, `storager-ip`, the Host NQN, the DHHC-1 key and the derived TLS PSK. Firmware completes authentication and the TLS 1.3 handshake on the same port `4421`, with no plaintext fallback.
+`/boot-vars` checks resolution, binding, attestation and credential conditions in order, then projects the model into `disk-nqn`, `storager-ip`, `data-plane-adrfam`, `storager-uri-host`, the Host NQN, the DHHC-1 key and the derived TLS PSK. Firmware completes authentication and the TLS 1.3 handshake on the same port `4421`, with no plaintext fallback.
 
 Admission conditions and boot variables are covered in [Data Plane](./boot-chain/data-plane.md).
 

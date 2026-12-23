@@ -520,6 +520,8 @@ const zh = {
     "encRefusedBadge": "拒绝引导",
     "encRefusedPort": "数据面端口未就绪",
     "encRefusedNoKey": "无认证密钥",
+    "encRefusedAddress": "数据面地址不是 IP 字面量",
+    "encRefusedFamily": "数据面地址族与端口不一致",
     "encRefusedEmpty": "引导变量投影为空",
     "encNaBadge": "不适用",
     "encNa": "非 NVMe-oF 后端，不适用",

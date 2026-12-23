@@ -36,10 +36,10 @@ On any failure: validation failures write nothing; startup failures restore the 
 ## Applying to a Storage Node
 
 ```bash
-sudo kurrent join <cp-url> [--token <token>]
+sudo kurrent join <cp-url> [--token <token>] [--storager-ip <data-plane-ip>]
 ```
 
-1. read or generate the node declaration;
+1. read or generate the node declaration (the nvmet backend needs `--storager-ip <ip>` when generating it or when `spec.agent.storagerIp` is missing);
 2. merge defaults and validate with the same schema inside the agent image;
 3. write `storager/state/agent.id` and boot credentials under the node state root (first run needs `--agent-id`);
 4. inject compose variables from `diskDir`, the node state root and trust anchors, start the agent and confirm it stays running;

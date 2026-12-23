@@ -48,7 +48,7 @@ docker logs kurrent-nvmet-host
 ```bash
 kurrent token create --agent-id <agent_id>
 # 在存储节点执行
-kurrent join https://<控制面地址> --token <token> --agent-id <agent_id>
+kurrent join https://<控制面地址> --token <token> --agent-id <agent_id> --storager-ip <data-plane-ip>
 ```
 
 旧证书无需手工删除；agent 启动自检会重新 enroll。

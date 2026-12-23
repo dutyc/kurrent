@@ -179,6 +179,18 @@ def test_config_url_outside_tftp_is_not_read(tmp_path):
     assert data["menu"] == {"status": "unavailable", "items": 0, "options": [{"value": v, "label": v} for v in ("config", "shell", "reboot", "exit")]}
 
 
+def test_repo_menu_uses_uri_host_and_family_gateway():
+    root = Path(__file__).resolve().parents[2]
+    menu = (root / "tftp/menu.ipxe").read_text(encoding="utf-8")
+    code = "\n".join(line.split("#", 1)[0] for line in menu.splitlines())
+
+    assert "isset ${data-plane-adrfam} || set data-plane-adrfam ipv4" in code
+    assert "isset ${storager-uri-host} || set storager-uri-host ${storager-ip}" in code
+    assert "iseq ${data-plane-adrfam} ipv6 || set netX/gateway ${storager-ip}" in code
+    assert "\nset netX/gateway" not in code
+    assert "set root-path nvme://${storager-uri-host}:${nbft-tls-port}/${disk-nqn}" in code
+
+
 def test_repo_boot_chain_keeps_tftp_to_pointer():
     root = Path(__file__).resolve().parents[2]
     boot = (root / "tftp/boot.ipxe").read_text(encoding="utf-8")

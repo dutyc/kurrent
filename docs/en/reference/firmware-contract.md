@@ -164,7 +164,9 @@ Admission order:
 | Variable | Meaning | Condition |
 | --- | --- | --- |
 | `disk-nqn` | Full NQN of the system disk, passed through verbatim | A default disk exists |
-| `storager-ip` | Data-plane address | A default disk exists and its storage node is registered |
+| `storager-ip` | Bare IPv4/IPv6 data-plane address | A default disk exists and its storage node is registered |
+| `data-plane-adrfam` | Data-plane address family: `ipv4` / `ipv6` | The address is a literal IP |
+| `storager-uri-host` | URI host form: IPv4 verbatim, IPv6 as `[addr]` | The address is a literal IP |
 | `nbft-tls-port` | Data-plane TLS port | nvmet backend with a ready port |
 | `nbft-tls-psk` | TLS PSK derived from the authentication key | Attestation passed and a key exists |
 | `nbft-secret` | DHHC-1 authentication key | Attestation passed and a key exists |
@@ -195,9 +197,11 @@ Without a default disk, the control plane returns `menu-default=reboot` with a s
 The menu assembles the NVMe/TCP root path as:
 
 ```text
-nvme://<storager-ip>:<nbft-tls-port>/<disk-nqn>?secret=<nbft-secret>&tls_psk=<nbft-tls-psk>&tls_trsvcid=<nbft-tls-port>
+nvme://<storager-uri-host>:<nbft-tls-port>/<disk-nqn>?secret=<nbft-secret>&tls_psk=<nbft-tls-psk>&tls_trsvcid=<nbft-tls-port>
 ```
 
+- `storager-uri-host` is bracketed for IPv6 so the URI port is unambiguous; firmware must normalize it to a bare IPv6 address before writing NBCT `traddr` or calling kernel `nvme connect -a`.
+- The IPv4 branch sets `netX/gateway` from `storager-ip`; the IPv6 branch uses RA/DHCPv6 routes and does not set the IPv4 gateway.
 - `secret=` is appended when `nbft-secret` exists; legacy deployments without authenticated targets may omit it.
 - `tls_psk` and `tls_trsvcid` are always appended for the firmware-side TLS 1.3 handshake.
 - If `disk-nqn`, `nbft-tls-port`, or `nbft-tls-psk` is missing, the menu refuses to boot and does not fall back to a plaintext port.

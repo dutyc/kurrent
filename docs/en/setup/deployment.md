@@ -158,6 +158,7 @@ kind: NodeConfiguration
 spec:
   agent:
     backend: nvmet
+    storagerIp: 192.168.1.20
     advertiseUrl: https://192.168.1.20:4840
     diskDir: /pool1/storager_img
     nqnBase: nqn.2026-07.com.kurrent
@@ -166,24 +167,25 @@ spec:
 ```
 
 - `advertiseUrl`: controller → Agent 4840 address; must be the storage management address on split hosts.
+- `storagerIp`: address devices use for data-plane 4421 (IPv4 or IPv6 literal, required for nvmet); `join --storager-ip` overrides it.
 - `diskDir`: absolute path on a mounted data disk.
 - `nqnBase`: consistent across the cluster.
 
-Co-located deployment (controller and storage node on one host): the controller runs in a container, so use `https://host.docker.internal:4840` for `advertiseUrl` (compose already maps it to the host); set `storager_ip` on the WebUI Agents detail page to the PXE-side address (for example `192.168.80.1`) so devices reach 4421; run the host baseline with `kurrent host check --role all`.
+Co-located deployment (controller and storage node on one host): the controller runs in a container, so use `https://host.docker.internal:4840` for `advertiseUrl` (compose already maps it to the host); set `storagerIp` to the PXE-side address (for example `192.168.80.1`) so devices reach 4421 (it can be adjusted on the WebUI Agents detail page after registration); run the host baseline with `kurrent host check --role all`.
 
 The identity is not in the declaration; join writes it to `storager/state/agent.id`.
 
 ### 2.2 Join
 
 ```bash
-sudo kurrent join https://192.168.1.10 --token <token> --agent-id 3f2a9c1d8b7e
+sudo kurrent join https://192.168.1.10 --token <token> --agent-id 3f2a9c1d8b7e --storager-ip 192.168.1.20
 ```
 
 Split hosts supply the controller trust anchor on the first join. The system state root is `/var/lib/kurrent`; use an absolute remote path:
 
 ```bash
 ssh admin@192.168.1.10 'sudo cat /var/lib/kurrent/control-plane/state/certs/server.crt' > /tmp/cp-ca.crt
-sudo kurrent join https://192.168.1.10 --token <token> --agent-id 3f2a9c1d8b7e --cp-ca /tmp/cp-ca.crt
+sudo kurrent join https://192.168.1.10 --token <token> --agent-id 3f2a9c1d8b7e --storager-ip 192.168.1.20 --cp-ca /tmp/cp-ca.crt
 ```
 
 Validation failures write nothing; reruns are idempotent. The flow is in the [CLI Reference](../reference/cli.md#node-join).

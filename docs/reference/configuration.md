@@ -42,6 +42,17 @@ PXE 部署网络声明，也是 `dnsmasq.conf` 的唯一权威来源。
 | `dhcpRange` | string | 是 | `start,end`，均在网段内，不含网络/广播地址 | DHCP 地址池 |
 | `gateway` | string | 是 | IPv4，位于网段内 | DHCP option 3 |
 | `dns` | string | 是 | IPv4 | DHCP option 6 |
+| `ipv6` | object | 否 | 见下 | 同一接口的可选 DHCPv6 与 RA 配置 |
+
+`ipv6` 块存在时启用 DHCPv6 地址池与 RA；`ipv6` 显式为 `null` 视为非法；不需要时省略该键。未配置时 dnsmasq 只提供 IPv4 服务。默认路由由 dnsmasq 的 RA 通过接口链路本地地址通告，因此该块不提供独立网关字段。
+
+| 字段 | 类型 | 必填 | 约束 | 说明 |
+| --- | --- | --- | --- | --- |
+| `ipv6.subnet` | string | 是 | IPv6 CIDR，不得带 zone id，不得覆盖 IPv4-mapped 网段 `::ffff:0:0/96` | IPv6 服务网段 |
+| `ipv6.dhcpRange` | string | 是 | `start,end`，均为 IPv6 且在网段内，`start <= end`，不含网段地址、未指定地址、组播地址、zone id 或 IPv4-mapped IPv6 地址 | DHCPv6 地址池 |
+| `ipv6.dns` | string | 是 | IPv6，不得带 zone id 或为 IPv4-mapped IPv6 地址 | DHCPv6 DNS |
+
+当前网络引导首跳与引导脚本使用 IPv4；`ipv6` 块用于为设备提供 IPv6 地址与路由，配合 IPv6 数据面存储节点使用。
 
 ### `spec.pki`
 
@@ -137,6 +148,11 @@ spec:
     dhcpRange: 192.168.80.50,192.168.80.100
     gateway: 192.168.80.2
     dns: 223.5.5.5
+    # 可选：同一接口启用 DHCPv6 与 RA
+    # ipv6:
+    #   subnet: fd00:80::/64
+    #   dhcpRange: fd00:80::100,fd00:80::200
+    #   dns: fd00:80::1
   pki:
     bootstrapTokenTtlMinutes: 60
     bootstrapTokenMaxTtlMinutes: 1440
@@ -187,7 +203,7 @@ spec:
 | --- | --- | --- | --- | --- |
 | `backend` | string | 否 | `nvmet` / `stgt` / `lio`，默认 `nvmet` | 数据面后端 |
 | `advertiseUrl` | string | 否 | http(s) URL，可空 | 控制面可达的 Agent 地址；首次 enroll 时写入登记表，之后改地址在控制面经 `PUT /agents/{id}` 操作 |
-| `storagerIp` | string | 否 | IP 地址 | 数据面地址，`/boot-vars` 原样写入引导脚本作网关；自动登记要求可解析为 IP（`advertiseUrl` 为主机名时必须提供，否则 enroll 400） |
+| `storagerIp` | string | nvmet 必填；stgt/lio 可空 | IPv4 或 IPv6 字面量，不得带 zone id 或为 IPv4-mapped IPv6 地址 | 数据面地址；地址族决定该节点受保护数据面端口绑定 `0.0.0.0` 或 `::`。`backend` 为 `nvmet` 时必填（`join` 用 `--storager-ip` 写入），否则声明校验失败；自动登记要求可解析为 IP（`advertiseUrl` 为主机名时必须提供，否则 enroll 400） |
 | `diskDir` | string | 是 | 宿主绝对路径 | 盘镜像目录；join 以 `KURRENT_DISK_DIR` 注入 compose 挂载源 |
 | `nqnBase` | string | 是 | `nqn.<yyyy-mm>.<reverse-domain>` | Host NQN 与盘 NQN 的命名域 |
 
@@ -234,10 +250,10 @@ sudo kurrent config status   # configHash、派生文件与证书漂移
 kurrent config print node-defaults > storager/kurrent.yaml
 $EDITOR storager/kurrent.yaml
 sudo kurrent config validate --node
-sudo kurrent join https://<control-plane> --token <token> --agent-id <agent_id>
+sudo kurrent join https://<control-plane> --token <token> --agent-id <agent_id> --storager-ip <data-plane-ip>
 ```
 
-`join` 在声明缺失时按模板生成，已存在时读入并同步控制面地址；首次执行写入节点身份 `storager/state/agent.id`（`--agent-id` 必须提供，之后重跑须与状态文件一致）。节点声明错误在写盘前失败，不会等到容器启动才暴露。
+`join` 在声明缺失时按模板生成，已存在时读入并同步控制面地址；`--storager-ip` 写入 `spec.agent.storagerIp` 并覆盖声明中的值，nvmet 后端首次生成声明或声明未填该字段时必须提供。首次执行写入节点身份 `storager/state/agent.id`（`--agent-id` 必须提供，之后重跑须与状态文件一致）。节点声明错误在写盘前失败，不会等到容器启动才暴露。
 
 ## configHash 与漂移
 

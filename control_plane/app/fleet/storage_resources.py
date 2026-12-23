@@ -214,10 +214,14 @@ def _validate_spec(agent_id: str, kind: str, spec: dict, *,
             raise StorageError(400, "invalid adrfam")
         traddr = str(spec.get("traddr") or
                      ("0.0.0.0" if adrfam == "ipv4" else "::")).strip()
+        if "%" in traddr:
+            raise StorageError(400, "invalid traddr")
         try:
             addr = ipaddress.ip_address(traddr)
         except ValueError:
             raise StorageError(400, "invalid traddr") from None
+        if addr.version == 6 and addr.ipv4_mapped is not None:
+            raise StorageError(400, "invalid traddr")
         if (adrfam == "ipv4" and addr.version != 4) or (adrfam == "ipv6" and addr.version != 6):
             raise StorageError(400, "traddr does not match adrfam")
         traddr = str(addr)

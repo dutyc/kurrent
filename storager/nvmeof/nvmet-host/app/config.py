@@ -24,7 +24,7 @@ from urllib.parse import urlparse
 
 import yaml
 from pydantic import (BaseModel, ConfigDict, Field, ValidationError,
-                      field_validator)
+                      field_validator, model_validator)
 
 from .node_id import DEFAULT_NODE_ID_FILE, load_node_id
 
@@ -77,13 +77,23 @@ class AgentSpec(BaseModel):
         value = value.strip()
         if not value:
             return value
+        if "%" in value:
+            raise ValueError("storagerIp must not include a zone id")
         try:
-            ipaddress.ip_address(value)
+            addr = ipaddress.ip_address(value)
         except ValueError:
             raise ValueError(
-                "storagerIp must be an IP address, e.g. 192.168.1.10",
+                "storagerIp must be an IPv4 or IPv6 address literal, e.g. 192.168.1.10",
             ) from None
+        if addr.version == 6 and addr.ipv4_mapped is not None:
+            raise ValueError("storagerIp must not be an IPv4-mapped IPv6 address")
         return value
+
+    @model_validator(mode="after")
+    def _check_backend_address(self) -> "AgentSpec":
+        if self.backend == "nvmet" and not self.storager_ip:
+            raise ValueError("storagerIp is required when backend is nvmet")
+        return self
 
     @field_validator("disk_dir")
     @classmethod

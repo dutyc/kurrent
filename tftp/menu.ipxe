@@ -56,8 +56,12 @@ goto start
 
 :boot-os
 echo Booting ${os-label} via NVMe-oF for ${initiator-iqn}
-set netX/gateway ${storager-ip}
-# C3 拼接：root-path = nvme://<storager-ip>:<port>/<disk-nqn>
+# /boot-vars supplies the data-plane family and URI host; boot.ipxe.cfg keeps IPv4 defaults.
+isset ${data-plane-adrfam} || set data-plane-adrfam ipv4
+isset ${storager-uri-host} || set storager-uri-host ${storager-ip}
+# IPv4 uses the storage target as gateway; IPv6 uses the route supplied by RA/DHCPv6.
+iseq ${data-plane-adrfam} ipv6 || set netX/gateway ${storager-ip}
+# C3 拼接：root-path = nvme://<storager-uri-host>:<port>/<disk-nqn>
 # 盘 NQN 由控制面按盘记录原样下发（disk-nqn），固件不再用 hostname/os/os-tag 重拼后缀；
 # 主机名是否及时（DHCP option 12）与数据面路径无关。
 # 端口：控制面下发 nbft-tls-port。默认全链路加密——数据面只有 TLS 1.3 一个端口
@@ -70,7 +74,7 @@ isset ${nbft-tls-port} || goto failed
 isset ${nbft-tls-psk} || goto failed
 isset ${disk-nqn} || goto failed
 set nvme-sep ?
-set root-path nvme://${storager-ip}:${nbft-tls-port}/${disk-nqn}
+set root-path nvme://${storager-uri-host}:${nbft-tls-port}/${disk-nqn}
 isset ${nbft-secret} && set root-path ${root-path}?secret=${nbft-secret} && set nvme-sep & ||
 set root-path ${root-path}${nvme-sep}tls_psk=${nbft-tls-psk}&tls_trsvcid=${nbft-tls-port}
 set keep-san 1

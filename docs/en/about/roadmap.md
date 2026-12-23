@@ -25,12 +25,13 @@ Remaining:
 
 Available today:
 
-- IPv4 PXE and NVMe/TCP data plane;
+- IPv4 PXE first hop and IPv4 boot scripts;
+- IPv6 management-plane access, optional DHCPv6/RA address assignment, and an NVMe-oF data plane that selects IPv4 or IPv6 per storage node `storagerIp`;
 - Single-host YAML/JSONL state with no external deployment dependency.
 
 Remaining:
 
-- IPv6 dual-stack for DHCP, TFTP, HTTPS, and NVMe-oF;
+- IPv6 PXE first hop, DHCPv6 option 59, TFTPv6 and IPv6-only boot scripts;
 - A migration path for existing environments;
 - State and audit ingestion into a database while preserving the zero-ops single-host starting point.
 
@@ -66,7 +67,7 @@ Remaining:
 ## Current boundaries
 
 - **Boot architecture** — x86_64 UEFI.
-- **Network** — IPv4.
+- **Network** — IPv4 for the PXE first hop and boot scripts; IPv4/IPv6 for the management plane and NVMe-oF data plane.
 - **Data plane** — NVMe/TCP primary; the iSCSI compatibility backend is outside the main boot path.
 - **Control plane** — Single host, file state.
 - **High availability** — Not provided.

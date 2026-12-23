@@ -161,8 +161,42 @@ def test_capabilities(client, nvmet):
     assert caps["topology"] is True
     assert caps["port"] == {
         "port_id": nvmet.manager.tls_port_id, "trtype": "tcp",
+        "adrfam": "ipv4", "traddr": "0.0.0.0",
         "trsvcid": "4421", "tsas": "tls1.3", "ready": False,
     }
+
+
+def test_derive_data_plane_addr(nvmet):
+    """storagerIp 决定受保护数据面端口的单地址族与通配监听地址；缺失/非法阻断启动。"""
+    derive = nvmet._derive_data_plane_addr
+    assert derive("192.168.1.10") == ("ipv4", "0.0.0.0")
+    assert derive("2001:db8::10") == ("ipv6", "::")
+    assert derive("fe80::1") == ("ipv6", "::")
+    for bad in ("", "   ", "host.docker.internal", "192.168.1.999", "10.0.0.1/24",
+                "fe80::1%eth0", "::ffff:192.168.1.10"):
+        with pytest.raises(RuntimeError, match="invalid node configuration"):
+            derive(bad)
+
+
+def test_capabilities_ipv6(client, nvmet, configfs, monkeypatch):
+    """IPv6 节点：受保护端口监听 ipv6/::，capabilities 与拓扑端口投影一致。"""
+    adrfam, traddr = nvmet._derive_data_plane_addr("2001:db8::10")
+    ipv6_manager = nvmet.NvmetManager(
+        root=nvmet.CONFIGFS_NVMET, tls_adrfam=adrfam, tls_traddr=traddr,
+        keyring=nvmet.manager.keyring)
+    info = ipv6_manager.ensure_tls_port()
+    assert info["adrfam"] == "ipv6" and info["traddr"] == "::"
+    monkeypatch.setattr(nvmet, "manager", ipv6_manager)
+    caps = client.get("/capabilities").json()
+    assert caps["port"] == {
+        "port_id": ipv6_manager.tls_port_id, "trtype": "tcp",
+        "adrfam": "ipv6", "traddr": "::",
+        "trsvcid": "4421", "tsas": "tls1.3", "ready": True,
+    }
+    topo = client.get("/topology").json()
+    port = {p["port_id"]: p for p in topo["ports"]}[ipv6_manager.tls_port_id]
+    assert port["adrfam"] == "ipv6" and port["traddr"] == "::"
+    assert port["tsas"] == "tls1.3" and port["ready"] is True
 
 
 def test_capabilities_port_none_when_disabled(client, nvmet, monkeypatch):
@@ -188,6 +222,52 @@ def test_ensure_tls_port_writes_tsas(client, configfs, nvmet):
     assert (port / "addr_tsas").read_text().strip() == "tls1.3"
     # 明文口不再创建
     assert not (configfs / "ports" / nvmet.manager.legacy_plain_port_id).exists()
+
+
+def test_ensure_tls_port_ipv6_writes_node_family(client, configfs, nvmet):
+    """IPv6 节点：默认端口写入 addr_adrfam=ipv6 与通配 addr_traddr=::。"""
+    adrfam, traddr = nvmet._derive_data_plane_addr("2001:db8::10")
+    ipv6_manager = nvmet.NvmetManager(
+        root=nvmet.CONFIGFS_NVMET, tls_adrfam=adrfam, tls_traddr=traddr,
+        keyring=nvmet.manager.keyring)
+    info = ipv6_manager.ensure_tls_port()
+    assert info["enabled"] is True
+    assert info["adrfam"] == "ipv6" and info["traddr"] == "::"
+    assert ipv6_manager.tls_ready is True
+    port = configfs / "ports" / ipv6_manager.tls_port_id
+    assert (port / "addr_trtype").read_text().strip() == "tcp"
+    assert (port / "addr_traddr").read_text().strip() == "::"
+    assert (port / "addr_adrfam").read_text().strip() == "ipv6"
+    assert (port / "addr_trsvcid").read_text().strip() == "4421"
+    assert (port / "addr_tsas").read_text().strip() == "tls1.3"
+    assert not (configfs / "ports" / ipv6_manager.legacy_plain_port_id).exists()
+
+
+def test_ensure_tls_port_replaces_ipv4_with_ipv6_and_restores_mount(
+        client, configfs, nvmet, symlinks):
+    """地址族变更：遗留 ipv4 受保护端口被重建为 ipv6/:: 并恢复子系统挂载。"""
+    port = configfs / "ports" / nvmet.manager.tls_port_id
+    port.mkdir(parents=True)
+    (port / "addr_trtype").write_text("tcp")
+    (port / "addr_traddr").write_text("0.0.0.0")
+    (port / "addr_adrfam").write_text("ipv4")
+    (port / "addr_trsvcid").write_text("4421")
+    (port / "addr_tsas").write_text("tls1.3")
+    (port / "subsystems").mkdir()
+    sub = configfs / "subsystems" / NQN
+    sub.mkdir(parents=True)
+    link = port / "subsystems" / NQN
+    os.symlink(sub, link)
+    adrfam, traddr = nvmet._derive_data_plane_addr("2001:db8::10")
+    ipv6_manager = nvmet.NvmetManager(
+        root=nvmet.CONFIGFS_NVMET, tls_adrfam=adrfam, tls_traddr=traddr,
+        keyring=nvmet.manager.keyring)
+    info = ipv6_manager.ensure_tls_port()
+    assert info["adrfam"] == "ipv6" and info["traddr"] == "::"
+    assert (port / "addr_adrfam").read_text().strip() == "ipv6"
+    assert (port / "addr_traddr").read_text().strip() == "::"
+    assert (port / "addr_tsas").read_text().strip() == "tls1.3"
+    assert os.path.islink(link)
 
 
 def test_ensure_tls_port_replaces_plaintext_default_and_detaches(client, configfs, nvmet):
@@ -318,6 +398,9 @@ def test_create_port_invalid_inputs(client, configfs):
         {"port_id": "3", "trsvcid": "4422", "adrfam": "ipx"},
         {"port_id": "3", "trsvcid": "4422", "traddr": "not-an-ip"},
         {"port_id": "3", "trsvcid": "4422", "adrfam": "ipv4", "traddr": "::1"},
+        {"port_id": "3", "trsvcid": "4422", "adrfam": "ipv6", "traddr": "fe80::1%eth0"},
+        {"port_id": "3", "trsvcid": "4422", "adrfam": "ipv6",
+         "traddr": "::ffff:192.168.1.10"},
     ]
     for body in bad_bodies:
         res = client.post("/ports", json=body)

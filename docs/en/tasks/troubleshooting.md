@@ -48,7 +48,7 @@ Recovering a revoked node:
 ```bash
 kurrent token create --agent-id <agent_id>
 # On the storage node
-kurrent join https://<control-plane-url> --token <token> --agent-id <agent_id>
+kurrent join https://<control-plane-url> --token <token> --agent-id <agent_id> --storager-ip <data-plane-ip>
 ```
 
 Old certificates do not need manual deletion; the Agent startup self-check re-enrolls.

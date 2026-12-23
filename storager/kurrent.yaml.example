@@ -32,6 +32,9 @@ spec:
   agent:
     # Data-plane backend (required): nvmet (preferred/default) | stgt | lio
     backend: nvmet
+    # Data-plane IP address (required for backend nvmet; IPv4 or IPv6 literal without a
+    # zone id, e.g. 192.168.1.10 or fd00:80::10; join writes --storager-ip here)
+    storagerIp: 192.168.1.10
     # Control-plane reachable address (enroll registers it as agents.yml base_url; kurrent join
     # derives https://<cp-host>:4840 by default; edit this key for NAT and similar cases)
     # advertiseUrl: https://host.docker.internal:4840

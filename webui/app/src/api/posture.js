@@ -14,7 +14,7 @@
 // 取不到数据（节点能力 / 诊断投影未取回）→ 'unavailable'，绝不显示成「加密未生效」。
 
 // state：encrypted（加密生效）/ refused（将拒绝引导）/ n/a（非 NVMe-oF）/ unavailable（不可判定）
-// reason：port_not_ready | no_credential | projection_empty（仅 refused 有值）
+// reason：port_not_ready | no_credential | invalid_storager_ip | data_plane_family_mismatch | projection_empty（仅 refused 有值）
 export function deriveEncryptionPosture({ hasNvmeofDisk, backend, port, credentialExists, bootVars }) {
   if (!hasNvmeofDisk) return { state: 'n/a', reason: null }
   // backend 未知（节点未登记 / 能力未取回）→ 不可判定；已知且非 nvmet → 不适用
@@ -30,6 +30,8 @@ export function deriveEncryptionPosture({ hasNvmeofDisk, backend, port, credenti
     const denial = bootVars.denial_reason
     if (denial === 'port_not_ready') return { state: 'refused', reason: 'port_not_ready' }
     if (denial === 'no_credential') return { state: 'refused', reason: 'no_credential' }
+    if (denial === 'invalid_storager_ip') return { state: 'refused', reason: 'invalid_storager_ip' }
+    if (denial === 'data_plane_family_mismatch') return { state: 'refused', reason: 'data_plane_family_mismatch' }
     return { state: 'unavailable', reason: null }
   }
 

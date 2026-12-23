@@ -33,7 +33,7 @@ def get_config():
     settings = config.settings
     net = cfg.spec.networking
     rendered = dnsmasq_conf.render_dnsmasq_conf(
-        net.interface, net.subnet, net.dhcp_range, net.gateway, net.dns)
+        net.interface, net.subnet, net.dhcp_range, net.gateway, net.dns, ipv6=net.ipv6)
     try:
         conf_matches = settings.dnsmasq_conf.read_text(encoding="utf-8") == rendered
     except OSError:

@@ -53,6 +53,16 @@ class TestAgentCrud:
         res = client.post("/agents", json=agent_payload, headers=auth_headers)
         assert res.status_code == 400
 
+    @pytest.mark.parametrize("bad_ip", [
+        "fe80::1%eth0", "::ffff:192.168.80.10",
+    ])
+    def test_create_invalid_storager_ip_400(
+            self, client, auth_headers, agent_payload, bad_ip):
+        agent_payload["storager_ip"] = bad_ip
+        res = client.post("/agents", json=agent_payload, headers=auth_headers)
+        assert res.status_code == 400
+        assert "invalid storager_ip" in res.json()["detail"]
+
     def test_update_agent(self, client, auth_headers, agent_payload):
         client.post("/agents", json=agent_payload, headers=auth_headers)
         res = client.put("/agents/a1b2c3d4e5f6", json={

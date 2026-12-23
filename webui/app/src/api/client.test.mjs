@@ -186,6 +186,20 @@ test('诊断拒绝原因：backend/resources 未就绪归因为不可用，不�
   }
 })
 
+test('诊断拒绝原因：数据面地址或地址族错误归因为拒绝引导', () => {
+  for (const denial_reason of ['invalid_storager_ip', 'data_plane_family_mismatch']) {
+    assert.deepEqual(
+      deriveEncryptionPosture({
+        ...NVME_DISK,
+        port: TLS_PORT_OK,
+        credentialExists: true,
+        bootVars: { available: false, denial_reason },
+      }),
+      { state: 'refused', reason: denial_reason },
+    )
+  }
+})
+
 test('不可用：节点后端未知（未登记 / 能力未取回）', () => {
   assert.deepEqual(
     deriveEncryptionPosture({

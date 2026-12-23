@@ -94,9 +94,11 @@ The response of `/boot-vars` is a projection of the inventory:
 | Response Field | Origin |
 |---|---|
 | `worker_id` | The identified Worker (binding authority first; not returned for a pooled, unbound device or an empty script) |
-| `disk_nqn` | The full NQN of the default boot disk (same disk selection rule; disk record `nqn` — the data-plane unique identifier and the authoritative value from the control plane) — the firmware splices it verbatim into `sanboot nvme://<ip>:<data-port>/${disk-nqn}` and no longer reassembles it from hostname/os/os-tag. Not returned when the disk record lacks `nqn` or when the Worker has no system disk. |
+| `disk_nqn` | The full NQN of the default boot disk (same disk selection rule; disk record `nqn` — the data-plane unique identifier and the authoritative value from the control plane) — the firmware splices it verbatim into `sanboot nvme://<storager-uri-host>:<data-port>/${disk-nqn}` and no longer reassembles it from hostname/os/os-tag. Not returned when the disk record lacks `nqn` or when the Worker has no system disk. |
 | `base_iqn` | The IQN of the Worker’s default boot disk (the disk for `default_disk`; if not set, the first disk) with the last colon-and-following part stripped — the disk NQN is the authoritative identifier, the IQN is derived from it. **Not returned** if the Worker has no system disk (iPXE falls back to the static default in `boot.ipxe.cfg`). |
-| `storager_ip` | The `storager_ip` of the Agent that hosts the default boot disk (same disk selection rule as above) — the data-plane address used by NVMe-oF boot. Not returned when there is no system disk. |
+| `storager_ip` | The `storager_ip` of the Agent that hosts the default boot disk (same disk selection rule as above) — the bare IPv4/IPv6 data-plane address used by NVMe-oF boot. Not returned when there is no system disk. |
+| `data_plane_adrfam` | Data-plane address family: `ipv4` or `ipv6`, derived from the `storager_ip` family; for nvmet it must match the `adrfam` of the Agent-reported data-plane port; returned when the address is a literal IP |
+| `storager_uri_host` | URI host form: IPv4 verbatim, IPv6 as `[addr]`; used in `nvme://` URIs and never used as the bare address for NVMe connection targets; returned with `data_plane_adrfam` |
 | `iscsi_sep` | The iSCSI root **separator** (the part between `${storager-ip}` and `${base-iqn}`). **Returned for stgt / LIO backends only**: `:::1:` for stgt backends (lun placeholder 1), `::::` for LIO backends (empty placeholder). The backend type is resolved by **querying the Agent’s `/capabilities` `backend` field in real time** (the node reports its own capability — capability is truth); if the agent is unregistered / the query fails / the value is invalid, the backend is treated as unknown, a warning is logged, and the whole boot-variable payload is withheld (fail-closed; it never falls back to stgt format). It is **not derived from the Agent’s `tags`** in the `agents` table in `state/kurrent.db` (tags are human annotations only — otherwise a drifting tag would assemble a wrong separator). **Not sent for nvmet backends**. Not returned when there is no system disk. The current boot scripts do not consume this field; it is retained for API clients of the iSCSI compatibility backend. |
 | `nbft_secret` | The Worker’s NVMe-oF authentication key (DHHC-1, the `credentials` table in `state/kurrent.db` indexed by worker_id, see [System disks](./disks.md)). **Injected only when the Worker is bound, has a key entry, and TPM attestation passes**; not returned when there is no key / the Worker is unbound / the request is unverified / the request is denied. Consumed by the firmware as `nvme://...?secret=${nbft-secret}` (on nvmet backends a missing key withholds the whole `/boot-vars` payload and the menu refuses to boot) |
 | `nbft_tls_psk` | Pre-shared key for NVMe/TCP TLS: a **pure function of the authentication key** (`HMAC-SHA256(raw_key, b"kurrent-nvme-tls-psk-v1")` → 64 hex, see [System disks](./disks.md); no separate storage field — rotating or revoking the key rotates or revokes the PSK atomically). Returned **only when all four hold: the Worker is bound with a key, TPM attestation passes, the backend is nvmet, and the Agent reports a ready data-plane port**; otherwise the whole boot-variable payload is withheld (boot refused, audited) — encryption is the default and there is no plaintext fallback. The firmware uses it for its own handshake on that port and hands it to the initramfs via the NBCT table, which reconnects with `--tls` on the same port |
@@ -106,6 +108,8 @@ The response of `/boot-vars` is a projection of the inventory:
 | `os_version` | Version annotation of the default boot disk (disk record `os_version`; `''` = no version) — omitted when empty; the `os-label` assembly in menu.ipxe adapts (shows `os version` when present). Not returned when the Worker has no system disk. |
 | `menu_default` | Derived chain: `boot.menu_default` (explicit override, highest priority) > the `default_disk` field in the `workers` table in `state/kurrent.db` (the first disk is set as default automatically; use [setting the default disk](./disks.md) for multi-disk, os_tag references a specific disk) > `reboot` (loop reboot waiting when not configured). Setting `boot.menu_default` (`config` / `shell` / `reboot` / `exit`) overrides the default disk and selects that item; when unset it falls back to the `default_disk` `boot-os` (the only OS item); when neither is set it is `reboot` |
 | `menu_timeout` | When a default boot is configured: `boot.menu_timeout` > `spec.boot.menuTimeoutMs` (default 5000). When in `reboot` loop: always uses `spec.boot.autoBootTimeoutMs` (default 1). Units are milliseconds; `boot.menu_timeout=0` is an explicit valid value and is not overridden by the global default. |
+
+When nvmet data-plane projection fails, the whole boot-variable payload is withheld with an audited reason: `no_credential` (missing authentication key), `port_not_ready` (port not ready or incomplete port info), `invalid_storager_ip` (`storager_ip` is not an IPv4/IPv6 literal), or `data_plane_family_mismatch` (`storager_ip` family differs from the Agent-reported port `adrfam`). iSCSI backends keep hostname fallback; literal IPs also include `data_plane_adrfam` / `storager_uri_host`.
 
 Worker lookup rules (**binding authority first**):
 
@@ -198,6 +202,8 @@ Example success response:
 set disk-nqn nqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0d26b6f33a89
 set base-iqn iqn.2026-07.com.kurrent
 set storager-ip 192.168.80.3
+set data-plane-adrfam ipv4
+set storager-uri-host 192.168.80.3
 set nbft-secret DHHC-1:01:<base64>   # only when NVMe-oF authentication is enabled (see "System Disks and Credentials")
 set nbft-tls-psk <64 hex>            # derived from the authentication key
 set nbft-tls-port 4421
@@ -237,6 +243,8 @@ Example success response:
   "disk_nqn": "nqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0d26b6f33a89",
   "base_iqn": "iqn.2026-07.com.kurrent",
   "storager_ip": "192.168.80.3",
+  "data_plane_adrfam": "ipv4",
+  "storager_uri_host": "192.168.80.3",
   "nbft_secret": "DHHC-1:01:<base64>",
   "nbft_tls_psk": "<64 hex>",
   "nbft_tls_port": "4421",
@@ -246,6 +254,8 @@ Example success response:
   "menu_timeout": 5000
 }
 ```
+
+An IPv6 data-plane node returns the bare `storager_ip` (for example `fd00:80::3`), `data_plane_adrfam: "ipv6"` and `storager_uri_host: "[fd00:80::3]"`; `storager_uri_host` is used only in the URI, while firmware connection targets and NBCT `traddr` use the bare address.
 
 Registered but no default boot configured:
 
@@ -306,7 +316,7 @@ isset ${hostname} && set initiator-iqn ${base-iqn}:${hostname} || set initiator-
 
 `${quote}` / `${quote-sig}` are iPXE variables written by the firmware (hyphenated names); the request parameters are `quote` / `quote_sig`. On success, the returned `disk-nqn` / `storager-ip` may override the static defaults; derived variables are re-built at `:vars-done`. `base-iqn` is used to derive `initiator-iqn`; the default `iscsi-sep` does not participate in menu assembly.
 
-In `menu.ipxe`, the main boot entry assembles the NVMe-oF root-path (`set root-path nvme://${storager-ip}:${nbft-tls-port}/${disk-nqn}`, with `?secret=` appended when `nbft-secret` is injected and `&tls_psk=…&tls_trsvcid=…` appended from the injected TLS variables; `nbft-tls-port` / `nbft-tls-psk` are required — their absence means the target is not encryption-ready, and the entry drops to `failed` instead of assembling a plaintext URI).
+In `menu.ipxe`, the main boot entry assembles the NVMe-oF root-path (`set root-path nvme://${storager-uri-host}:${nbft-tls-port}/${disk-nqn}`, with `?secret=` appended when `nbft-secret` is injected and `&tls_psk=…&tls_trsvcid=…` appended from the injected TLS variables; `nbft-tls-port` / `nbft-tls-psk` are required — their absence means the target is not encryption-ready, and the entry drops to `failed` instead of assembling a plaintext URI). Only the IPv4 branch sets `netX/gateway ${storager-ip}`; the IPv6 branch uses routes supplied by RA/DHCPv6 and never writes the data-plane target into the IPv4 gateway.
 
 ### Agent Data-Plane Address
 
@@ -319,7 +329,7 @@ agents:
     storager_ip: 192.168.80.3
 ```
 
-If `storager_ip` is not configured, the Control Plane falls back to the host portion of `base_url`. However, when `base_url` is `host.docker.internal`, this value is not suitable for physical Workers.
+For nvmet backends, `/boot-vars` requires a literal IP data-plane address matching the `adrfam` of the Agent-reported port; falling back to the `base_url` hostname is kept for iSCSI backends only. When `base_url` is `host.docker.internal`, this fallback value is not suitable for physical Workers.
 
 ### Deployment Enrollment Window & Attestation Enforcement (/settings/enrollment-window, /settings/enforcement)
 

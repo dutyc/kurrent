@@ -739,6 +739,9 @@ def test_volume_master_protection_and_input_validation(client, auth_headers, nvm
     for body in (
         {"port_id": "2", "trsvcid": "4431", "traddr": "localhost", "adrfam": "ipv4"},
         {"port_id": "2", "trsvcid": "4431", "traddr": "::1", "adrfam": "ipv4"},
+        {"port_id": "2", "trsvcid": "4431", "traddr": "fe80::1%eth0", "adrfam": "ipv6"},
+        {"port_id": "2", "trsvcid": "4431", "traddr": "::ffff:192.168.1.10",
+         "adrfam": "ipv6"},
     ):
         res = client.post(f"{_path()}/ports", json=body, headers=auth_headers)
         assert res.status_code == 400, res.text

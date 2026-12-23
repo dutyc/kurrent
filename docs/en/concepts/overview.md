@@ -70,7 +70,7 @@ Entry points are the WebUI, the CLI and the REST API; commands and endpoints are
 
 ## Current boundaries
 
-- Boot architecture is x86_64 UEFI; the network is IPv4. ARM and IPv6 are not complete.
+- Boot architecture is x86_64 UEFI; the PXE first hop and boot scripts use IPv4, the NVMe-oF data plane selects IPv4 or IPv6 per storage node, and the management plane supports IPv6; ARM is not complete.
 - The control plane is single-node with file state; high availability is not provided, and its failure affects new provisioning and boots.
 - Post-boot application orchestration is out of scope and can be provided by an upper layer.
 - Cold migration requires a manual fence; live migration is not supported.

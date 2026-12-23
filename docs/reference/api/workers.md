@@ -397,7 +397,7 @@ curl -s "$BASE_URL/workers/0a1b2c3d4e5f/status" \
 | 字段 | 说明 |
 |---|---|
 | `available` | 该 Worker 当前是否可下发引导变量（`false` 时 `denial_reason` 给出原因） |
-| `denial_reason` | 拒绝原因（如 `no_credential`、`port_not_ready`、`backend_unavailable`、`system_resources_unavailable`）；无拒绝为 `null` |
+| `denial_reason` | 拒绝原因（如 `no_credential`、`port_not_ready`、`invalid_storager_ip`、`data_plane_family_mismatch`、`backend_unavailable`、`system_resources_unavailable`）；无拒绝为 `null` |
 | `nbft_secret_configured` | 认证密钥是否已注入（布尔） |
 | `nbft_tls_psk_configured` | TLS-PSK 是否已注入（布尔） |
 | `nbft_tls_port` | 数据面 TLS 端口（可用时） |

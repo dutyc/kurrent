@@ -561,7 +561,8 @@ func waitControlPlaneHealthy(timeout time.Duration) bool {
 }
 
 // validateControlPlaneConfig 结构预检（快速失败）：apiVersion/kind 匹配 +
-// spec.networking 五键必填且格式合法（CIDR / IP / DHCP 起止对）。完整 schema
+// spec.networking 五键必填且格式合法（IPv4 CIDR / IPv4 / DHCP 起止对）；
+// 可选 spec.networking.ipv6 存在时按 IPv6 地址族校验。完整 schema
 // （未知字段、跨字段语义、策略上限）由组件镜像内的 config_tool 校验。
 func validateControlPlaneConfig(data []byte, path string) error {
 	var root yaml.Node
@@ -585,22 +586,180 @@ func validateControlPlaneConfig(data []byte, path string) error {
 		return fmt.Errorf("%s: required networking fields are missing (replace the template placeholders): %s", path, strings.Join(missing, ", "))
 	}
 	subnet := nodeValue(&root, "spec", "networking", "subnet")
-	if _, _, err := net.ParseCIDR(subnet); err != nil {
-		return fmt.Errorf("%s: spec.networking.subnet must be CIDR (e.g. 192.168.80.0/24): %s", path, subnet)
+	network, ok := parseIPv4CIDR(subnet)
+	if !ok {
+		return fmt.Errorf("%s: spec.networking.subnet must be an IPv4 CIDR (e.g. 192.168.80.0/24): %s", path, subnet)
 	}
-	for _, k := range []string{"gateway", "dns"} {
-		v := nodeValue(&root, "spec", "networking", k)
-		if net.ParseIP(v) == nil {
-			return fmt.Errorf("%s: spec.networking.%s must be an IP address: %s", path, k, v)
+	gateway := nodeValue(&root, "spec", "networking", "gateway")
+	gatewayIP, ok := parseIPv4Literal(gateway)
+	if !ok {
+		return fmt.Errorf("%s: spec.networking.gateway must be an IPv4 address: %s", path, gateway)
+	}
+	if !network.Contains(gatewayIP) {
+		return fmt.Errorf("%s: spec.networking.gateway %s is outside subnet %s", path, gateway, subnet)
+	}
+	dns := nodeValue(&root, "spec", "networking", "dns")
+	if _, ok := parseIPv4Literal(dns); !ok {
+		return fmt.Errorf("%s: spec.networking.dns must be an IPv4 address: %s", path, dns)
+	}
+	if err := validateDHCPRange(path, "spec.networking.dhcpRange",
+		nodeValue(&root, "spec", "networking", "dhcpRange"), network, false); err != nil {
+		return err
+	}
+	if netNode := pathMapping(&root, "spec", "networking"); netNode != nil {
+		if v6Node := mapValue(netNode, "ipv6"); v6Node != nil {
+			if err := validateIPv6Networking(path, v6Node); err != nil {
+				return err
+			}
 		}
 	}
-	dhcpRange := nodeValue(&root, "spec", "networking", "dhcpRange")
-	rangeIPs := strings.Split(dhcpRange, ",")
-	if len(rangeIPs) != 2 ||
-		net.ParseIP(strings.TrimSpace(rangeIPs[0])) == nil ||
-		net.ParseIP(strings.TrimSpace(rangeIPs[1])) == nil {
-		return fmt.Errorf("%s: spec.networking.dhcpRange must be a start/end IP pair (e.g. 192.168.80.50,192.168.80.100): %s",
-			path, dhcpRange)
+	return nil
+}
+
+// pathMapping 返回 YAML 路径最终节点（必须是 mapping，否则 nil）。
+func pathMapping(root *yaml.Node, keys ...string) *yaml.Node {
+	cur := rootMapping(root)
+	for _, key := range keys {
+		if cur == nil || cur.Kind != yaml.MappingNode {
+			return nil
+		}
+		cur = mapValue(cur, key)
+	}
+	if cur == nil || cur.Kind != yaml.MappingNode {
+		return nil
+	}
+	return cur
+}
+
+func parseIPv4Literal(value string) (net.IP, bool) {
+	if strings.Contains(value, ":") {
+		return nil, false
+	}
+	ip := net.ParseIP(value)
+	if ip == nil {
+		return nil, false
+	}
+	v4 := ip.To4()
+	if v4 == nil {
+		return nil, false
+	}
+	return v4, true
+}
+
+func parseIPv6Literal(value string) (net.IP, bool) {
+	if !strings.Contains(value, ":") || strings.Contains(value, "%") {
+		return nil, false
+	}
+	ip := net.ParseIP(value)
+	if ip == nil || ip.To4() != nil {
+		return nil, false
+	}
+	return ip.To16(), true
+}
+
+func parseIPv4CIDR(value string) (*net.IPNet, bool) {
+	if strings.Contains(value, ":") {
+		return nil, false
+	}
+	_, network, err := net.ParseCIDR(value)
+	if err != nil || network.IP.To4() == nil {
+		return nil, false
+	}
+	return network, true
+}
+
+func parseIPv6CIDR(value string) (*net.IPNet, bool) {
+	if !strings.Contains(value, ":") || strings.Contains(value, "%") {
+		return nil, false
+	}
+	_, network, err := net.ParseCIDR(value)
+	if err != nil || network.IP.To4() != nil {
+		return nil, false
+	}
+	mapped := &net.IPNet{
+		IP:   net.ParseIP("::ffff:0:0").To16(),
+		Mask: net.CIDRMask(96, 128),
+	}
+	if network.Contains(mapped.IP) || mapped.Contains(network.IP) {
+		return nil, false
+	}
+	return network, true
+}
+
+func ipv4Broadcast(network *net.IPNet) net.IP {
+	ip := network.IP.To4()
+	if ip == nil || len(network.Mask) != 4 {
+		return nil
+	}
+	broadcast := make(net.IP, 4)
+	for i := range broadcast {
+		broadcast[i] = ip[i] | ^network.Mask[i]
+	}
+	return broadcast
+}
+
+func validateDHCPRange(path, field, value string, network *net.IPNet, ipv6 bool) error {
+	label := "IPv4"
+	parse := parseIPv4Literal
+	if ipv6 {
+		label = "IPv6"
+		parse = parseIPv6Literal
+	}
+	parts := strings.Split(value, ",")
+	if len(parts) != 2 {
+		return fmt.Errorf("%s: %s must be a start,end %s address pair", path, field, label)
+	}
+	start, okStart := parse(strings.TrimSpace(parts[0]))
+	end, okEnd := parse(strings.TrimSpace(parts[1]))
+	if !okStart || !okEnd {
+		return fmt.Errorf("%s: %s must be a start,end %s address pair", path, field, label)
+	}
+	if bytes.Compare(start, end) > 0 {
+		return fmt.Errorf("%s: %s start must not exceed end", path, field)
+	}
+	if !network.Contains(start) || !network.Contains(end) {
+		return fmt.Errorf("%s: %s is outside subnet %s", path, field, network.String())
+	}
+	if start.Equal(network.IP) || end.Equal(network.IP) {
+		return fmt.Errorf("%s: %s must not include the subnet network address", path, field)
+	}
+	if ipv6 {
+		for _, ip := range []net.IP{start, end} {
+			if ip.IsUnspecified() || ip.IsMulticast() {
+				return fmt.Errorf("%s: %s must not include unspecified or multicast addresses", path, field)
+			}
+		}
+		return nil
+	}
+	broadcast := ipv4Broadcast(network)
+	if start.Equal(broadcast) || end.Equal(broadcast) {
+		return fmt.Errorf("%s: %s must not include the subnet broadcast address", path, field)
 	}
 	return nil
+}
+
+func validateIPv6Networking(path string, node *yaml.Node) error {
+	if node.Kind != yaml.MappingNode {
+		return fmt.Errorf("%s: spec.networking.ipv6 must be a mapping with subnet, dhcpRange and dns", path)
+	}
+	var missing []string
+	for _, k := range []string{"subnet", "dhcpRange", "dns"} {
+		if strings.TrimSpace(nodeValue(node, k)) == "" {
+			missing = append(missing, "spec.networking.ipv6."+k)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("%s: required IPv6 networking fields are missing: %s", path, strings.Join(missing, ", "))
+	}
+	subnet := nodeValue(node, "subnet")
+	network, ok := parseIPv6CIDR(subnet)
+	if !ok {
+		return fmt.Errorf("%s: spec.networking.ipv6.subnet must be an IPv6 CIDR (e.g. fd00:80::/64): %s", path, subnet)
+	}
+	dns := nodeValue(node, "dns")
+	if _, ok := parseIPv6Literal(dns); !ok {
+		return fmt.Errorf("%s: spec.networking.ipv6.dns must be an IPv6 address: %s", path, dns)
+	}
+	return validateDHCPRange(path, "spec.networking.ipv6.dhcpRange",
+		nodeValue(node, "dhcpRange"), network, true)
 }

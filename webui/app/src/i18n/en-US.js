@@ -520,6 +520,8 @@ const en = {
     "encRefusedBadge": "Boot refused",
     "encRefusedPort": "Data-plane port not ready",
     "encRefusedNoKey": "No authentication key",
+    "encRefusedAddress": "Data-plane address is not an IP literal",
+    "encRefusedFamily": "Data-plane address family does not match the port",
     "encRefusedEmpty": "Boot-vars projection empty",
     "encNaBadge": "N/A",
     "encNa": "Not an NVMe-oF backend, not applicable",

@@ -175,6 +175,12 @@ With authentication:
 sanboot nvme://10.0.2.2:4420/nqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0123456789ab?secret=DHHC-1:01:...
 ```
 
+An IPv6 target uses brackets in the URI; firmware normalizes `traddr` to a bare IPv6 address for the target connection and NBCT:
+
+```text
+sanboot nvme://[fd00:80::3]:4421/nqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0123456789ab?secret=DHHC-1:01:...
+```
+
 On success the log shows `sending Property Set (CC)`, `namespace 1: N blocks of 4096 bytes`, and `I/O queue established`, after which control passes to GRUB on the disk.
 
 Keys are never embedded in firmware. Device identity is a TPM 2.0 AK whose private key cannot be exported: `akgen` creates and persists it on first boot, `akpub` exports the SPKI and TPM2B_NAME for `/devices/report` enrollment, and each subsequent boot uses `quote` to attest PCR 0/2/4/7 with SHA-256, reported as a v2 envelope (a single URL-encoded `attestation` parameter). The control plane injects credentials from `/boot-vars` only after verifying the signature, the nonce binding, and the PCR baseline:

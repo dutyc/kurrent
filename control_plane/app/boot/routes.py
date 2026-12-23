@@ -1,6 +1,7 @@
 """引导链端点（不鉴权）：healthz / boot/phase / boot-vars / devices/report /
 devices/enroll-report / devices/challenge 及注入投影逻辑。"""
 
+import ipaddress
 import logging
 from typing import Any
 
@@ -441,6 +442,9 @@ def _worker_boot_payload(
         payload["storager_ip"] = storager_ip
         if backend in {"stgt", "lio"}:
             payload["iscsi_sep"] = ":::1:" if backend == "stgt" else "::::"
+            projection = _storager_ip_projection(storager_ip)
+            if projection is not None:
+                payload["data_plane_adrfam"], payload["storager_uri_host"] = projection
         # Host NQN 注入：nvmet 从系统归属资源解析 host/grant/port_link；
         # stgt/lio 继续按盘 NQN 前缀派生。
         if backend == "nvmet" and nqn:
@@ -467,14 +471,24 @@ def _worker_boot_payload(
         if not include_credentials:
             deny("unverified", "boot_vars.encryption")
             return {}
-        tls_port = _nvmet_data_port_for(agent_id)
-        if not (secret and tls_port):
+        projection = _storager_ip_projection(storager_ip)
+        if projection is None:
+            deny("invalid_storager_ip", "boot_vars.encryption")
+            return {}
+        adrfam, uri_host = projection
+        port = _nvmet_data_port_info_for(agent_id)
+        if not (secret and port):
             deny("no_credential" if not secret else "port_not_ready", "boot_vars.encryption")
+            return {}
+        if port["adrfam"] != adrfam:
+            deny("data_plane_family_mismatch", "boot_vars.encryption")
             return {}
         from ..fleet.credentials import _derive_tls_psk
 
+        payload["data_plane_adrfam"] = adrfam
+        payload["storager_uri_host"] = uri_host
         payload["nbft_tls_psk"] = _derive_tls_psk(secret)
-        payload["nbft_tls_port"] = tls_port
+        payload["nbft_tls_port"] = port["trsvcid"]
     return payload
 
 
@@ -559,31 +573,69 @@ def _nvmet_system_hostnqn(agent_id: str, worker_id: str, nqn: str) -> str:
     return hostnqn
 
 
-def _nvmet_data_port_for(agent_id: str) -> str:
-    """返回 Agent 上报的 NVMe/TCP 数据面端口（`/capabilities.port.trsvcid`）。
+def _parse_ip_literal(value: Any) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """解析裸 IPv4/IPv6 字面量；拒绝主机名、方括号、空白与 IPv6 zone id。"""
+    if not isinstance(value, str) or not value:
+        return None
+    if value != value.strip() or "%" in value or any(ch.isspace() for ch in value):
+        return None
+    try:
+        addr = ipaddress.ip_address(value)
+    except ValueError:
+        return None
+    if addr.version == 6 and addr.ipv4_mapped is not None:
+        return None
+    return addr
+
+
+def _storager_ip_projection(storager_ip: str) -> tuple[str, str] | None:
+    """由裸 IP 地址推导 (data_plane_adrfam, storager_uri_host)；非字面量返回 None。
+
+    IPv4 主机为 str(ip)；IPv6 主机为方括号形式 [str(ip)]，供 nvme:// URI 拼装。
+    """
+    ip = _parse_ip_literal(storager_ip)
+    if ip is None:
+        return None
+    if ip.version == 4:
+        return "ipv4", str(ip)
+    return "ipv6", f"[{ip}]"
+
+
+def _nvmet_data_port_info_for(agent_id: str) -> dict[str, str] | None:
+    """返回 Agent 上报的 NVMe/TCP 数据面端口信息（trsvcid/adrfam/traddr）。
 
     数据面端口即 TLS 1.3 端口（默认全链路加密，无明文口）。与 `_backend_for` 同源
     （能力即真相）：端口是节点运行事实，不从登记信息推导。端口未启用/未就绪
-    （`ready` 为假）或查询失败 → 返回空串，调用方据此拒绝引导。
+    （`ready` 为假）、trsvcid 非法、adrfam 缺失或 traddr 非 IP 字面量，或查询失败
+    → 返回 None，调用方据此拒绝引导。
     """
     try:
         agent = agents.get(agent_id)
     except KeyError:
-        return ""
+        return None
     try:
         caps = agents.client(agent).capabilities()
     except Exception:
-        return ""
+        return None
     port = caps.get("port") or {}
     if not isinstance(port, dict) or not port.get("ready"):
-        return ""
+        return None
     raw = str(port.get("trsvcid") or "").strip()
     # 端口直接进 iPXE 的 `set nbft-tls-port`：只接受 ASCII 十进制数字，且落在 1..65535
     if not (raw.isascii() and raw.isdigit() and 1 <= int(raw) <= 65535):
         log.warning("boot: agent %s reported invalid trsvcid %r; refusing boot projection",
                     agent_id, raw)
-        return ""
-    return raw
+        return None
+    raw_adrfam = port.get("adrfam")
+    adrfam = raw_adrfam.strip().lower() if isinstance(raw_adrfam, str) else ""
+    traddr_ip = _parse_ip_literal(port.get("traddr"))
+    expected_version = {"ipv4": 4, "ipv6": 6}.get(adrfam)
+    if expected_version is None or traddr_ip is None or traddr_ip.version != expected_version:
+        log.warning("boot: agent %s reported invalid nvmet data port address "
+                    "adrfam=%r traddr=%r; refusing boot projection",
+                    agent_id, raw_adrfam, port.get("traddr"))
+        return None
+    return {"trsvcid": raw, "adrfam": adrfam, "traddr": str(traddr_ip)}
 
 
 def _boot_vars_ipxe(payload: dict[str, Any]) -> str:
@@ -599,6 +651,10 @@ def _boot_vars_ipxe(payload: dict[str, Any]) -> str:
         lines.append(f"set base-iqn {payload['base_iqn']}")
     if payload.get("storager_ip"):
         lines.append(f"set storager-ip {payload['storager_ip']}")
+    if payload.get("data_plane_adrfam"):
+        lines.append(f"set data-plane-adrfam {payload['data_plane_adrfam']}")
+    if payload.get("storager_uri_host"):
+        lines.append(f"set storager-uri-host {payload['storager_uri_host']}")
     if payload.get("iscsi_sep"):
         lines.append(f"set iscsi-sep {payload['iscsi_sep']}")
     if payload.get("nbft_secret"):
@@ -635,6 +691,10 @@ def _boot_vars_json(payload: dict[str, Any]) -> dict[str, Any]:
         result["base_iqn"] = payload["base_iqn"]
     if payload.get("storager_ip"):
         result["storager_ip"] = payload["storager_ip"]
+    if payload.get("data_plane_adrfam"):
+        result["data_plane_adrfam"] = payload["data_plane_adrfam"]
+    if payload.get("storager_uri_host"):
+        result["storager_uri_host"] = payload["storager_uri_host"]
     if payload.get("iscsi_sep"):
         result["iscsi_sep"] = payload["iscsi_sep"]
     if payload.get("nbft_secret"):

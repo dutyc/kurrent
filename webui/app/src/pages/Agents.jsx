@@ -10,7 +10,7 @@ import EmptyState from '../components/EmptyState'
 import Input from '../components/Input'
 import Modal from '../components/Modal'
 import ErrorBanner from '../components/ErrorBanner'
-import { agentHealthLabel } from '../statusLabels'
+import { agentHealthLabel, formatDataPlanePort } from '../statusLabels'
 import './Agents.css'
 
 function AgentCard({ agent, t, onEdit }) {
@@ -77,7 +77,7 @@ function AgentCard({ agent, t, onEdit }) {
               {agent.capabilities?.port ? (
                 <>
                   <span className="ap-mono">
-                    {agent.capabilities.port.trsvcid} · {agent.capabilities.port.tsas}
+                    {formatDataPlanePort(agent.capabilities.port)}
                   </span>
                   <Badge variant={agent.capabilities.port.ready ? 'ok' : 'error'}>
                     {agent.capabilities.port.ready ? t('agents.portReady') : t('agents.portNotReady')}

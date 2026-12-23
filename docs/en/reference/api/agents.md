@@ -90,7 +90,7 @@ Registers a new Agent: writes to the `agents` table in `state/kurrent.db` and ta
 |---|---:|---|
 | `id` | Yes | Machine identity: 12 lowercase hex characters; put descriptive names in `remark`. |
 | `base_url` | Yes | Agent Control Plane API address. Must start with `http://` or `https://`. Trailing `/` is removed automatically. |
-| `storager_ip` | No | Data-plane address (business network IP, protocol-neutral). Falls back to the hostname of `base_url` if omitted. |
+| `storager_ip` | No | Data-plane address (IPv4/IPv6 literal or hostname, without a zone id or IPv4-mapped IPv6 address); its address family selects whether the node's protected data-plane port binds `0.0.0.0` or `::`. Falls back to the hostname of `base_url` if omitted (usable for iSCSI backends; nvmet boot requires a literal IP). |
 | `role` | No | Roles: `disk` = can create system disks (storage node), `cd` = can mount ISOs (optical drive node). Default `{disk: false, cd: false}`. |
 | `tags` | No | Free-form tag array (e.g., `storage` / `rack-a3`), for **human annotation / display only**. It does not participate in `/boot-vars` separator derivation (the backend type is resolved by `/boot-vars` querying the Agent’s `/capabilities` in real time, see [Boot chain](./boot.md)). |
 | `enabled` | No | Whether the Agent is enabled. `false` = **drain**: no new disks accepted (always 409), existing disks keep serving and booted devices are unaffected. Default `true`. |
@@ -205,7 +205,7 @@ Use cases: disable/enable a node (drain), data-plane address migration, remark a
 | Field | Required | Description |
 |---|---:|---|
 | `base_url` | Yes | Agent Control Plane API address. Must start with `http://` or `https://`. Trailing `/` is removed automatically. |
-| `storager_ip` | No | Data-plane address. Falls back to the hostname of `base_url` if omitted. |
+| `storager_ip` | No | Data-plane address (IPv4/IPv6 literal or hostname, without a zone id or IPv4-mapped IPv6 address); its address family selects whether the protected data-plane port binds `0.0.0.0` or `::`. Falls back to the hostname of `base_url` if omitted (usable for iSCSI backends; nvmet boot requires a literal IP). |
 | `role` | No | Roles: `disk` = can create system disks, `cd` = can mount ISOs. Default `{disk: false, cd: false}`. |
 | `tags` | No | Free-form tag array (human annotations only). |
 | `enabled` | No | Whether the Agent is enabled. `false` = **drain**: no new disks accepted (always 409), existing disks keep serving and booted devices are unaffected. Default `true`. |
@@ -357,7 +357,7 @@ Ownership is expressed by `owner_kind` and `owner`:
 - `system:<worker_id>` (displayed as `system`): volumes, subsystems, namespaces, hosts, grants, and port links created by the system-disk workflow; configuration is read-only and changes follow the Worker and system-disk workflow.
 - `foreign`: objects present on the node without a desired record in the control plane; they can be adopted into operator management with `adopt` or removed by writing a delete tombstone with `discard`.
 
-The default data-plane port (`capabilities.port.port_id`, port `4421`) is a built-in protected port displayed as `system`; these endpoints cannot modify or delete it.
+The default data-plane port (`capabilities.port.port_id`, port `4421`) is a built-in protected port displayed as `system`; these endpoints cannot modify or delete it. Its bind address family is selected by the node's `spec.agent.storagerIp`: IPv4 nodes use `ipv4` / `0.0.0.0`, IPv6 nodes use `ipv6` / `::`; port projection and WebUI display use the same `adrfam` / `traddr` fields.
 
 Resource states (`state`):
 
@@ -439,7 +439,7 @@ Delete responses omit `resource` and return `resource_id`; on failure `status` i
 |---|---|---|
 | `POST /agents/{agent_id}/nvmeof/volumes` | `{name, size?, master?}`, either `size` or `master` | Create a volume; `master` clones a master image and `size` creates an empty sparse disk; the volume name must not contain `_tpl_` |
 | `DELETE /agents/{agent_id}/nvmeof/volumes/{name}` | — | Delete a volume; returns 409 while referenced by a namespace |
-| `POST /agents/{agent_id}/nvmeof/ports` | `{port_id, trsvcid, traddr?, adrfam?}` | Create a TLS 1.3 port; `adrfam` is `ipv4` or `ipv6`, `traddr` defaults to `0.0.0.0` or `::` |
+| `POST /agents/{agent_id}/nvmeof/ports` | `{port_id, trsvcid, traddr?, adrfam?}` | Create a TLS 1.3 port; `adrfam` is `ipv4` or `ipv6`, `traddr` defaults to `0.0.0.0` or `::`; the protected default port uses the same projection but is not changed through this endpoint |
 | `DELETE /agents/{agent_id}/nvmeof/ports/{port_id}` | — | Delete a port; returns 409 for the default port or while referenced by a port link |
 | `POST /agents/{agent_id}/nvmeof/subsystems` | `{nqn}` | Create a subsystem with strict host ACL and no implicit port attachment |
 | `DELETE /agents/{agent_id}/nvmeof/subsystems/{nqn}` | — | Delete a subsystem; returns 409 while namespaces, grants, or port links exist |

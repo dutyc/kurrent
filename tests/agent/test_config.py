@@ -20,7 +20,8 @@ def _valid() -> dict:
         "apiVersion": "kurrent.io/v1",
         "kind": "NodeConfiguration",
         "spec": {
-            "agent": {"diskDir": "/tmp/disks", "nqnBase": "nqn.2026-07.com.test"},
+            "agent": {"storagerIp": "192.168.1.10", "diskDir": "/tmp/disks",
+                      "nqnBase": "nqn.2026-07.com.test"},
             "controlPlane": {"url": "https://127.0.0.1"},
         },
     }
@@ -48,7 +49,7 @@ bootstrap）属部署清单 compose 职责，不在 yml 声明。"""
     spec = _load(tmp_path, _valid()).spec
     assert spec.agent.backend == "nvmet"
     assert spec.agent.advertise_url == ""
-    assert spec.agent.storager_ip == ""
+    assert spec.agent.storager_ip == "192.168.1.10"
 
 
 def test_storager_ip_accepts_address(tmp_path):
@@ -57,12 +58,41 @@ def test_storager_ip_accepts_address(tmp_path):
     assert _load(tmp_path, data).spec.agent.storager_ip == "192.168.1.10"
 
 
+def test_storager_ip_accepts_ipv6_address(tmp_path):
+    data = _valid()
+    data["spec"]["agent"]["storagerIp"] = "2001:db8::10"
+    assert _load(tmp_path, data).spec.agent.storager_ip == "2001:db8::10"
+
+
 def test_storager_ip_rejects_hostname(tmp_path):
     """数据面地址必须可路由：主机名在声明阶段就拒绝。"""
     data = _valid()
     data["spec"]["agent"]["storagerIp"] = "host.docker.internal"
-    with pytest.raises(RuntimeError, match="storagerIp must be an IP address"):
+    with pytest.raises(RuntimeError, match="storagerIp must be an IPv4 or IPv6 address literal"):
         _load(tmp_path, data)
+
+
+def test_storager_ip_rejects_zone_id_and_mapped_ipv6(tmp_path):
+    for bad in ("fe80::1%eth0", "::ffff:192.168.1.10"):
+        data = _valid()
+        data["spec"]["agent"]["storagerIp"] = bad
+        with pytest.raises(RuntimeError, match="invalid node configuration"):
+            _load(tmp_path, data)
+
+
+def test_nvmet_requires_storager_ip(tmp_path):
+    data = _valid()
+    del data["spec"]["agent"]["storagerIp"]
+    with pytest.raises(RuntimeError, match="storagerIp is required when backend is nvmet"):
+        _load(tmp_path, data)
+
+
+def test_iscsi_backend_allows_empty_storager_ip(tmp_path):
+    for backend in ("stgt", "lio"):
+        data = _valid()
+        data["spec"]["agent"]["backend"] = backend
+        del data["spec"]["agent"]["storagerIp"]
+        assert _load(tmp_path, data).spec.agent.storager_ip == ""
 
 
 def test_metadata_rejected(tmp_path):
@@ -154,6 +184,7 @@ def test_join_generated_shape(tmp_path):
         "spec": {
             "agent": {
                 "backend": "nvmet",
+                "storagerIp": "10.0.0.1",
                 "advertiseUrl": "https://10.0.0.1:4840",
                 "diskDir": "/data/storager_img",
                 "nqnBase": "nqn.2026-07.com.kurrent",

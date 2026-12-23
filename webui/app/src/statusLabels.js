@@ -18,3 +18,9 @@ export function agentHealthLabel(t, value) {
   const label = t(key)
   return label === key ? String(value) : label
 }
+
+export function formatDataPlanePort(port) {
+  if (!port) return ''
+  const endpoint = port.adrfam && port.traddr ? `${port.adrfam} ${port.traddr}` : ''
+  return [endpoint, port.trsvcid, port.tsas].filter(Boolean).join(' · ')
+}

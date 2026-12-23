@@ -25,12 +25,13 @@
 
 已具备：
 
-- IPv4 PXE 与 NVMe/TCP 数据面；
+- IPv4 PXE 首跳与 IPv4 引导脚本；
+- 管理面 IPv6 接入、可选 DHCPv6/RA 地址分配，以及按存储节点 `storagerIp` 选择 IPv4/IPv6 的 NVMe-oF 数据面；
 - 单机 YAML/JSONL 状态，部署零外部依赖。
 
 仍需完成：
 
-- DHCP、TFTP、HTTPS 与 NVMe-oF 的 IPv6 双栈；
+- IPv6 PXE 首跳、DHCPv6 option 59、TFTPv6 与 IPv6-only 引导脚本；
 - 存量环境的迁移路径；
 - 状态与审计入库，同时保留单机零运维的起步形态。
 
@@ -66,7 +67,7 @@
 ## 当前边界
 
 - **引导架构**：x86_64 UEFI。
-- **网络**：IPv4。
+- **网络**：PXE 首跳与引导脚本使用 IPv4；管理面与 NVMe-oF 数据面支持 IPv4/IPv6。
 - **数据面**：NVMe/TCP 为主，iSCSI 兼容后端不在主引导路径。
 - **控制面**：单机，文件状态。
 - **高可用**：未提供。

@@ -98,10 +98,10 @@ sudo kurrent config status
 kurrent token create --agent-id 3f2a9c1d8b7e --cp-url https://192.168.80.1
 
 # Node: run the command output in the previous step
-kurrent join https://192.168.80.1 --token <token> --agent-id 3f2a9c1d8b7e
+kurrent join https://192.168.80.1 --token <token> --agent-id 3f2a9c1d8b7e --storager-ip 192.168.80.10
 ```
 
-`--agent-id` is the node identity and accepts only 12 lowercase hex characters; when omitted, the control plane allocates it at bootstrap-token issuance (an explicit value binds an existing identity for recovery), and both `kurrent token create` and the WebUI only consume the returned `agent_id`. The first join writes it to `storager/state/agent.id` under the node state root; reruns must match the state file. Nicknames belong to the control-plane ledger and are set with `kurrent agents edit <id> --remark <text>`. The control-plane address is an origin (a reverse-proxy path prefix is allowed); a mistakenly pasted `/api/cp` suffix is removed before the declaration is written.
+`--agent-id` is the node identity and accepts only 12 lowercase hex characters; when omitted, the control plane allocates it at bootstrap-token issuance (an explicit value binds an existing identity for recovery), and both `kurrent token create` and the WebUI only consume the returned `agent_id`. The first join writes it to `storager/state/agent.id` under the node state root; reruns must match the state file. Nicknames belong to the control-plane ledger and are set with `kurrent agents edit <id> --remark <text>`. The control-plane address is an origin (a reverse-proxy path prefix is allowed); a mistakenly pasted `/api/cp` suffix is removed before the declaration is written. `--storager-ip` writes `spec.agent.storagerIp` (an IPv4/IPv6 literal without a zone id or IPv4-mapped IPv6 address); it is required for the nvmet backend when generating a declaration or when the declaration leaves the field empty, and optional for stgt/lio.
 
 `join` does the following:
 
@@ -113,7 +113,7 @@ kurrent join https://192.168.80.1 --token <token> --agent-id 3f2a9c1d8b7e
 - waits for the derived `nvmet-host` credential to be written, then restarts that component;
 - is idempotent and safe to rerun.
 
-`--dir` may point at the repository root or the `storager` directory; `--state-dir` selects the node state root; `--cp-ca` supplies the controller trust anchor on split hosts; `--adopt-state` migrates legacy in-repository node state. When the default `diskDir` sits inside the checkout, join warns that moving the repository moves the disk images; a fixed location needs an absolute path outside the repository.
+`--dir` may point at the repository root or the `storager` directory; `--state-dir` selects the node state root; `--cp-ca` supplies the controller trust anchor on split hosts; `--storager-ip` supplies or overrides the data-plane address; `--adopt-state` migrates legacy in-repository node state. When the default `diskDir` sits inside the checkout, join warns that moving the repository moves the disk images; a fixed location needs an absolute path outside the repository.
 
 ## Host check
 

@@ -183,6 +183,12 @@ sanboot nvme://10.0.2.2:4420/nqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0123456
 sanboot nvme://10.0.2.2:4420/nqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0123456789ab?secret=DHHC-1:01:...
 ```
 
+IPv6 目标在 URI 中使用方括号，固件解析后将 `traddr` 归一化为裸 IPv6 再写入目标连接与 NBCT：
+
+```text
+sanboot nvme://[fd00:80::3]:4421/nqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0123456789ab?secret=DHHC-1:01:...
+```
+
 成功时日志应出现 `sending Property Set (CC)`、`namespace 1: N blocks of 4096 bytes` 与 `I/O queue established`，随后控制权交给盘上的 GRUB。
 
 密钥不固化在固件中。设备身份是 TPM 2.0 AK（私钥不可导出）：首次启动由 `akgen` 创建并持久化，`akpub` 导出 SPKI 与 TPM2B_NAME，随 `/devices/report` 入池。

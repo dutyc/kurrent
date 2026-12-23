@@ -32,7 +32,7 @@ import Input from '../components/Input'
 import Select from '../components/Select'
 import ErrorBanner from '../components/ErrorBanner'
 import Toast, { ToastStack } from '../components/Toast'
-import { statusLabel } from '../statusLabels'
+import { formatDataPlanePort, statusLabel } from '../statusLabels'
 import './WorkerDetail.css'
 
 // 母盘文件大小格式化（与 Agent 详情页 LUN 列表同款）
@@ -645,7 +645,11 @@ export default function WorkerDetail() {
                       ? t('workerDetail.encRefusedPort')
                       : posture.reason === 'no_credential'
                         ? t('workerDetail.encRefusedNoKey')
-                        : t('workerDetail.encRefusedEmpty')}
+                        : posture.reason === 'invalid_storager_ip'
+                          ? t('workerDetail.encRefusedAddress')
+                          : posture.reason === 'data_plane_family_mismatch'
+                            ? t('workerDetail.encRefusedFamily')
+                            : t('workerDetail.encRefusedEmpty')}
                   </span>
                 </>
               )}
@@ -671,7 +675,7 @@ export default function WorkerDetail() {
                 {dataPort ? (
                   <>
                     <span className="info-value info-mono">
-                      {dataPort.trsvcid} · {dataPort.tsas}
+                      {formatDataPlanePort(dataPort)}
                     </span>
                     <Badge variant={dataPort.ready ? 'ok' : 'error'}>
                       {dataPort.ready ? t('workerDetail.portReady') : t('workerDetail.portNotReady')}

@@ -18,7 +18,8 @@
 | 变量 | 内容 |
 | --- | --- |
 | `disk-nqn` | 默认盘的完整 NQN |
-| `storager-ip` | 持有该盘的存储节点地址 |
+| `storager-ip` | 持有该盘的存储节点裸地址（IPv4 或 IPv6） |
+| `data-plane-adrfam` / `storager-uri-host` | 数据面地址族，以及用于 `nvme://` URI 的主机表示（IPv6 带方括号） |
 | `hostnqn` | 该 Worker 的发起端 Host NQN |
 | `nbft-secret` | DH-HMAC-CHAP 认证密钥 |
 | `nbft-tls-psk` / `nbft-tls-port` | 由认证密钥派生的 TLS PSK 与数据面端口 |
@@ -39,16 +40,17 @@
 `sanboot` 的目标形如：
 
 ```text
-nvme://<storager>:<tls_port>/<disk_nqn>?secret=<dhhc1>&tls_psk=<psk>&tls_trsvcid=<tls_port>
+nvme://<storager-uri-host>:<tls_port>/<disk_nqn>?secret=<dhhc1>&tls_psk=<psk>&tls_trsvcid=<tls_port>
 ```
 
-连接分两层，各管一件事：DH-HMAC-CHAP 回答「谁可以连」，TLS 1.3 保护传输内容。两层共用同一端口 `4421`，固件自己完成 TLS 握手，没有明文回退端口。
+连接分两层，各管一件事：DH-HMAC-CHAP 回答「谁可以连」，TLS 1.3 保护传输内容。两层共用同一端口 `4421`，固件自己完成 TLS 握手，没有明文回退端口。IPv4 分支将 `storager-ip` 设为 IPv4 gateway；IPv6 分支使用 RA/DHCPv6 路由。
 
 ## 失败
 
 - 无法识别 Worker（MAC 未绑定、hostname 未命中、dnsmasq 投影无记录）→ 空脚本。
 - 池中未绑定设备 → `menu-default=reboot`，短超时重启等待绑定；Worker 没有默认盘时同样返回 `reboot`。
 - nvmet 后端缺认证密钥或端口未就绪 → 拒绝下发，原因码 `no_credential` / `port_not_ready`。
+- 数据面地址不是 IP 字面量，或与端口 `adrfam` 家族不一致 → 拒绝下发，原因码 `invalid_storager_ip` / `data_plane_family_mismatch`。
 - 显式关闭证明强制时，nvmet 后端仍按 `unverified` 拒绝注入凭据。
 - 设备侧握手失败 → PSK 未送达存储节点 keyring、`tlshd` 低于 1.5.0，或内核缺少 NVMe/TCP TLS 配置。
 

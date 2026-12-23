@@ -166,7 +166,9 @@ GET /boot-vars?mac=<MAC>&hostname=<name>&nonce=<nonce>&attestation=<url-encoded 
 | 变量 | 含义 | 条件 |
 | --- | --- | --- |
 | `disk-nqn` | 系统盘完整 NQN（原样下发给固件） | 有默认盘 |
-| `storager-ip` | 数据面地址 | 有默认盘且其存储节点已登记 |
+| `storager-ip` | 数据面地址（裸 IPv4/IPv6） | 有默认盘且其存储节点已登记 |
+| `data-plane-adrfam` | 数据面地址族：`ipv4` / `ipv6` | 地址为字面 IP |
+| `storager-uri-host` | URI 主机表示：IPv4 原样，IPv6 为 `[addr]` | 地址为字面 IP |
 | `nbft-tls-port` | 数据面 TLS 端口 | nvmet 后端且端口就绪 |
 | `nbft-tls-psk` | 由认证密钥派生的 TLS PSK | 证明通过且已有认证密钥 |
 | `nbft-secret` | DHHC-1 认证密钥 | 证明通过且已有认证密钥 |
@@ -197,9 +199,11 @@ GET /boot-vars?mac=<MAC>&hostname=<name>&nonce=<nonce>&attestation=<url-encoded 
 菜单按以下形式拼装 NVMe/TCP 根路径：
 
 ```text
-nvme://<storager-ip>:<nbft-tls-port>/<disk-nqn>?secret=<nbft-secret>&tls_psk=<nbft-tls-psk>&tls_trsvcid=<nbft-tls-port>
+nvme://<storager-uri-host>:<nbft-tls-port>/<disk-nqn>?secret=<nbft-secret>&tls_psk=<nbft-tls-psk>&tls_trsvcid=<nbft-tls-port>
 ```
 
+- `storager-uri-host` 在 IPv6 时带方括号，保证 URI 端口解析正确；固件写入 NBCT `traddr` 与内核 `nvme connect -a` 前必须归一化为裸 IPv6。
+- IPv4 分支用 `storager-ip` 设置 `netX/gateway`；IPv6 分支使用 RA/DHCPv6 路由，不设置 IPv4 gateway。
 - 有 `nbft-secret` 时附加 `secret=`；无认证目标的旧部署可以省略。
 - `tls_psk` 与 `tls_trsvcid` 始终附加，用于固件段 TLS 1.3 握手。
 - 缺少 `disk-nqn`、`nbft-tls-port` 或 `nbft-tls-psk` 时菜单拒绝引导，不回落明文端口。

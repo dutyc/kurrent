@@ -133,6 +133,17 @@ class TestEnrollAutoRegister:
         assert a.storager_ip == "192.168.1.61"
         assert a.base_url == "https://host.docker.internal:4840"
 
+    @pytest.mark.parametrize("bad_ip", ["fe80::1%eth0", "::ffff:192.168.1.10"])
+    def test_auto_register_rejects_zone_and_mapped_data_plane(
+            self, client, tmp_pki, monkeypatch, bad_ip):
+        _mock_issue(monkeypatch)
+        token = _token(tmp_pki, "56789abcdef3")
+        resp = _enroll(client, token, "56789abcdef3", "agent",
+                       "https://192.168.1.63:4840", storager_ip=bad_ip)
+        assert resp.status_code == 400, resp.text
+        with pytest.raises(KeyError):
+            agents.get("56789abcdef3")
+
     def test_reenroll_refreshes_non_address_declaration_fields(self, client, tmp_pki, monkeypatch):
         """已注册 agent 再 enroll/renew：role.cd 随声明刷新；base_url 归管理面
         不再自动改写，声明地址不一致只报告漂移。"""

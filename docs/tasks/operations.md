@@ -33,7 +33,7 @@ sudo kurrent config status       # 生效声明、configHash、dnsmasq.conf 一�
 ```bash
 vim storager/kurrent.yaml
 kurrent config validate --node
-kurrent join https://<控制面地址>    # 已有 bootstrap/agent.token 时可省略 --token
+kurrent join https://<控制面地址>    # 已有 bootstrap/agent.token 时可省略 --token；首次生成 nvmet 声明需 --storager-ip
 ```
 
 `kurrent join` 会重新校验声明，按 `diskDir`、节点状态根与信任锚注入 compose 变量并重启 agent（nvmet 后端同时重启 nvmet-host）。

@@ -155,10 +155,12 @@ kurrent [--credentials PATH] [--server URL] [--token T] <group> <verb> [args]
                                               --purge 才删 Worker 系统盘（母盘不动）并清
                                               状态根与用户凭据快照
   join <cp-url> [--agent-id ID] [--config PATH] [--token T] [--dir PATH]
-       [--state-dir PATH] [--cp-ca FILE] [--adopt-state]
+       [--state-dir PATH] [--cp-ca FILE] [--storager-ip IP] [--adopt-state]
                                               节点侧加入：
                                               声明 kurrent.yaml 缺失自动生成、已存在则读入并
                                               同步地址，收敛启动 agent（幂等可重跑）；
+                                              --storager-ip 写入 spec.agent.storagerIp
+                                              （nvmet 后端必填）；
                                               --agent-id 写入节点状态根下的
                                               storager/state/agent.id（token 绑定的节点身份，
                                               token create 输出的命令已携带；首次必填，
@@ -197,7 +199,7 @@ kurrent [--credentials PATH] [--server URL] [--token T] <group> <verb> [args]
 声明文件 `control_plane/kurrent.yaml` 即用户维护的权威配置（yml 是唯一输入）：
 
 ```bash
-# 1) 生成带注释模板（与 kurrent.yaml.example 同源），编辑 spec.networking 五键（必填）
+# 1) 生成带注释模板（与 kurrent.yaml.example 同源），编辑 spec.networking 的 IPv4 必填字段（可选 ipv6 块）
 ./kurrent config print init-defaults > control_plane/kurrent.yaml
 $EDITOR control_plane/kurrent.yaml
 
@@ -232,11 +234,11 @@ sudo ./kurrent init --system
 #    （省略 --agent-id 时由控制面分配 12 位小写 hex 新身份，join 命令携带返回的身份；
 #      昵称归控制面台账，join 后用 agents edit 设置）
 
-# 2) 节点（存储服务器上，仓库根目录执行——命令已携带地址与节点 id，粘贴即用）：
-./kurrent join https://192.168.1.10 --token a1b2c3.0123456789abcdef --agent-id 3f2a9c1d8b7e
+# 2) 节点（存储服务器上，仓库根目录执行——补上本机数据面 IP 后执行）：
+./kurrent join https://192.168.1.10 --token a1b2c3.0123456789abcdef --agent-id 3f2a9c1d8b7e --storager-ip 192.168.1.11
 #    → storager/kurrent.yaml 缺失时按模板自动生成（url=命令地址、backend nvmet、
-#      advertiseUrl 推导、diskDir/nqnBase 默认），已存在则读入合并并同步地址
-#      （非 forbid：手工编辑保留；yml 即 kurrent.yaml 后续可编辑）
+#      storagerIp=--storager-ip、advertiseUrl 推导、diskDir/nqnBase 默认），已存在则读入合并并同步地址
+#      （非 forbid：手工编辑保留；--storager-ip 覆盖 storagerIp；yml 即 kurrent.yaml 后续可编辑）
 #    → 节点状态根下 storager/state/agent.id + storager/bootstrap/agent.token（0600）；
 #      控制面信任锚复制为 storager/certs/cp-ca.crt（--cp-ca 优先，其次同机控制面状态根）；
 #      以 diskDir、节点状态根与信任锚注入 compose 变量并收敛启动 agent
@@ -248,7 +250,7 @@ sudo ./kurrent init --system
 ./kurrent agents list
 ```
 
-预置声明（可选）：`kurrent config print node-defaults > storager/kurrent.yaml` 生成带注释模板后编辑（改 backend/diskDir/advertiseUrl 等），再执行 join——join 读入并更新，手工字段保留。身份不在声明里，模板无需留空字段；单独校验用 `kurrent config validate --node`（仓库内执行，使用 storager-agent 镜像）。
+预置声明（可选）：`kurrent config print node-defaults > storager/kurrent.yaml` 生成带注释模板后编辑（改 backend/diskDir/advertiseUrl/storagerIp 等），再执行 join——join 读入并更新，手工字段保留；nvmet 后端的 storagerIp 不可留空。身份不在声明里，模板无需留空字段；单独校验用 `kurrent config validate --node`（仓库内执行，使用 storager-agent 镜像）。
 
 要点：
 

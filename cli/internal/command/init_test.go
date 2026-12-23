@@ -406,6 +406,142 @@ func TestInitMissingNetworkingKeys(t *testing.T) {
 	}
 }
 
+// cpYAMLIPv6 可选 IPv6 网络块（同接口 DHCPv6/RA）。
+const cpYAMLIPv6 = cpYAML + `    ipv6:
+      subnet: fd00:80::/64
+      dhcpRange: fd00:80::100,fd00:80::200
+      dns: fd00:80::1
+`
+
+func TestInitAcceptsIPv4IPv6Networking(t *testing.T) {
+	_, cp, _, _ := newFakeRepo(t)
+	writeControlPlaneConfig(t, cp, cpYAMLIPv6)
+	if err := initRun(initOpts{
+		dir: cp, configFile: filepath.Join(cp, "kurrent.yaml"), healthWait: 100 * time.Millisecond,
+	}); err != nil {
+		t.Fatalf("valid IPv4+IPv6 declaration rejected: %v", err)
+	}
+}
+
+func TestValidateControlPlaneConfigIPv6(t *testing.T) {
+	cases := []struct {
+		name    string
+		body    string
+		wantErr string
+	}{
+		{name: "valid IPv4+IPv6", body: cpYAMLIPv6},
+		{
+			name:    "IPv6 subnet in IPv4 field",
+			body:    strings.Replace(cpYAML, "192.168.80.0/24", "fd00:80::/64", 1),
+			wantErr: "spec.networking.subnet",
+		},
+		{
+			name:    "IPv6 gateway in IPv4 field",
+			body:    strings.Replace(cpYAML, "192.168.80.2", "fd00:80::2", 1),
+			wantErr: "spec.networking.gateway",
+		},
+		{
+			name:    "IPv6 dns in IPv4 field",
+			body:    strings.Replace(cpYAML, "223.5.5.5", "fd00:80::1", 1),
+			wantErr: "spec.networking.dns",
+		},
+		{
+			name:    "IPv6 dhcpRange in IPv4 field",
+			body:    strings.Replace(cpYAML, "192.168.80.50,192.168.80.100", "fd00:80::100,fd00:80::200", 1),
+			wantErr: "spec.networking.dhcpRange",
+		},
+		{
+			name:    "IPv4 dhcpRange outside IPv4 subnet",
+			body:    strings.Replace(cpYAML, "192.168.80.50,192.168.80.100", "10.0.0.10,10.0.0.20", 1),
+			wantErr: "spec.networking.dhcpRange",
+		},
+		{
+			name:    "IPv4 dhcpRange reversed",
+			body:    strings.Replace(cpYAML, "192.168.80.50,192.168.80.100", "192.168.80.100,192.168.80.50", 1),
+			wantErr: "spec.networking.dhcpRange",
+		},
+		{
+			name:    "IPv4 subnet in IPv6 block",
+			body:    strings.Replace(cpYAMLIPv6, "fd00:80::/64", "192.168.80.0/24", 1),
+			wantErr: "spec.networking.ipv6.subnet",
+		},
+		{
+			name:    "malformed IPv6 subnet",
+			body:    strings.Replace(cpYAMLIPv6, "fd00:80::/64", "not-a-cidr", 1),
+			wantErr: "spec.networking.ipv6.subnet",
+		},
+		{
+			name:    "IPv4 dns in IPv6 block",
+			body:    strings.Replace(cpYAMLIPv6, "dns: fd00:80::1", "dns: 223.5.5.5", 1),
+			wantErr: "spec.networking.ipv6.dns",
+		},
+		{
+			name:    "IPv4 dhcpRange in IPv6 block",
+			body:    strings.Replace(cpYAMLIPv6, "fd00:80::100,fd00:80::200", "192.168.80.50,192.168.80.100", 1),
+			wantErr: "spec.networking.ipv6.dhcpRange",
+		},
+		{
+			name:    "IPv6 dhcpRange reversed",
+			body:    strings.Replace(cpYAMLIPv6, "fd00:80::100,fd00:80::200", "fd00:80::200,fd00:80::100", 1),
+			wantErr: "spec.networking.ipv6.dhcpRange",
+		},
+		{
+			name:    "IPv6 dhcpRange outside subnet",
+			body:    strings.Replace(cpYAMLIPv6, "fd00:80::100,fd00:80::200", "fd00:81::10,fd00:81::20", 1),
+			wantErr: "spec.networking.ipv6.dhcpRange",
+		},
+		{
+			name:    "ipv6 block is not a mapping",
+			body:    strings.Replace(cpYAML, "    dns: 223.5.5.5\n", "    dns: 223.5.5.5\n    ipv6: not-a-mapping\n", 1),
+			wantErr: "spec.networking.ipv6",
+		},
+		{
+			name:    "ipv6 block is null",
+			body:    strings.Replace(cpYAML, "    dns: 223.5.5.5\n", "    dns: 223.5.5.5\n    ipv6:\n", 1),
+			wantErr: "spec.networking.ipv6",
+		},
+		{
+			name:    "IPv4-mapped IPv6 subnet",
+			body:    strings.Replace(cpYAMLIPv6, "fd00:80::/64", "::ffff:0:0/96", 1),
+			wantErr: "spec.networking.ipv6.subnet",
+		},
+		{
+			name:    "IPv4-mapped IPv6 dns",
+			body:    strings.Replace(cpYAMLIPv6, "dns: fd00:80::1", "dns: ::ffff:192.168.80.1", 1),
+			wantErr: "spec.networking.ipv6.dns",
+		},
+		{
+			name:    "IPv6 dns with zone id",
+			body:    strings.Replace(cpYAMLIPv6, "dns: fd00:80::1", "dns: fd00:80::1%eth0", 1),
+			wantErr: "spec.networking.ipv6.dns",
+		},
+		{
+			name:    "ipv6 block missing subnet",
+			body:    strings.Replace(cpYAMLIPv6, "      subnet: fd00:80::/64\n", "", 1),
+			wantErr: "spec.networking.ipv6.subnet",
+		},
+		{
+			name:    "ipv6 block missing dns",
+			body:    strings.Replace(cpYAMLIPv6, "      dns: fd00:80::1\n", "", 1),
+			wantErr: "spec.networking.ipv6.dns",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateControlPlaneConfig([]byte(tc.body), "kurrent.yaml")
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("err = %v, want error containing %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestResolveControlPlaneDir(t *testing.T) {
 	repo, cp, _, _ := newFakeRepo(t)
 	// --dir 显式

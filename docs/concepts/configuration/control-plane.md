@@ -8,12 +8,17 @@ kind: ControlPlaneConfiguration
 metadata:
   name: kurrent-cp
 spec:
-  networking:        # 必填：五项部署事实
+  networking:        # 必填：IPv4 网络事实；可选 ipv6 块开启 DHCPv6/RA
     interface: enp3s0
     subnet: 192.168.80.0/24
     dhcpRange: 192.168.80.50,192.168.80.100
     gateway: 192.168.80.2
     dns: 223.5.5.5
+    # 可选：同一接口启用 DHCPv6 与 RA
+    # ipv6:
+    #   subnet: fd00:80::/64
+    #   dhcpRange: fd00:80::100,fd00:80::200
+    #   dns: fd00:80::1
   pki: {}            # bootstrap token、组件证书、renew 阈值、CRL 周期
   serverCert: {}     # 服务器证书 SAN/天数/是否随声明轮换
   boot: {}           # 架构、菜单超时、自动启动超时
@@ -27,12 +32,13 @@ spec:
 
 ## 网络声明
 
-`spec.networking` 是 dnsmasq 配置的唯一权威。控制面把声明里的五项网络事实翻译成 dnsmasq 的对应配置：
+`spec.networking` 是 dnsmasq 配置的唯一权威。控制面把声明里的 IPv4 网络事实与可选 IPv6 块翻译成 dnsmasq 的对应配置：
 
 - `interface` 写入 `interface=`；
 - `subnet` 推导 netmask；
 - `dhcpRange` 写入地址池；
 - `gateway` / `dns` 写入 DHCP option 3/6。
+- 可选 `ipv6` 块在同一接口启用 DHCPv6 地址池、RA 与 DHCPv6 DNS；默认路由由 dnsmasq 的 RA 链路本地地址通告。
 
 控制面启动时按声明生成 `<state>/control-plane/dnsmasq/dnsmasq.conf`。**生成文件不得手工编辑**，否则下次启动时将被覆盖。`kurrent config status` 会报告生成文件是否与声明一致。
 

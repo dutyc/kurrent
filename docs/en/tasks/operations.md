@@ -33,7 +33,7 @@ Do not edit `$STATE/control-plane/dnsmasq/dnsmasq.conf` by hand: it is derived f
 ```bash
 vim storager/kurrent.yaml
 kurrent config validate --node
-kurrent join https://<controller-address>    # --token can be omitted when bootstrap/agent.token exists
+kurrent join https://<controller-address>    # --token can be omitted when bootstrap/agent.token exists; first nvmet declaration needs --storager-ip
 ```
 
 `kurrent join` revalidates the declaration, injects `diskDir` and the PKI directories as compose variables, and restarts the agent (on the nvmet backend it also restarts nvmet-host). Changing `spec.agent.diskDir` changes the disk directory; changing `spec.agent.advertiseUrl` changes the address the control plane uses to reach the Agent; changing `spec.agent.backend` switches the compose directory (nvmet / iscsi). Confirm how existing disk files will be moved before changing directories.

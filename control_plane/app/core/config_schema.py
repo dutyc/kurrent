@@ -66,6 +66,73 @@ def parse_san_entries(spec: str) -> list[tuple[str, str]]:
     return entries
 
 
+class Ipv6NetworkingSpec(BaseModel):
+    """spec.networking.ipv6：同接口的可选 DHCPv6/RA 网络声明。"""
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    subnet: str = Field(alias="subnet")
+    dhcp_range: str = Field(alias="dhcpRange")
+    dns: str = Field(alias="dns")
+
+    @field_validator("subnet")
+    @classmethod
+    def _check_subnet(cls, value: str) -> str:
+        if "%" in value:
+            raise ValueError("ipv6.subnet must be an IPv6 CIDR without a zone id")
+        try:
+            network = ipaddress.ip_network(value, strict=False)
+        except ValueError as exc:
+            raise ValueError("ipv6.subnet must be an IPv6 CIDR such as fd00:80::/64") from exc
+        if network.version != 6:
+            raise ValueError("ipv6.subnet must be IPv6")
+        if network.overlaps(ipaddress.ip_network("::ffff:0:0/96")):
+            raise ValueError("ipv6.subnet must not cover the IPv4-mapped IPv6 range")
+        return value
+
+    @field_validator("dns")
+    @classmethod
+    def _check_dns(cls, value: str) -> str:
+        if "%" in value:
+            raise ValueError("ipv6.dns must not include a zone id")
+        try:
+            addr = ipaddress.ip_address(value)
+        except ValueError as exc:
+            raise ValueError(f"ipv6.dns is not an IPv6 address: {value}") from exc
+        if addr.version != 6:
+            raise ValueError(f"ipv6.dns must be an IPv6 address: {value}")
+        if addr.ipv4_mapped is not None:
+            raise ValueError(f"ipv6.dns must not be an IPv4-mapped IPv6 address: {value}")
+        return value
+
+    @model_validator(mode="after")
+    def _check_network_consistency(self) -> "Ipv6NetworkingSpec":
+        network = ipaddress.ip_network(self.subnet, strict=False)
+        parts = [part.strip() for part in self.dhcp_range.split(",")]
+        if len(parts) != 2:
+            raise ValueError("ipv6.dhcpRange must be a start,end IPv6 address pair")
+        if any("%" in part for part in parts):
+            raise ValueError("ipv6.dhcpRange must not include a zone id")
+        try:
+            start, end = (ipaddress.ip_address(part) for part in parts)
+        except ValueError as exc:
+            raise ValueError("ipv6.dhcpRange must be a start,end IPv6 address pair") from exc
+        if start.version != 6 or end.version != 6:
+            raise ValueError("ipv6.dhcpRange must be IPv6")
+        if start.ipv4_mapped is not None or end.ipv4_mapped is not None:
+            raise ValueError("ipv6.dhcpRange must not include IPv4-mapped IPv6 addresses")
+        if start > end:
+            raise ValueError("ipv6.dhcpRange start must not exceed end")
+        if start not in network or end not in network:
+            raise ValueError(f"ipv6.dhcpRange {self.dhcp_range} is outside subnet {self.subnet}")
+        for addr in (start, end):
+            if addr == network.network_address:
+                raise ValueError("ipv6.dhcpRange must not include the subnet network address")
+            if addr.is_unspecified or addr.is_multicast:
+                raise ValueError(
+                    "ipv6.dhcpRange must not include unspecified or multicast addresses")
+        return self
+
+
 class NetworkingSpec(BaseModel):
     """spec.networking：PXE 部署网络声明（dnsmasq.conf 的唯一权威来源）。"""
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
@@ -75,6 +142,7 @@ class NetworkingSpec(BaseModel):
     dhcp_range: str = Field(alias="dhcpRange")
     gateway: str = Field(alias="gateway")
     dns: str = Field(alias="dns")
+    ipv6: Ipv6NetworkingSpec | None = Field(None, alias="ipv6")
 
     @field_validator("interface")
     @classmethod
@@ -97,15 +165,19 @@ class NetworkingSpec(BaseModel):
 
     @field_validator("gateway", "dns")
     @classmethod
-    def _check_ip(cls, value: str) -> str:
+    def _check_ip(cls, value: str, info) -> str:
         try:
-            ipaddress.ip_address(value)
+            addr = ipaddress.ip_address(value)
         except ValueError as exc:
             raise ValueError(f"not an IP address: {value}") from exc
+        if addr.version != 4:
+            raise ValueError(f"{info.field_name} must be IPv4: {value}")
         return value
 
     @model_validator(mode="after")
     def _check_network_consistency(self) -> "NetworkingSpec":
+        if "ipv6" in self.model_fields_set and self.ipv6 is None:
+            raise ValueError("ipv6 must be a mapping when present")
         network = ipaddress.ip_network(self.subnet, strict=False)
         gateway = ipaddress.ip_address(self.gateway)
         if gateway not in network:

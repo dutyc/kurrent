@@ -38,12 +38,12 @@ sudo kurrent init --system
 ## 存储节点生效
 
 ```bash
-sudo kurrent join <cp-url> [--token <token>]
+sudo kurrent join <cp-url> [--token <token>] [--storager-ip <data-plane-ip>]
 ```
 
 `kurrent join` 把节点接入控制面，依次执行：
 
-1. 读取或生成节点声明；
+1. 读取或生成节点声明（nvmet 后端首次生成或声明缺少 `spec.agent.storagerIp` 时需要 `--storager-ip <ip>`）；
 2. 合并默认值，并用 agent 镜像内的同一份 schema 校验；
 3. 在节点状态根下写入 `storager/state/agent.id` 与引导凭据（首次执行需要 `--agent-id`）；
 4. 以 `diskDir`、节点状态根与信任锚注入 compose 变量并启动 agent，确认其保持运行；

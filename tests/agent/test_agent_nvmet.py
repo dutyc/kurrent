@@ -511,6 +511,22 @@ def test_executor_validation_rejects_bad_volume_and_port_before_accept(backend):
                       "adrfam": "ipv4", "deleted": False}]
     cases.append(snap)
     snap = _snapshot()
+    snap["ports"] = [{"port_id": "2", "trsvcid": "4431", "traddr": "::",
+                      "adrfam": "ipx", "deleted": False}]
+    cases.append(snap)
+    snap = _snapshot()
+    snap["ports"] = [{"port_id": "2", "trsvcid": "4431", "traddr": "0.0.0.0",
+                      "adrfam": "ipv6", "deleted": False}]
+    cases.append(snap)
+    snap = _snapshot()
+    snap["ports"] = [{"port_id": "2", "trsvcid": "4431", "traddr": "fe80::1%eth0",
+                      "adrfam": "ipv6", "deleted": False}]
+    cases.append(snap)
+    snap = _snapshot()
+    snap["ports"] = [{"port_id": "2", "trsvcid": "4431", "traddr": "::ffff:192.168.1.10",
+                      "adrfam": "ipv6", "deleted": False}]
+    cases.append(snap)
+    snap = _snapshot()
     snap["namespaces"][0]["nsid"] = 0x100000000
     cases.append(snap)
     for bad in cases:
@@ -574,6 +590,70 @@ def test_executor_default_port_wrong_tsas_is_not_reported_synced(backend, fake_h
     assert res["status"] == "partial"
     assert any(s["kind"] == "port" and s["status"] == "failed" for s in res["steps"])
     assert ex.metadata()["applied_revision"] == 0
+
+
+def test_executor_ipv6_ports_capabilities_and_explicit_port(backend, fake_host):
+    """IPv6 节点：受保护端口与附加端口均为 ipv6/::，能力与状态原样透传。"""
+    b, ex, calls = backend
+    host, _ = fake_host
+    host.ports["1"].update(adrfam="ipv6", traddr="::")
+    caps = b.capabilities()
+    assert caps["port"] == {
+        "port_id": "1", "trtype": "tcp", "adrfam": "ipv6", "traddr": "::",
+        "trsvcid": "4421", "tsas": "tls1.3", "ready": True,
+    }
+    assert caps["nvmeof"]["default_port"] == "1"
+    snap = _snapshot(ports=[
+        {"port_id": "1", "trsvcid": "4421", "traddr": "::", "adrfam": "ipv6",
+         "deleted": False},
+        {"port_id": "3", "trsvcid": "4422", "traddr": "::", "adrfam": "ipv6",
+         "deleted": False},
+    ], port_links=[
+        {"port_id": "1", "nqn": NQN, "deleted": False},
+        {"port_id": "3", "nqn": NQN, "deleted": False},
+    ])
+    res = b.apply(snap)
+    assert res["status"] == "ok", res
+    assert ("create_port", "3") in calls
+    assert host.ports["3"]["adrfam"] == "ipv6"
+    assert host.ports["3"]["traddr"] == "::"
+    state = b.state()
+    ports = {p["port_id"]: p for p in state["ports"]}
+    assert ports["1"]["adrfam"] == "ipv6" and ports["1"]["traddr"] == "::"
+    assert ports["1"]["protected"] is True
+    assert ports["3"]["adrfam"] == "ipv6" and ports["3"]["traddr"] == "::"
+    assert state["capabilities"]["port"]["adrfam"] == "ipv6"
+    assert state["capabilities"]["port"]["traddr"] == "::"
+
+
+def test_executor_default_port_mismatched_family_rejected(backend, fake_host):
+    """受保护端口地址族与期望不一致：拒绝并报 partial，不重建普通端口。"""
+    b, ex, calls = backend
+    host, _ = fake_host
+    host.ports["1"].update(adrfam="ipv6", traddr="::")
+    snap = _snapshot(ports=[{"port_id": "1", "trsvcid": "4421",
+                             "traddr": "0.0.0.0", "adrfam": "ipv4",
+                             "deleted": False}])
+    res = b.apply(snap)
+    assert res["status"] == "partial"
+    failed = [s for s in res["steps"] if s["kind"] == "port" and s["status"] == "failed"]
+    assert failed and "protected" in failed[0]["error"]
+    assert ex.metadata()["applied_revision"] == 0
+    assert host.ports["1"]["adrfam"] == "ipv6"
+    assert not any(c[0] == "create_port" for c in calls)
+
+
+def test_agent_capabilities_and_state_preserve_ipv6_port(agent_client):
+    client, b, calls = agent_client
+    b.host.ports["1"].update(adrfam="ipv6", traddr="::")
+    caps = client.get("/capabilities").json()
+    assert caps["port"]["adrfam"] == "ipv6"
+    assert caps["port"]["traddr"] == "::"
+    assert caps["port"]["trtype"] == "tcp"
+    state = client.get("/nvmeof/state").json()
+    port = state["ports"][0]
+    assert port["adrfam"] == "ipv6" and port["traddr"] == "::"
+    assert state["capabilities"]["port"]["adrfam"] == "ipv6"
 
 
 def test_agent_resource_actions_reject_non_string_payload(agent_client):

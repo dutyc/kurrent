@@ -279,6 +279,12 @@ spec:
     dhcpRange: 192.168.80.50,192.168.80.100   # DHCP pool start/end
     gateway: 192.168.80.2              # dhcp-option=3
     dns: 223.5.5.5                     # dhcp-option=6
+    # Optional IPv6 networking on the same interface (DHCPv6 pool + router advertisements);
+    # remove the leading "# " to enable it.
+    # ipv6:
+    #   subnet: fd00:80::/64             # IPv6 prefix (prefix length derived from the CIDR)
+    #   dhcpRange: fd00:80::100,fd00:80::200   # DHCPv6 pool start/end
+    #   dns: fd00:80::1                  # DHCPv6 option6:dns-server
   # Component PKI policy (three root CAs users/nodes/control, agent_id-bound bootstrap
   # tokens, and certificate rotation)
   pki:
@@ -356,6 +362,9 @@ spec:
   agent:
     # Data-plane backend (required): nvmet (preferred/default) | stgt | lio
     backend: nvmet
+    # Data-plane IP address (required for backend nvmet; IPv4 or IPv6 literal without a
+    # zone id, e.g. 192.168.1.10 or fd00:80::10; join writes --storager-ip here)
+    storagerIp: 192.168.1.10
     # Control-plane reachable address (enroll registers it as agents.yml base_url; kurrent join
     # derives https://<cp-host>:4840 by default; edit this key for NAT and similar cases)
     # advertiseUrl: https://host.docker.internal:4840
