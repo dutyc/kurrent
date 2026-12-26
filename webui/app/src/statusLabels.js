@@ -1,3 +1,5 @@
+import { formatAdrfam, formatTsas } from './api/bootStatus.js'
+
 export function statusLabel(t, value) {
   if (!value) return '—'
   const key = `common.status.${value}`
@@ -21,6 +23,7 @@ export function agentHealthLabel(t, value) {
 
 export function formatDataPlanePort(port) {
   if (!port) return ''
-  const endpoint = port.adrfam && port.traddr ? `${port.adrfam} ${port.traddr}` : ''
-  return [endpoint, port.trsvcid, port.tsas].filter(Boolean).join(' · ')
+  const family = formatAdrfam(port.adrfam)
+  const endpoint = family && port.traddr ? `${family} ${port.traddr}` : ''
+  return [endpoint, port.trsvcid, formatTsas(port.tsas)].filter(Boolean).join(' · ')
 }

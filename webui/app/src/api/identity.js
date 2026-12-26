@@ -62,3 +62,25 @@ export function nodeName(agentId, labels) {
   const remark = labels instanceof Map ? labels.get(agentId) : ''
   return remark || agentId || ''
 }
+
+// 节点加入/恢复流程的默认控制面入口取当前页面 origin：保留 scheme、非默认端口与
+// IPv6 方括号（window.location.hostname 会丢掉端口和 IPv6 方括号）。
+export function controlPlaneUrlFromOrigin(origin) {
+  if (typeof origin !== 'string') return ''
+  return origin.trim().replace(/\/+$/, '')
+}
+
+// 节点 join 命令：控制面入口去尾斜杠；给出数据面地址时追加 --storager-ip（裸 IP）。
+export function buildJoinCommand({ cpUrl, token, agentId, storagerIp = '' }) {
+  const parts = [
+    'kurrent join',
+    String(cpUrl || '').trim().replace(/\/+$/, ''),
+    '--token',
+    token,
+    '--agent-id',
+    agentId,
+  ]
+  const ip = String(storagerIp || '').trim()
+  if (ip) parts.push('--storager-ip', ip)
+  return parts.join(' ')
+}

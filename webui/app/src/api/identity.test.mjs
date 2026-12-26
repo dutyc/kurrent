@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 
 import {
   agentLabels,
+  buildJoinCommand,
+  controlPlaneUrlFromOrigin,
   isManagementToken,
   nodeName,
   splitSessions,
@@ -76,4 +78,30 @@ test('agentLabels / nodeName：备注优先，缺失回退机器身份', () => {
   assert.equal(nodeName('7f3a9c2b10de', labels), '主存储节点')
   assert.equal(nodeName('9c1e4a7b2d60', labels), '9c1e4a7b2d60')
   assert.equal(nodeName('unknown', labels), 'unknown')
+})
+
+test('controlPlaneUrlFromOrigin：保留端口与 IPv6 方括号', () => {
+  assert.equal(controlPlaneUrlFromOrigin('https://192.168.1.10'), 'https://192.168.1.10')
+  assert.equal(controlPlaneUrlFromOrigin('https://192.168.1.10:8443/'), 'https://192.168.1.10:8443')
+  assert.equal(controlPlaneUrlFromOrigin('https://[fd00:80::2]'), 'https://[fd00:80::2]')
+  assert.equal(controlPlaneUrlFromOrigin('https://[fd00:80::2]:8443'), 'https://[fd00:80::2]:8443')
+  assert.equal(controlPlaneUrlFromOrigin('https://[::1]:9443'), 'https://[::1]:9443')
+  assert.equal(controlPlaneUrlFromOrigin('  https://cp.example.com/  '), 'https://cp.example.com')
+  assert.equal(controlPlaneUrlFromOrigin(undefined), '')
+})
+
+test('buildJoinCommand：拼接控制面、节点与数据面地址', () => {
+  assert.equal(
+    buildJoinCommand({
+      cpUrl: 'https://[fd00:80::2]/',
+      token: 'tok',
+      agentId: '7f3a9c2b10de',
+      storagerIp: ' fd00:80::10 ',
+    }),
+    'kurrent join https://[fd00:80::2] --token tok --agent-id 7f3a9c2b10de --storager-ip fd00:80::10',
+  )
+  assert.equal(
+    buildJoinCommand({ cpUrl: 'https://cp.example.com', token: 'tok', agentId: '7f3a9c2b10de' }),
+    'kurrent join https://cp.example.com --token tok --agent-id 7f3a9c2b10de',
+  )
 })

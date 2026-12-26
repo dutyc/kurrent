@@ -11,6 +11,7 @@ import Input from '../components/Input'
 import Modal from '../components/Modal'
 import ErrorBanner from '../components/ErrorBanner'
 import { agentHealthLabel, formatDataPlanePort } from '../statusLabels'
+import { buildJoinCommand, controlPlaneUrlFromOrigin } from '../api/identity'
 import './Agents.css'
 
 function AgentCard({ agent, t, onEdit }) {
@@ -343,12 +344,13 @@ function AgentForm({ agentId, initial, onClose, onSaved }) {
 }
 
 // 加入节点弹窗：签发绑定节点身份的 bootstrap token（agent_id 由控制面签发时分配，
-// join 写入节点状态文件 storager/state/agent.id）并输出带控制面地址的 join 命令
+// join 写入节点状态文件 storager/state/agent.id）并输出带控制面地址与数据面地址的 join 命令
 //（节点粘贴即用：声明 storager/kurrent.yaml 缺失时由 join 按命令生成；
 // nvmet-host 凭据由 enroll 按能力自动派生）。
 function JoinAgentModal({ onClose }) {
   const { t } = useI18n()
-  const [cpUrl, setCpUrl] = useState(() => `https://${window.location.hostname}`)
+  const [cpUrl, setCpUrl] = useState(() => controlPlaneUrlFromOrigin(window.location.origin))
+  const [storagerIp, setStoragerIp] = useState('')
   const [issuing, setIssuing] = useState(false)
   const [error, setError] = useState(null)
   const [tok, setTok] = useState(null) // { token, expires_at, agent_id }
@@ -356,6 +358,10 @@ function JoinAgentModal({ onClose }) {
 
   const handleIssue = async (e) => {
     e.preventDefault()
+    if (!storagerIp.trim()) {
+      setError(t('agents.storagerIpRequired'))
+      return
+    }
     setIssuing(true)
     setError(null)
     setTok(null)
@@ -369,7 +375,12 @@ function JoinAgentModal({ onClose }) {
   }
 
   const joinCmd = () =>
-    tok ? `kurrent join ${cpUrl.trim()} --token ${tok.token} --agent-id ${tok.agent_id}` : ''
+    tok ? buildJoinCommand({
+      cpUrl,
+      token: tok.token,
+      agentId: tok.agent_id,
+      storagerIp,
+    }) : ''
 
   const handleCopy = async () => {
     try {
@@ -399,7 +410,16 @@ function JoinAgentModal({ onClose }) {
             onChange={(e) => setCpUrl(e.target.value)}
             placeholder={t('agents.cpUrlPlaceholder')}
           />
+          <Input
+            label={t('agents.storagerIpLabel')}
+            name="join-storager-ip"
+            value={storagerIp}
+            onChange={(e) => setStoragerIp(e.target.value)}
+            placeholder={t('agents.storagerIpPlaceholder')}
+            required
+          />
         </div>
+        <p className="create-hint">{t('agents.storagerIpHint')}</p>
         {error && <p className="create-error">{error}</p>}
         <div className="create-actions">
           <Button
