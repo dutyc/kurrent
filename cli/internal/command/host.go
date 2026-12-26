@@ -100,6 +100,7 @@ func buildHostCheckEnv(root, stateDirFlag string) hostcheck.HostEnv {
 	q, qerr := deploy.ResolveDeployment(root, stateDirFlag)
 	_, stateErr := deploy.ResolveStateRoot(stateDirFlag)
 	env.Deployment = q.Record
+	env.ConfigFile = hostCheckConfigFile(q, qerr, stateErr, root, stateDirFlag)
 	switch {
 	case stateErr != nil:
 		// No state root configured for a read-only check: skip deployment-specific checks.
@@ -122,4 +123,23 @@ func buildHostCheckEnv(root, stateDirFlag string) hostcheck.HostEnv {
 		env.StateRoot = q.StateDir
 	}
 	return env
+}
+
+// hostCheckConfigFile 按实际布局选声明路径：旧布局/无可用部署记录时读仓库内
+// control_plane/kurrent.yaml（KURRENT_CONFIG_FILE 覆盖）；新布局沿用部署记录解析。
+func hostCheckConfigFile(q deploy.DeployQuery, qerr, stateErr error, root, stateDirFlag string) string {
+	switch {
+	case stateErr != nil,
+		qerr != nil,
+		q.Record == nil && stateDirFlag == "" && strings.TrimSpace(os.Getenv("KURRENT_STATE_DIR")) == "":
+		if override := strings.TrimSpace(os.Getenv("KURRENT_CONFIG_FILE")); override != "" {
+			if abs, err := filepath.Abs(override); err == nil {
+				return abs
+			}
+			return override
+		}
+		return filepath.Join(root, "control_plane", "kurrent.yaml")
+	default:
+		return q.ConfigFile()
+	}
 }
