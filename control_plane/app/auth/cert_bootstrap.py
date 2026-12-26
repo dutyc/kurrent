@@ -47,7 +47,7 @@ def parse_san(san_spec: str) -> list[x509.GeneralName]:
     return names
 
 
-def _cert_san_entries(cert: x509.Certificate) -> list[tuple[str, str]]:
+def cert_san_entries(cert: x509.Certificate) -> list[tuple[str, str]]:
     try:
         san = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
     except x509.ExtensionNotFound:
@@ -115,7 +115,7 @@ def inspect_server_cert(cert_dir: Path, san_spec: str, days: int) -> dict:
         }
     drift: list[str] = []
     desired = sorted(parse_san_entries(san_spec))
-    actual = _cert_san_entries(cert)
+    actual = cert_san_entries(cert)
     if desired != actual:
         drift.append("san")
     if metadata.get("days") is not None and int(metadata["days"]) != int(days):
@@ -189,16 +189,20 @@ def _generate(cert_dir: Path, san_spec: str, days: int) -> str:
 
 def ensure_server_cert(
     cert_dir: Path,
-    san_spec: str = "IP:127.0.0.1,DNS:localhost",
+    san_spec: str | None = None,
     days: int = 3650,
     rotate_on_change: bool = False,
 ) -> dict:
-    """确保证书存在且与声明一致。
+    """确保证书存在且与声明一致；san_spec 缺省取运行时生效 SAN（含地址族派生）。
 
     返回 {generated, rotated, fingerprint, drift}：generated = 首次/损坏后生成；
     rotated = 检测到声明漂移且 rotateOnChange=true 后重签；drift 为检测到的漂移项
     （未轮换时非空，供调用方告警与状态上报）。
     """
+    if san_spec is None:
+        from ..core.config import settings
+
+        san_spec = settings.cert_san
     cert_dir = Path(cert_dir)
     cert_dir.mkdir(parents=True, exist_ok=True)
     status = inspect_server_cert(cert_dir, san_spec, days)

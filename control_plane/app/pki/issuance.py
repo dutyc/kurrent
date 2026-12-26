@@ -9,9 +9,11 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.x509.oid import NameOID
 from pathlib import Path
 import datetime as _dt
+import ipaddress
 import os
 import secrets
 import yaml
+from urllib.parse import urlsplit
 from .common import CA_FILENAME, CA_KEY_FILENAME, COMPONENT_PREFIX, USER_CN_PATTERN
 from .ca import active_root_id, issuer_root_id, load_ca_key
 from .common import _align_owner, _chown_like, _load_cert, _write_private, ca_dir
@@ -175,10 +177,19 @@ def ensure_admin_credentials(pki_dir: Path, ca_cert, ca_key, admin_conf_path: Pa
         audit.alarm("admin_cert_issued", detail=f"cn={cn}, days={days}", route="pki",
                     principal=cn)
     register_user_cert(pki_dir, cert_path)
-    # 渲染时机：首次签发 / 证书轮换 / 文件缺失；历史 kubeconfig 结构检测到即迁移
-    # （提取原 server 保留手改后重写为扁平格式）。扁平格式且证书新鲜 → 原样保留。
+    # 渲染时机：首次签发 / 证书轮换 / 文件缺失 / 历史 kubeconfig 结构迁移；
+    # 声明默认地址随地址族或引导地址变化时刷新（手改外部入口保留）。
     legacy_server = _legacy_admin_server(admin_conf_path)
-    if not fresh or not admin_conf_path.exists() or legacy_server is not None:
+    should_write = not fresh or not admin_conf_path.exists() or legacy_server is not None
+    if not should_write:
+        existing_server = _admin_conf_server(admin_conf_path)
+        if (existing_server is not None
+                and existing_server != _default_admin_server()
+                and _admin_server_is_local_default(existing_server)):
+            log.info("pki: admin.conf default server refreshed (old=%s, new=%s)",
+                     existing_server, _default_admin_server())
+            should_write = True
+    if should_write:
         if legacy_server is not None:
             log.info("pki: admin.conf legacy format detected, migrating (server=%s)",
                      legacy_server or "<default>")
@@ -197,23 +208,18 @@ def _write_admin_conf(admin_conf_path: Path, cert_path: Path, key_path: Path,
     两条信任链独立：客户端身份 = users CA 签发的 admin 证书（nginx 校链）；
     服务端信任锚 = TOFU 自签 server.crt（443 nginx 证书，与引导链同一锚）。
     证书路径为相对本文件所在目录的引用（宿主/容器视角一致）。
-    server 缺省 https://127.0.0.1/api/cp（宿主 HTTPS 端口非 443 时带上端口）；
+    server 缺省按声明地址族：存在 ipv4 时 https://127.0.0.1[:port]/api/cp，
+    IPv6-only 时 https://[<ipv6.bootServerIp>][:port]/api/cp（宿主 HTTPS 端口非 443 时带上端口）；
     旧格式迁移时传入原文件中的地址以保留手改。
     """
     def rel(p: Path) -> str:
         return os.path.relpath(p, admin_conf_path.parent)
 
-    def default_server() -> str:
-        port = os.environ.get("KURRENT_HTTPS_PORT", "").strip()
-        if port and port.isdigit() and port != "443":
-            return f"https://127.0.0.1:{port}/api/cp"
-        return "https://127.0.0.1/api/cp"
-
     server_cert = Path(config.settings.cert_dir) / "server.crt"
     doc = {
         # nginx 唯一入口的 API 根（/api/cp 前缀反代控制面）；远程管理员改写为
         # https://<host>/api/cp（或 CLI 用 --server 覆盖）
-        "server": server or default_server(),
+        "server": server or _default_admin_server(),
         "certificate-authority": rel(server_cert),
         "client-certificate": rel(cert_path),
         "client-key": rel(key_path),
@@ -224,6 +230,65 @@ def _write_admin_conf(admin_conf_path: Path, cert_path: Path, key_path: Path,
                                encoding="utf-8")
     os.chmod(admin_conf_path, 0o600)
     log.info("pki: admin.conf written: %s", admin_conf_path)
+
+
+def _default_admin_server() -> str:
+    networking = config.CONFIG.spec.networking
+    if networking.ipv4 is not None:
+        host = "127.0.0.1"
+    else:
+        boot_ip = str(ipaddress.ip_address(networking.ipv6.boot_server_ip))
+        host = f"[{boot_ip}]"
+    port = config.settings.https_port
+    suffix = "" if port == 443 else f":{port}"
+    return f"https://{host}{suffix}/api/cp"
+
+
+def _admin_conf_server(admin_conf_path: Path) -> str | None:
+    try:
+        doc = yaml.safe_load(admin_conf_path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        return None
+    if isinstance(doc, dict) and "server" in doc:
+        return str(doc.get("server") or "")
+    return None
+
+
+def _san_contains_ip(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    for item in config.settings.cert_san.split(","):
+        kind, sep, value = item.strip().partition(":")
+        if sep and kind.strip().upper() == "IP":
+            try:
+                if ipaddress.ip_address(value.strip()) == addr:
+                    return True
+            except ValueError:
+                continue
+    return False
+
+
+def _admin_server_is_local_default(server: str) -> bool:
+    """判断 server 是否为本机声明的默认入口（而非手改外部入口）。"""
+    try:
+        parsed = urlsplit(server)
+    except ValueError:
+        return False
+    if (parsed.scheme != "https" or parsed.path != "/api/cp"
+            or parsed.query or parsed.fragment or parsed.username or parsed.password):
+        return False
+    host = parsed.hostname or ""
+    if host in ("127.0.0.1", "::1", "localhost"):
+        return True
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    if addr.version != 6:
+        return False
+    networking = config.CONFIG.spec.networking
+    if (networking.ipv6 is not None
+            and addr == ipaddress.ip_address(networking.ipv6.boot_server_ip)):
+        return True
+    return not _san_contains_ip(addr)
 
 
 def _legacy_admin_server(admin_conf_path: Path) -> str | None:
