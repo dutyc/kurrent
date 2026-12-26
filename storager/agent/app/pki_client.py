@@ -160,7 +160,7 @@ def _cert_key_pair_ready(cert_path: Path, key_path: Path, threshold: float) -> b
 
 
 class PkiClient:
-    """组件证书引导/轮换客户端。cp_base 为控制面 nginx 入口（https://host.docker.internal）。"""
+    """组件证书引导/轮换客户端。cp_base 为控制面 nginx 入口（按声明填写可达管理地址，IPv6 带方括号）。"""
 
     def __init__(self, agent_id: str, component: str, pki_dir: Path,
                  cp_base: str, cp_ca: Path | None, bootstrap_token: str | None,
@@ -384,9 +384,9 @@ class PkiClient:
         """访问控制面的 TLS 上下文：信任 nginx 自签服务器证书（TOFU 模式）。
 
         挂载 server.crt 即固定信任该证书本体（自签证书同时充当自己的信任根），
-        hostname 校验已无意义（证书未含 host.docker.internal SAN），故关闭；
+        hostname 校验已无意义（证书 SAN 由声明管理地址决定），故关闭；
         renew 时带本组件 client cert（nginx 该路径强制 mTLS 校验）。
-        """
+        cp_base 中的带方括号 IPv6 主机原样进入 URL，由标准库解析。"""
         context = ssl.create_default_context(cafile=str(self.cp_ca)) if self.cp_ca \
             else ssl.create_default_context()
         context.check_hostname = False

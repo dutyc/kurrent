@@ -23,6 +23,9 @@ from .security import load_pem_crls
 
 log = logging.getLogger("agent")
 
+# 共享卷 UDS 上 nvmet-host serving 证书的身份（控制面按 nodes CA 签发同名 SAN）
+NVMET_HOST_SERVER_NAME = "kurrent-nvmet-host"
+
 _operation_id: contextvars.ContextVar[str] = contextvars.ContextVar(
     "nvmet_host_operation_id", default="")
 
@@ -75,7 +78,7 @@ class _UnixHTTPSConnection(http.client.HTTPConnection):
 
     def __init__(self, socket_path: str, context: ssl.SSLContext, timeout: float,
                  expected_cn: str):
-        super().__init__("127.0.0.1", timeout=timeout)
+        super().__init__(NVMET_HOST_SERVER_NAME, timeout=timeout)
         self._socket_path = socket_path
         self._context = context
         self._expected_cn = expected_cn
@@ -85,7 +88,8 @@ class _UnixHTTPSConnection(http.client.HTTPConnection):
         sock.settimeout(self.timeout)
         try:
             sock.connect(self._socket_path)
-            self.sock = self._context.wrap_socket(sock, server_hostname="127.0.0.1")
+            self.sock = self._context.wrap_socket(
+                sock, server_hostname=NVMET_HOST_SERVER_NAME)
             peer = self.sock.getpeercert() or {}
             cn = next((value for rdn in peer.get("subject", ())
                        for key, value in rdn if key == "commonName"), "")
@@ -177,8 +181,14 @@ class NvmetHostClient:
     def topology(self) -> dict:
         return self._request("GET", "/topology") or {}
 
-    def create_port(self, port_id: str, trsvcid: str, traddr: str = "0.0.0.0",
+    def create_port(self, port_id: str, trsvcid: str, traddr: str | None = None,
                     adrfam: str = "ipv4") -> dict:
+        fam = adrfam.strip().lower() if isinstance(adrfam, str) else ""
+        if not (traddr or "").strip():
+            if fam == "ipv4":
+                traddr = "0.0.0.0"
+            elif fam == "ipv6":
+                traddr = "::"
         return self._request("POST", "/ports", {
             "port_id": port_id, "trsvcid": trsvcid,
             "traddr": traddr, "adrfam": adrfam,

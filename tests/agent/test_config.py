@@ -80,6 +80,61 @@ def test_storager_ip_rejects_zone_id_and_mapped_ipv6(tmp_path):
             _load(tmp_path, data)
 
 
+def test_storager_ip_rejects_special_ipv6(tmp_path):
+    """数据面 IPv6 地址不得是未指定、回环、链路本地或组播地址。"""
+    for bad in ("::", "::1", "fe80::1", "ff02::1"):
+        data = _valid()
+        data["spec"]["agent"]["storagerIp"] = bad
+        with pytest.raises(RuntimeError, match="invalid node configuration"):
+            _load(tmp_path, data)
+
+
+def test_storager_ip_rejects_reserved_ipv4(tmp_path):
+    """数据面 IPv4 地址同样不得是未指定、回环、链路本地或组播地址。"""
+    for bad in ("0.0.0.0", "127.0.0.1", "169.254.1.1", "224.0.0.1"):
+        data = _valid()
+        data["spec"]["agent"]["storagerIp"] = bad
+        with pytest.raises(RuntimeError, match="invalid node configuration"):
+            _load(tmp_path, data)
+
+
+def test_urls_accept_bracketed_ipv6(tmp_path):
+    """controlPlane.url 与 advertiseUrl 接受方括号 IPv6（含端口/路径）。"""
+    data = _valid()
+    data["spec"]["controlPlane"]["url"] = "https://[fd00:80::2]:443/api/cp"
+    data["spec"]["agent"]["advertiseUrl"] = "https://[fd00:80::10]:4840"
+    node = _load(tmp_path, data)
+    assert node.spec.control_plane.url == "https://[fd00:80::2]:443/api/cp"
+    assert node.spec.agent.advertise_url == "https://[fd00:80::10]:4840"
+
+
+@pytest.mark.parametrize("bad_url,needle", [
+    ("https://fd00:80::2", "bracket"),
+    ("https://fd00:80::2:4840", "bracket"),
+    ("https://[fe80::1%eth0]", "zone id"),
+    ("https://[::ffff:192.168.1.10]", "IPv4-mapped"),
+    ("https://user:pass@host", "userinfo"),
+    ("https://host:notaport", "port"),
+    ("https://[fd00:80::2]:", "port"),
+    ("https://host?x=1", "query"),
+    ("https://host#frag", "fragment"),
+    ("https://bad_host!", "host"),
+    ("https://0.0.0.0", "unspecified"),
+    ("https://224.0.0.1", "multicast"),
+    ("https://[192.168.1.10]", "IPv6 hosts must be bracketed"),
+])
+def test_urls_reject_invalid_host_syntax(tmp_path, bad_url, needle):
+    for path in ("controlPlane.url", "agent.advertiseUrl"):
+        data = _valid()
+        if path == "controlPlane.url":
+            data["spec"]["controlPlane"]["url"] = bad_url
+        else:
+            data["spec"]["agent"]["advertiseUrl"] = bad_url
+        with pytest.raises(RuntimeError, match="invalid node configuration") as exc:
+            _load(tmp_path, data)
+        assert needle in str(exc.value), (path, bad_url, str(exc.value))
+
+
 def test_nvmet_requires_storager_ip(tmp_path):
     data = _valid()
     del data["spec"]["agent"]["storagerIp"]

@@ -144,6 +144,39 @@ class TestEnrollAutoRegister:
         with pytest.raises(KeyError):
             agents.get("56789abcdef3")
 
+    @pytest.mark.parametrize("bad_ip", ["::", "::1", "fe80::1", "ff02::1"])
+    def test_auto_register_rejects_reserved_ipv6_data_plane(
+            self, client, tmp_pki, monkeypatch, bad_ip):
+        _mock_issue(monkeypatch)
+        token = _token(tmp_pki, "56789abcdef4")
+        resp = _enroll(client, token, "56789abcdef4", "agent",
+                       "https://192.168.1.63:4840", storager_ip=bad_ip)
+        assert resp.status_code == 400, resp.text
+        assert "storagerIp" in resp.json()["detail"]
+        with pytest.raises(KeyError):
+            agents.get("56789abcdef4")
+
+    @pytest.mark.parametrize("bad_ip", ["127.0.0.1", "169.254.1.1", "224.0.0.1", "0.0.0.0"])
+    def test_auto_register_rejects_reserved_ipv4_data_plane(
+            self, client, tmp_pki, monkeypatch, bad_ip):
+        _mock_issue(monkeypatch)
+        token = _token(tmp_pki, "56789abcdef6")
+        resp = _enroll(client, token, "56789abcdef6", "agent",
+                       "https://192.168.1.63:4840", storager_ip=bad_ip)
+        assert resp.status_code == 400, resp.text
+        with pytest.raises(KeyError):
+            agents.get("56789abcdef6")
+
+    @pytest.mark.parametrize("storager_ip", ["fd00:80::10", "2001:db8::10"])
+    def test_auto_register_accepts_ula_and_global_ipv6_data_plane(
+            self, client, tmp_pki, monkeypatch, storager_ip):
+        _mock_issue(monkeypatch)
+        token = _token(tmp_pki, "56789abcdef5")
+        resp = _enroll(client, token, "56789abcdef5", "agent",
+                       "https://host.docker.internal:4840", storager_ip=storager_ip)
+        assert resp.status_code == 201, resp.text
+        assert agents.get("56789abcdef5").storager_ip == storager_ip
+
     def test_reenroll_refreshes_non_address_declaration_fields(self, client, tmp_pki, monkeypatch):
         """已注册 agent 再 enroll/renew：role.cd 随声明刷新；base_url 归管理面
         不再自动改写，声明地址不一致只报告漂移。"""
@@ -508,9 +541,33 @@ class TestServingSansDerivation:
         resp = _enroll_real(client, nvmet_token, "c0ffeeabcdef", "nvmet-host")
         assert resp.status_code == 201, resp.text
         san = _san_values(resp.json()["certificates"]["serving.crt"])
+        assert san.get_values_for_type(x509.IPAddress) == []
+        assert san.get_values_for_type(x509.DNSName) == ["kurrent-nvmet-host"]
+
+    def test_ipv6_base_url_serving_san_is_ip_literal(self, client, tmp_pki):
+        token = _token(tmp_pki, "c0ffeeabcdea")
+        resp = _enroll_real(client, token, "c0ffeeabcdea", "agent",
+                            "https://[fd00:80::10]:4840")
+        assert resp.status_code == 201, resp.text
+        san = _san_values(resp.json()["certificates"]["serving.crt"])
         assert san.get_values_for_type(x509.IPAddress) == [
-            ipaddress.ip_address("127.0.0.1")]
+            ipaddress.ip_address("fd00:80::10")]
         assert san.get_values_for_type(x509.DNSName) == []
+        assert agents.get("c0ffeeabcdea").storager_ip == "fd00:80::10"
+
+    @pytest.mark.parametrize("bad_url", [
+        "https://fd00:80::10:4840",       # 未加方括号的 IPv6
+        "https://[fe80::1%25eth0]:4840",  # zone id
+        "https://[::ffff:192.0.2.10]:4840",  # IPv4-mapped IPv6
+        "https://user@192.0.2.10:4840",   # userinfo
+        "https://192.0.2.10:4840?x=1",    # query
+    ])
+    def test_invalid_base_url_shapes_rejected(self, client, tmp_pki, bad_url):
+        token = _token(tmp_pki, "c0ffeed00d01")
+        resp = _enroll_real(client, token, "c0ffeed00d01", "agent", bad_url)
+        assert resp.status_code == 400, resp.text
+        with pytest.raises(KeyError):
+            agents.get("c0ffeed00d01")
 
     @pytest.mark.parametrize("bad_url", ["ftp://192.0.2.10", "192.0.2.10", "https:///path"])
     def test_invalid_base_url_rejected_and_token_released(self, client, tmp_pki, bad_url):

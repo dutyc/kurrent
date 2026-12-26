@@ -51,6 +51,41 @@ class _FakeConnection:
         self.closed = True
 
 
+def test_host_client_uds_uses_kurrent_nvmet_host_identity(monkeypatch):
+    """UDS mTLS 以 kurrent-nvmet-host 作为服务端身份（SAN/SNI），不再使用 127.0.0.1。"""
+    from app import nvmet
+
+    calls = {}
+
+    class FakeSock:
+        def settimeout(self, timeout):
+            calls["timeout"] = timeout
+
+        def connect(self, path):
+            calls["path"] = path
+
+        def close(self):
+            calls["closed"] = True
+
+    class FakeContext:
+        def wrap_socket(self, sock, server_hostname=None):
+            calls["server_hostname"] = server_hostname
+
+            class Peer:
+                def getpeercert(self):
+                    return {"subject": ((("commonName", "nvmet-0123456789ae"),),)}
+
+            return Peer()
+
+    monkeypatch.setattr(nvmet.socket, "socket", lambda *args, **kwargs: FakeSock())
+    conn = nvmet._UnixHTTPSConnection(
+        "/run/kurrent/nvmet/nvmet-host.sock", FakeContext(), 5.0, "nvmet-0123456789ae")
+    assert conn.host == "kurrent-nvmet-host"
+    conn.connect()
+    assert calls["server_hostname"] == "kurrent-nvmet-host"
+    assert calls["path"] == "/run/kurrent/nvmet/nvmet-host.sock"
+
+
 def test_host_client_request(monkeypatch, pki_dir):
     from app import nvmet
 
@@ -89,6 +124,24 @@ def test_host_client_path_and_body(monkeypatch, pki_dir):
     client.set_tls_key(NQN, HOST_NQN, TLS_PSK)
     assert json.loads(_FakeConnection.last.request_args["body"]) == {
         "hostnqn": HOST_NQN, "psk": TLS_PSK}
+
+
+def test_host_client_create_port_derives_traddr(monkeypatch, pki_dir):
+    from app import nvmet
+
+    _FakeConnection.default_payload = b"{}"
+    _FakeConnection.default_status = 200
+    _FakeConnection.request_error = None
+    monkeypatch.setattr(nvmet, "_UnixHTTPSConnection", _FakeConnection)
+    client = nvmet.NvmetHostClient("/run/kurrent/nvmet/nvmet-host.sock", pki_dir)
+    client.create_port("3", "4422", adrfam="ipv6")
+    assert json.loads(_FakeConnection.last.request_args["body"]) == {
+        "port_id": "3", "trsvcid": "4422", "traddr": "::", "adrfam": "ipv6"}
+    client.create_port("4", "4423", traddr="", adrfam="ipv4")
+    assert json.loads(_FakeConnection.last.request_args["body"])["traddr"] == "0.0.0.0"
+    client.create_port("5", "4424", "127.0.0.1", "ipv4")
+    assert json.loads(_FakeConnection.last.request_args["body"]) == {
+        "port_id": "5", "trsvcid": "4424", "traddr": "127.0.0.1", "adrfam": "ipv4"}
 
 
 def test_host_client_http_error_and_unreachable(monkeypatch, pki_dir):
@@ -624,6 +677,19 @@ def test_executor_ipv6_ports_capabilities_and_explicit_port(backend, fake_host):
     assert ports["3"]["adrfam"] == "ipv6" and ports["3"]["traddr"] == "::"
     assert state["capabilities"]["port"]["adrfam"] == "ipv6"
     assert state["capabilities"]["port"]["traddr"] == "::"
+
+
+def test_agent_desired_ipv6_port_omits_traddr(agent_client):
+    """desired API 省略 traddr + adrfam=ipv6 时，端口按 adrfam 派生 ::。"""
+    client, b, calls = agent_client
+    snap = _snapshot(ports=[{"port_id": "3", "trsvcid": "4422",
+                             "adrfam": "ipv6", "deleted": False}])
+    res = client.put("/nvmeof/desired", json=snap)
+    assert res.status_code == 200, res.text
+    assert res.json()["status"] == "ok", res.json()
+    assert ("create_port", "3") in calls
+    assert b.host.ports["3"]["adrfam"] == "ipv6"
+    assert b.host.ports["3"]["traddr"] == "::"
 
 
 def test_executor_default_port_mismatched_family_rejected(backend, fake_host):

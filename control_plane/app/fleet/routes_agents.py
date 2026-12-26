@@ -4,13 +4,13 @@ bootstrap token 签发已移至 POST /pki/tokens（集群级通用引导凭据�
 nvmet-host 组件凭据由 enroll 按能力派生，均不在本模块。"""
 
 from typing import Any
-from urllib.parse import urlparse
 
 from fastapi import Depends, HTTPException, Query, Request
 
 from .client import AgentAPIError, AgentClient, AgentConfig, agent_error_detail
 from ..auth.auth import authenticate, authorize_request
 from ..core.models import CreateAgentRequest, CreateCdLunRequest, CreateDiskLunRequest, MasterTagRequest, ProbeAgentRequest, UpdateAgentRequest
+from ..core.netaddr import parse_http_url
 from .registry import registry as agents
 from . import lun_ownership
 from ..core.ops import record
@@ -27,6 +27,17 @@ router = PrincipalRouter(
 )
 
 
+def _validated_base_url(value: str) -> str:
+    base_url = (value or "").strip().rstrip("/")
+    if not base_url:
+        raise HTTPException(400, "base_url must be an absolute http(s) URL")
+    try:
+        parse_http_url(base_url, field="base_url")
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    return base_url
+
+
 @router.get("/agents")
 def list_agents(live: bool = True):
     return agents.list_public(live=live)
@@ -39,9 +50,7 @@ def create_agent(req: CreateAgentRequest, request: Request):
     base_url 须 http(s):// 开头；
     role 决定磁盘/光驱角色；storager_ip 为数据面地址（缺省用 base_url 主机名）。"""
     agent_id = canonical_agent_id(req.id)
-    base_url = req.base_url.strip().rstrip("/")
-    if not base_url.startswith(("http://", "https://")):
-        raise HTTPException(400, "base_url must start with http:// or https://")
+    base_url = _validated_base_url(req.base_url)
     storager_ip = canonical_storager_ip(req.storager_ip)
     try:
         agents.get(agent_id)
@@ -70,9 +79,7 @@ def update_agent(agent_id: str, req: UpdateAgentRequest, request: Request):
     base_url 是控制面投递凭据的锚点，由管理员在此显式维护；节点 enroll/renew
     不再自动改写（声明地址漂移只报告）。"""
     agent_id = agent_id.strip()
-    base_url = req.base_url.strip().rstrip("/")
-    if not base_url.startswith(("http://", "https://")):
-        raise HTTPException(400, "base_url must start with http:// or https://")
+    base_url = _validated_base_url(req.base_url)
     storager_ip = canonical_storager_ip(req.storager_ip)
     try:
         agents.get(agent_id)
@@ -137,9 +144,8 @@ def probe_agent(req: ProbeAgentRequest, request: Request):
     tags = [storage]（纯人工标签——后端类型不进 tags，单独以 backend 字段返回，
     由 /boot-vars 实时查 /capabilities 判定）；
     storager_ip 缺省回退 base_url 主机名。"""
-    base_url = req.base_url.strip().rstrip("/")
-    if not base_url.startswith(("http://", "https://")):
-        raise HTTPException(400, "base_url must start with http:// or https://")
+    base_url = _validated_base_url(req.base_url)
+    parsed_base = parse_http_url(base_url, field="base_url")
 
     # 临时 AgentConfig 探测（不落盘，不进入注册表）；给定 agent_id 时按身份钉住
     # serving 证书 CN，未给定时仍要求对端是 agent-<12hex> 证书。
@@ -176,7 +182,7 @@ def probe_agent(req: ProbeAgentRequest, request: Request):
         "base_url": base_url,
         "role": {"disk": True, "cd": bool(caps.get("cd", False))},
         "tags": ["storage"],
-        "storager_ip": urlparse(base_url).hostname or base_url,
+        "storager_ip": parsed_base.host,
         "enabled": True,
         "backend": backend,
         "fs_type": caps.get("fs_type", ""),
@@ -299,15 +305,24 @@ def list_masters(request: Request):
         total += 1
         entry: dict[str, Any] = {
             "agent": agent.id,
-            "storager_ip": agents.storager_ip_for(agent.id),
         }
         try:
+            entry["storager_ip"] = agents.storager_ip_for(agent.id)
             payload = agents.client(agent).list_masters()
         except AgentAPIError as exc:
             failed += 1
             record("master.list", "failed", agent=agent.id, client=client_host(request), error=exc.detail)
+            entry.setdefault("storager_ip", None)
             entry["masters"] = []
             entry["error"] = exc.detail
+            results.append(entry)
+            continue
+        except ValueError as exc:
+            failed += 1
+            record("master.list", "failed", agent=agent.id, client=client_host(request), error=str(exc))
+            entry["storager_ip"] = None
+            entry["masters"] = []
+            entry["error"] = str(exc)
             results.append(entry)
             continue
         masters = payload.get("masters", []) if isinstance(payload, dict) else []

@@ -171,11 +171,42 @@ def test_derive_data_plane_addr(nvmet):
     derive = nvmet._derive_data_plane_addr
     assert derive("192.168.1.10") == ("ipv4", "0.0.0.0")
     assert derive("2001:db8::10") == ("ipv6", "::")
-    assert derive("fe80::1") == ("ipv6", "::")
+    assert derive("fd00::10") == ("ipv6", "::")
     for bad in ("", "   ", "host.docker.internal", "192.168.1.999", "10.0.0.1/24",
-                "fe80::1%eth0", "::ffff:192.168.1.10"):
+                "fe80::1%eth0", "::ffff:192.168.1.10",
+                "::", "::1", "fe80::1", "ff02::1"):
         with pytest.raises(RuntimeError, match="invalid node configuration"):
             derive(bad)
+
+
+def test_config_url_validation_requires_bracketed_ipv6(nvmet):
+    """节点声明 URL 与 agent 同构：接受方括号 IPv6，拒绝未加括号/zone/mapped/userinfo。"""
+    import sys
+    from pydantic import ValidationError
+
+    model = sys.modules["nvmet_host_app.config"].NodeConfiguration
+
+    def node(url):
+        return {
+            "apiVersion": "kurrent.io/v1",
+            "kind": "NodeConfiguration",
+            "spec": {
+                "agent": {"storagerIp": "192.168.1.10", "diskDir": "/tmp/disks",
+                          "nqnBase": "nqn.2026-07.com.test"},
+                "controlPlane": {"url": url},
+            },
+        }
+
+    assert model.model_validate(
+        node("https://[fd00:80::2]:443/api/cp")).spec.control_plane.url == \
+        "https://[fd00:80::2]:443/api/cp"
+    for bad in ("https://fd00:80::2", "https://[fe80::1%eth0]",
+                "https://[::ffff:192.168.1.10]", "https://user:pass@host",
+                "https://host:notaport", "https://[fd00:80::2]:",
+                "https://host?x=1", "https://host#frag", "https://bad_host!",
+                "https://0.0.0.0", "https://224.0.0.1"):
+        with pytest.raises(ValidationError):
+            model.model_validate(node(bad))
 
 
 def test_capabilities_ipv6(client, nvmet, configfs, monkeypatch):
@@ -348,6 +379,21 @@ def test_create_port_extra_tls(client, configfs, nvmet):
     assert (port / "addr_trtype").read_text().strip() == "tcp"
     assert (port / "addr_tsas").read_text().strip() == "tls1.3"
     assert (port / "addr_trsvcid").read_text().strip() == "4422"
+
+
+def test_create_port_ipv6_derives_wildcard_traddr(client, configfs, nvmet):
+    """省略 traddr 时按 adrfam 派生通配监听地址：ipv6 -> ::。"""
+    res = client.post("/ports", json={"port_id": "3", "trsvcid": "4422",
+                                      "adrfam": "ipv6"})
+    assert res.status_code == 201
+    body = res.json()
+    assert body["port_id"] == "3"
+    assert body["adrfam"] == "ipv6"
+    assert body["traddr"] == "::"
+    assert body["ready"] is True
+    port = configfs / "ports" / "3"
+    assert (port / "addr_adrfam").read_text().strip() == "ipv6"
+    assert (port / "addr_traddr").read_text().strip() == "::"
 
 
 def test_create_port_idempotent_same_attrs(client, configfs):

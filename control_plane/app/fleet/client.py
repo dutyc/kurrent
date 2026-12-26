@@ -6,9 +6,10 @@ from dataclasses import dataclass
 from pathlib import Path
 import ssl
 from typing import Any
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlencode
 
 from ..core.config import settings
+from ..core.netaddr import parse_http_url
 from ..pki.common import COMPONENT_PREFIX
 from ..pki.registries import load_pem_crls
 
@@ -232,12 +233,17 @@ class AgentClient:
                                 code="agent_config_error")
         if self._tls_context is None:
             self._tls_context = self._mtls_context()
-        url = urlsplit(f"{self.agent.base_url.rstrip('/')}{path}")
-        if url.scheme != "https" or not url.hostname:
+        try:
+            parsed = parse_http_url(self.agent.base_url, field="agent base_url")
+        except ValueError as exc:
+            raise AgentAPIError(self.agent.id, 503, str(exc),
+                                code="agent_config_error") from exc
+        if parsed.scheme != "https":
             raise AgentAPIError(self.agent.id, 503,
                                 f"agent base_url must be https: {self.agent.base_url}",
                                 code="agent_config_error")
-        target = url.path + (f"?{url.query}" if url.query else "")
+        base_path = parsed.path.rstrip("/")
+        target = f"{base_path}{path}"
         headers = {**kwargs.pop("headers", {})}
         data = None
         payload = kwargs.pop("json", None)
@@ -247,7 +253,7 @@ class AgentClient:
         if payload is not None:
             data = json.dumps(payload).encode()
             headers["Content-Type"] = "application/json"
-        conn = _AgentHTTPSConnection(url.hostname, url.port or 443,
+        conn = _AgentHTTPSConnection(parsed.host, parsed.port or 443,
                                      context=self._tls_context,
                                      timeout=self.timeout,
                                      agent_id=self.agent.id,

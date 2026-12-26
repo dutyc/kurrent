@@ -18,11 +18,9 @@ services:
       dockerfile: Dockerfile
     image: storager-agent
     container_name: storager-agent
+    # host 网络：直接监听宿主 4840（按节点声明可达地址族绑定），无端口映射
+    network_mode: host
     restart: unless-stopped
-    ports:
-      - "4840:8080"                    # 控制面 HTTPS（mTLS），给 Controller
-    extra_hosts:
-      - "host.docker.internal:host-gateway"   # 控制面 nginx（宿主 443）的固定拓扑地址
     volumes:
       - /etc/localtime:/etc/localtime:ro
       # nvmet-host 管理面 UDS（共享卷）：无 TCP 监听，仅本机两组件可访问
@@ -64,10 +62,6 @@ services:
       timeout: 8s
       retries: 3
       start_period: 30s
-    # host 网络下无 Docker 注入的 host.docker.internal 解析：显式指到宿主 loopback，
-    # 使同一份 kurrent.yaml 的 spec.controlPlane.url 对两组件语义一致（nginx 443 在宿主）
-    extra_hosts:
-      - "host.docker.internal:127.0.0.1"
     # Ubuntu docker-default AppArmor profile 会拒绝 configfs 写入（Permission denied），
     # 本容器需写 /sys/kernel/config 管理 nvmet，故豁免 AppArmor；
     # 生产环境建议改用自定义 profile 仅放行 configfs（见 nvmet-host/README.md）。

@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from . import disks, security
 from .backends import backend
@@ -66,11 +66,21 @@ class NvmeofPortSpec(BaseModel):
     model_config = ConfigDict(extra="forbid")
     port_id: str
     trsvcid: str
-    traddr: str = "0.0.0.0"
+    traddr: str | None = None
     adrfam: str = "ipv4"
     trtype: str = "tcp"
     tsas: str = "tls1.3"
     deleted: bool = False
+
+    @model_validator(mode="after")
+    def _derive_traddr(self) -> "NvmeofPortSpec":
+        if not (self.traddr or "").strip():
+            fam = self.adrfam.strip().lower() if isinstance(self.adrfam, str) else ""
+            if fam == "ipv4":
+                self.traddr = "0.0.0.0"
+            elif fam == "ipv6":
+                self.traddr = "::"
+        return self
 
 
 class NvmeofVolumeSpec(BaseModel):
