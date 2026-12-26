@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 # P1/P2/P3 部署形态验收：在真实容器上验证 I1/I2/I9/I11、主体类隔离、会话吊销、
 # token scope、CRL 落盘与审计字段。前置：docker compose up -d 已运行；宿主机有 curl/python3/ss。
+#
+# 管理地址（默认取 admin.conf 的 server，否则 127.0.0.1）：
+#   KURRENT_MANAGEMENT_ADDR=192.168.80.2 bash tests/deploy/probe_edge.sh
+#   KURRENT_MANAGEMENT_ADDR='[fd00:80::2]' bash tests/deploy/probe_edge.sh
+#   KURRENT_MANAGEMENT_ADDR='[::1]' bash tests/deploy/probe_edge.sh
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -13,7 +18,74 @@ else
 fi
 CERT="$ADMIN_STATE/pki/users/admin/client.crt"
 KEY="$ADMIN_STATE/pki/users/admin/client.key"
-BASE="https://127.0.0.1"
+
+# 管理地址：显式环境变量优先；否则从 admin.conf 的 server 字段取主机与端口；最后回退 127.0.0.1。
+MANAGEMENT_RAW="${KURRENT_MANAGEMENT_ADDR:-}"
+if [ -z "$MANAGEMENT_RAW" ] && [ -f "$ADMIN_STATE/admin.conf" ]; then
+    ADMIN_SERVER=$(sed -n 's/^server:[[:space:]]*//p' "$ADMIN_STATE/admin.conf" | head -n 1)
+    if [ -n "$ADMIN_SERVER" ]; then
+        MANAGEMENT_RAW=$(python3 -c '
+import sys
+from urllib.parse import urlsplit
+u = urlsplit(sys.argv[1])
+h = u.hostname or ""
+if h:
+    host = f"[{h}]" if ":" in h else h
+    print(host + (f":{u.port}" if u.port else ""))
+' "$ADMIN_SERVER" 2>/dev/null)
+    fi
+fi
+MANAGEMENT_RAW="${MANAGEMENT_RAW:-127.0.0.1}"
+is_ipv6_literal() {
+    python3 -c '
+import ipaddress, sys
+try:
+    addr = ipaddress.ip_address(sys.argv[1])
+except ValueError:
+    sys.exit(1)
+sys.exit(0 if addr.version == 6 else 1)
+' "$1" 2>/dev/null
+}
+MGMT_HOST=""
+MGMT_PORT=""
+if [[ "$MANAGEMENT_RAW" =~ ^\[([^][:space:]]+)\](:([0-9]+))?$ ]]; then
+    if ! is_ipv6_literal "${BASH_REMATCH[1]}"; then
+        printf 'probe_edge: invalid management address: %s\n' "$MANAGEMENT_RAW" >&2
+        exit 2
+    fi
+    MGMT_HOST="[${BASH_REMATCH[1]}]"
+    MGMT_PORT="${BASH_REMATCH[3]:-}"
+elif [[ "$MANAGEMENT_RAW" =~ ^([A-Za-z0-9._-]+):([0-9]+)$ ]]; then
+    MGMT_HOST="${BASH_REMATCH[1]}"
+    MGMT_PORT="${BASH_REMATCH[2]}"
+elif [[ "$MANAGEMENT_RAW" == *:* ]]; then
+    # 未加方括号的 IPv6 字面量（无端口）→ 校验后补方括号
+    if ! is_ipv6_literal "$MANAGEMENT_RAW"; then
+        printf 'probe_edge: invalid management address: %s\n' "$MANAGEMENT_RAW" >&2
+        exit 2
+    fi
+    MGMT_HOST="[$MANAGEMENT_RAW]"
+else
+    MGMT_HOST="$MANAGEMENT_RAW"
+fi
+MGMT_ADDR="${MGMT_HOST#[}"
+MGMT_ADDR="${MGMT_ADDR%]}"
+if [ -z "$MGMT_ADDR" ] || [[ ! "$MGMT_ADDR" =~ ^[A-Za-z0-9._:-]+$ ]]; then
+    printf 'probe_edge: invalid management address: %s\n' "$MANAGEMENT_RAW" >&2
+    exit 2
+fi
+if [ -n "$MGMT_PORT" ] && { [[ ! "$MGMT_PORT" =~ ^[0-9]+$ ]] || [ "$MGMT_PORT" -lt 1 ] || [ "$MGMT_PORT" -gt 65535 ]; }; then
+    printf 'probe_edge: invalid management port: %s\n' "$MGMT_PORT" >&2
+    exit 2
+fi
+MGMT_AUTHORITY="${MGMT_HOST}${MGMT_PORT:+:${MGMT_PORT}}"
+MGMT_HTTP="http://${MGMT_HOST}"
+BASE="https://${MGMT_AUTHORITY}"
+# PROBE_ECHO_BASE=1 只打印解析后的管理入口并退出（地址解析的回归检查用）。
+if [ "${PROBE_ECHO_BASE:-0}" = "1" ]; then
+    printf '%s\n' "$BASE"
+    exit 0
+fi
 FAILED=0
 
 pass() { printf 'PASS  %s\n' "$*"; }
@@ -30,16 +102,33 @@ if docker exec kurrent-control-plane test -S /run/kurrent/cp.sock; then
 else
     fail "control-plane unix socket missing"
 fi
-check_code 000 "host 127.0.0.1:4839 unreachable" "$(code http://127.0.0.1:4839/healthz)"
-if docker exec kurrent-dnsmasq wget -q -T 2 -O- http://127.0.0.1:4839/healthz >/dev/null 2>&1; then
-    fail "dnsmasq container can still reach 127.0.0.1:4839"
+check_code 000 "host ${MGMT_HOST}:4839 unreachable" "$(code "${MGMT_HTTP}:4839/healthz")"
+DNSMASQ_RUNNING=$(docker inspect --format '{{.State.Running}}' kurrent-dnsmasq 2>/dev/null || true)
+if [ "$DNSMASQ_RUNNING" != "true" ]; then
+    fail "dnsmasq container is not running; cannot verify ${MGMT_HOST}:4839 unreachable"
+elif ! docker exec kurrent-dnsmasq sh -c 'command -v wget >/dev/null 2>&1'; then
+    fail "dnsmasq container has no wget; cannot verify ${MGMT_HOST}:4839 unreachable"
 else
-    pass "dnsmasq container cannot reach 127.0.0.1:4839"
-fi
-if docker exec kurrent-webui wget -q -T 2 -O- http://kurrent-control-plane:8080/healthz >/dev/null 2>&1; then
-    fail "container on the same network can still reach control-plane:8080"
-else
-    pass "container on the same network cannot reach control-plane:8080"
+    DNSMASQ_WGET_ERR=$(docker exec kurrent-dnsmasq wget -q -T 2 -O- "${MGMT_HTTP}:4839/healthz" 2>&1 >/dev/null)
+    DNSMASQ_WGET_RC=$?
+    case "$DNSMASQ_WGET_RC" in
+        0)
+            fail "dnsmasq container can still reach ${MGMT_HOST}:4839"
+            ;;
+        125|126|127)
+            fail "cannot verify ${MGMT_HOST}:4839 unreachable (docker exec failed with exit ${DNSMASQ_WGET_RC})"
+            ;;
+        *)
+            case "$DNSMASQ_WGET_ERR" in
+                *"Connection refused"*|*"can't connect to remote host"*|*"Network is unreachable"*|*"No route to host"*|*"Connection timed out"*)
+                    pass "dnsmasq container cannot reach ${MGMT_HOST}:4839 (wget exit ${DNSMASQ_WGET_RC})"
+                    ;;
+                *)
+                    fail "cannot verify ${MGMT_HOST}:4839 unreachable (wget exit ${DNSMASQ_WGET_RC}: ${DNSMASQ_WGET_ERR})"
+                    ;;
+            esac
+            ;;
+    esac
 fi
 
 # ── I11：PEP 不持有 CA 私钥 ──
@@ -360,7 +449,7 @@ else
 fi
 if ! BOOT_VARS=$(curl -sk --max-time 5 "$BASE/boot-vars?hostname=worker-01&format=json"); then
     fail "could not fetch an unsigned /boot-vars response"
-elif grep -q 'nbft_secret\|nbft_tls_psk' <<< "$BOOT_VARS"; then
+elif grep -q 'nvmeof_secret\|nvmeof_tls_psk' <<< "$BOOT_VARS"; then
     fail "an unsigned /boot-vars response contains data-plane credentials"
 else
     pass "an unsigned /boot-vars response has no data-plane credentials"

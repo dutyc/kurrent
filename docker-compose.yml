@@ -40,9 +40,10 @@ services:
       dockerfile: Dockerfile
     image: kurrent-control-plane
     container_name: kurrent-control-plane
+    network_mode: host
     restart: unless-stopped
     # 管理面不发布 TCP 端口：nginx 经共享卷中的 unix socket 访问（见 volumes）。
-    # 宿主 4839 已移除，健康检查在容器内经同一 socket 完成。
+    # host 网络下控制面也不监听 TCP，健康检查在容器内经同一 socket 完成。
     environment:
       # 容器时区（日志时间戳）
       - TZ=Asia/Shanghai
@@ -52,8 +53,6 @@ services:
       - KURRENT_BOOT_HTTPS_PORT=${KURRENT_BOOT_HTTPS_PORT:-4443}
       # CA 私钥加密主密钥（容器内固定只读路径，源由 KURRENT_CA_MASTER_KEY_FILE 提供）
       - KURRENT_CP_CA_MASTER_KEY_FILE=/run/secrets/ca-master.key
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     volumes:
       # 管理面唯一通道：控制面监听 cp.sock，nginx 是唯一挂载该卷的对端。
       # reload 哨兵（nginx.reload/nginx.ack）也走该卷：控制面不持任何容器运行时权限。
@@ -79,19 +78,14 @@ services:
       start_period: 10s
 
   # ── Web 管理界面（nginx）──
-  # 静态资源由 webui/app 构建产物挂载
+  # 静态资源由 webui/app 构建产物挂载；host 网络直接监听宿主 80 与管理/引导端口。
+  # 具体 listen 指令由控制面按声明地址族写入 /etc/nginx/pki/listen-*.conf 片段。
   kurrent-nginx:
     build:
       context: ./webui/deploy
       dockerfile: Dockerfile
     container_name: kurrent-webui
-    ports:
-      # 宿主 HTTPS 入口端口可配（默认 443）：改这里时需同步 tftp/boot.ipxe 与 tftp/boot.ipxe.cfg 的 set https-port
-      # HTTP（80）仅作 301 升级到 443（不承载任何内容/凭据）；WebUI 不再单独映射端口
-      - "80:80"
-      - "${KURRENT_HTTPS_PORT:-443}:443"
-      # Secure Boot 引导入口（独立 boot CA）：容器内固定 4443，宿主端口可配
-      - "${KURRENT_BOOT_HTTPS_PORT:-4443}:4443"
+    network_mode: host
     volumes:
       - /etc/localtime:/etc/localtime:ro
       # ── Web UI 静态文件 (cd app && npm run build) ──
@@ -105,8 +99,6 @@ services:
       - kurrent-run:/run/kurrent
       # ── iPXE 菜单/覆盖脚本 HTTPS 同源 (与 dnsmasq TFTP 同一目录) ──
       - ./tftp:/tftp:ro
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     restart: unless-stopped
 
 volumes:

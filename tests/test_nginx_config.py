@@ -11,8 +11,12 @@ ROOT = Path(__file__).resolve().parents[1]
 CONF = ROOT / "webui" / "deploy" / "nginx" / "nginx.conf"
 SNIPPETS = ROOT / "webui" / "deploy" / "nginx" / "snippets"
 COMPOSE = ROOT / "docker-compose.yml"
+STORAGE_COMPOSE = ROOT / "storager" / "nvmeof" / "docker-compose.yml"
 DOCKERFILE = ROOT / "control_plane" / "Dockerfile"
 NGINX_DOCKERFILE = ROOT / "webui" / "deploy" / "Dockerfile"
+LISTEN_HTTP = "/etc/nginx/pki/listen-http.conf"
+LISTEN_HTTPS = "/etc/nginx/pki/listen-https.conf"
+LISTEN_BOOT = "/etc/nginx/pki/listen-boot.conf"
 
 
 def _location_blocks(text: str) -> dict[str, str]:
@@ -48,20 +52,23 @@ def _server_blocks(text: str) -> list[str]:
     return blocks
 
 
-def _server_block(text: str, listen: str) -> str:
+def _server_block_with_include(text: str, include: str) -> str:
     for block in _server_blocks(text):
-        if re.search(rf"^\s*listen\s+{re.escape(listen)}\b", block, re.M):
+        if re.search(rf"^\s*include\s+{re.escape(include)};", block, re.M):
             return block
-    raise AssertionError(f"server block listening on {listen} not found")
+    raise AssertionError(f"server block including {include} not found")
 
 
 def _service_block(compose: str, name: str) -> str:
-    start = compose.index(f"  {name}:")
-    try:
-        end = compose.index("\n  kurrent-", start + 1)
-    except ValueError:
-        end = compose.index("\nvolumes:", start)
-    return compose[start:end]
+    services = compose[compose.index("services:") + len("services:"):]
+    volumes = re.search(r"^volumes:\s*$", services, re.M)
+    if volumes:
+        services = services[:volumes.start()]
+    match = re.search(rf"^  {re.escape(name)}:\s*$", services, re.M)
+    assert match, f"service {name} not found"
+    rest = services[match.end():]
+    nxt = re.search(r"^  [A-Za-z0-9_.-]+:\s*$", rest, re.M)
+    return services[match.start():match.end() + (nxt.start() if nxt else len(rest))]
 
 
 def test_management_plane_is_unix_socket_only():
@@ -71,9 +78,14 @@ def test_management_plane_is_unix_socket_only():
 
     compose = COMPOSE.read_text(encoding="utf-8")
     control = _service_block(compose, "kurrent-control-plane")
+    assert "network_mode: host" in control
     assert "ports:" not in control
+    assert "extra_hosts" not in control
     assert "127.0.0.1:4839" not in compose
     assert compose.count("kurrent-run:/run/kurrent") == 2
+    assert "KURRENT_HTTPS_PORT=${KURRENT_HTTPS_PORT:-443}" in control
+    assert "KURRENT_BOOT_HTTPS_PORT=${KURRENT_BOOT_HTTPS_PORT:-4443}" in control
+    assert "healthcheck:" in control
 
     dockerfile = DOCKERFILE.read_text(encoding="utf-8")
     assert "--uds /run/kurrent/cp.sock" in dockerfile
@@ -92,7 +104,7 @@ def test_identity_headers_default_to_none_and_opt_in():
     blocks = _location_blocks(text)
     proxying = {path: body for path, body in blocks.items() if "proxy_pass" in body}
     assert set(proxying) == {
-        "/healthz", "/boot/phase", "/boot-vars", "/devices/report",
+        "/healthz", "/boot/phase", "/boot/ipxe", "/boot-vars", "/devices/report",
         "/devices/enroll-report", "/devices/challenge",
         "/api/cp/", "/api/cp/enroll/renew", "/api/cp/enroll/crl",
     }
@@ -173,13 +185,13 @@ def test_public_nodes_crl_is_unauthenticated_and_read_only():
 def test_spa_csp_header_is_scoped_to_browser_entry():
     """CSP 只加在 443 SPA 入口：4443 是 iPXE 文本端点，API/CRL 为 JSON/CRL 且自带 add_header。"""
     text = CONF.read_text(encoding="utf-8")
-    spa = _server_block(text, "443")
+    spa = _server_block_with_include(text, LISTEN_HTTPS)
     assert "add_header Content-Security-Policy" in spa
     assert "default-src 'self'" in spa
     assert "script-src 'self'" in spa
     assert "style-src 'self' 'unsafe-inline'" in spa
     assert "frame-ancestors 'self'" in spa
-    assert "Content-Security-Policy" not in _server_block(text, "4443")
+    assert "Content-Security-Policy" not in _server_block_with_include(text, LISTEN_BOOT)
     blocks = _location_blocks(text)
     for path in ("/api/cp/", "/crl/nodes.crl"):
         assert "Content-Security-Policy" not in blocks[path]
@@ -231,15 +243,27 @@ def test_boot_routes_are_exact_and_never_inject_identity():
     assert "location ~ ^/(devices/|boot-vars)" not in text
     assert "location ^~ /devices/ {" in text
 
-    for path in ("/boot/phase", "/boot-vars", "/devices/report",
+    for path in ("/boot/phase", "/boot/ipxe", "/boot-vars", "/devices/report",
                  "/devices/enroll-report", "/devices/challenge"):
         assert f"location = {path} {{" in text
+    # 除精确端点外不暴露其他 /boot/ 路径
+    assert not re.search(r"location\s+(?:\^~|~)\s+/boot/", text)
+    block = _location_blocks(text)["/boot/ipxe"]
+    assert "proxy-identity-none.conf" in block
+    assert "proxy_pass http://control_plane;" in block
+    assert "proxy_set_header Host $host;" in block
+    assert 'add_header Cache-Control "no-store" always;' in block
+    for header in ("X-Content-Type-Options nosniff", "X-Frame-Options SAMEORIGIN",
+                   "Referrer-Policy no-referrer"):
+        assert f"add_header {header} always;" in block
+    assert "proxy_read_timeout 5s;" in block
+    assert "proxy_connect_timeout 2s;" in block
 
 
 def test_secureboot_listener_is_isolated():
     """4443 只服务 Secure Boot 引导：boot CA 证书与五个引导端点；不暴露静态资产。"""
     text = CONF.read_text(encoding="utf-8")
-    block = _server_block(text, "4443")
+    block = _server_block_with_include(text, LISTEN_BOOT)
     assert "ssl_certificate     /etc/nginx/certs/boot-server.crt;" in block
     assert "ssl_certificate_key /etc/nginx/certs/boot-server.key;" in block
     assert "ssl_verify_client" not in block
@@ -251,6 +275,7 @@ def test_secureboot_listener_is_isolated():
     proxying = {path: body for path, body in locations.items() if "proxy_pass" in body}
     assert set(proxying) == {"/boot/phase", "/boot-vars", "/devices/report",
                              "/devices/enroll-report", "/devices/challenge"}
+    assert "/boot/ipxe" not in locations
     for path, body in proxying.items():
         assert "proxy-identity-none.conf" in body, path
     assert 'return 404;' in locations["/"]
@@ -260,13 +285,31 @@ def test_secureboot_listener_is_isolated():
     assert "alias /tftp/;" not in block
 
 
-def test_secureboot_compose_port_and_cert_wait():
+def test_secureboot_compose_host_network_and_cert_wait():
     compose = COMPOSE.read_text(encoding="utf-8")
-    assert '"${KURRENT_BOOT_HTTPS_PORT:-4443}:4443"' in compose
     assert "KURRENT_BOOT_HTTPS_PORT=${KURRENT_BOOT_HTTPS_PORT:-4443}" in compose
+    assert "host.docker.internal" not in compose
+    nginx = _service_block(compose, "kurrent-nginx")
+    assert "network_mode: host" in nginx
+    assert "ports:" not in nginx
+    assert "extra_hosts" not in nginx
+    dnsmasq = _service_block(compose, "kurrent-dnsmasq")
+    assert "network_mode: host" in dnsmasq
 
     dockerfile = NGINX_DOCKERFILE.read_text(encoding="utf-8")
     assert "/etc/nginx/certs/boot-server.crt" in dockerfile
+
+
+def test_storage_compose_uses_host_network_without_port_mapping():
+    compose = STORAGE_COMPOSE.read_text(encoding="utf-8")
+    for name in ("storager-agent", "nvmet-host"):
+        block = _service_block(compose, name)
+        assert "network_mode: host" in block, name
+        assert "ports:" not in block, name
+        assert "extra_hosts" not in block, name
+    assert "host.docker.internal" not in compose
+    assert "127.0.0.1" not in compose
+    assert "kurrent-nvmet-run:/run/kurrent/nvmet" in compose
 
 
 def test_edge_hardening_headers_and_tls():
@@ -323,7 +366,7 @@ def test_management_proxy_preserves_external_host_port_for_origin_check():
 def test_http_redirect_uses_rendered_san_and_port_snippet():
     """80 端口重定向不硬编码 443、不反射任意 Host：规则来自控制面渲染片段。"""
     text = CONF.read_text(encoding="utf-8")
-    server80 = _server_block(text, "80")
+    server80 = _server_block_with_include(text, LISTEN_HTTP)
     assert "include /etc/nginx/pki/http-redirect.conf;" in server80
     assert "return 301 https://$host$request_uri;" not in server80
     dockerfile = NGINX_DOCKERFILE.read_text(encoding="utf-8")
@@ -333,12 +376,28 @@ def test_http_redirect_uses_rendered_san_and_port_snippet():
     assert "http-redirect.conf" in watcher
 
 
-def test_management_listeners_accept_ipv6_and_ipv4():
-    """80/443 同时监听 IPv4 与 IPv6：管理面 IPv6 访问不依赖宿主代理的双栈行为。"""
+def test_nginx_listeners_come_from_generated_snippets():
+    """listen 指令全部来自控制面渲染片段，server 块不硬编码端口/地址族。"""
     text = CONF.read_text(encoding="utf-8")
-    server80 = _server_block(text, "80")
-    assert re.search(r"^\s*listen\s+80;", server80, re.M)
-    assert re.search(r"^\s*listen\s+\[::\]:80;", server80, re.M)
-    spa = _server_block(text, "443")
-    assert re.search(r"^\s*listen\s+443\s+ssl;", spa, re.M)
-    assert re.search(r"^\s*listen\s+\[::\]:443\s+ssl;", spa, re.M)
+    assert not re.search(r"^\s*listen\b", text, re.M)
+    for include in (LISTEN_HTTP, LISTEN_HTTPS, LISTEN_BOOT):
+        assert text.count(f"include {include};") == 1
+    server80 = _server_block_with_include(text, LISTEN_HTTP)
+    assert "include /etc/nginx/pki/http-redirect.conf;" in server80
+    spa = _server_block_with_include(text, LISTEN_HTTPS)
+    assert "ssl_certificate     /etc/nginx/certs/server.crt;" in spa
+    boot = _server_block_with_include(text, LISTEN_BOOT)
+    assert "ssl_certificate     /etc/nginx/certs/boot-server.crt;" in boot
+
+
+def test_nginx_waits_for_listen_snippets_and_reloads_on_change():
+    """启动前等待三个 listen 片段就绪；片段变化触发容器内 watcher reload。"""
+    dockerfile = NGINX_DOCKERFILE.read_text(encoding="utf-8")
+    wait_cmd = next(line for line in dockerfile.splitlines() if line.startswith("CMD "))
+    for snippet in (LISTEN_HTTP, LISTEN_HTTPS, LISTEN_BOOT):
+        assert f"[ ! -f {snippet} ]" in wait_cmd
+    watcher = (ROOT / "webui" / "deploy" / "nginx" / "kurrent-watch.sh").read_text(
+        encoding="utf-8")
+    for snippet in (LISTEN_HTTP, LISTEN_HTTPS, LISTEN_BOOT):
+        assert snippet in watcher
+    assert "nginx -t" in watcher and "nginx -s reload" in watcher
