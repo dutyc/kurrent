@@ -44,7 +44,7 @@ curl -s "$BASE_URL/agents?live=false" \
 [
   {
     "id": "a1b2c3d4e5f6",
-    "base_url": "http://10.0.0.11:4840",
+    "base_url": "https://10.0.0.11:4840",
     "role": {
       "disk": true,
       "cd": false
@@ -89,8 +89,8 @@ Registers a new Agent: writes to the `agents` table in `state/kurrent.db` and ta
 | Field | Required | Description |
 |---|---:|---|
 | `id` | Yes | Machine identity: 12 lowercase hex characters; put descriptive names in `remark`. |
-| `base_url` | Yes | Agent Control Plane API address. Must start with `http://` or `https://`. Trailing `/` is removed automatically. |
-| `storager_ip` | No | Data-plane address (IPv4/IPv6 literal or hostname, without a zone id or IPv4-mapped IPv6 address); its address family selects whether the node's protected data-plane port binds `0.0.0.0` or `::`. Falls back to the hostname of `base_url` if omitted (usable for iSCSI backends; nvmet boot requires a literal IP). |
+| `base_url` | Yes | Agent Control Plane API address; an absolute http(s) URL without userinfo, query or fragment, with IPv6 hosts bracketed and any trailing `/` removed. The Agent serves HTTPS (mTLS), so probing and calls require `https://`. |
+| `storager_ip` | No | Data-plane address (IPv4/IPv6 literal or hostname; literals cannot have a zone id, be IPv4-mapped IPv6, or be loopback, unspecified, link-local or multicast); a literal's address family selects whether the node's protected data-plane port binds `0.0.0.0` or `::`. Falls back to the hostname of `base_url` if omitted (usable for iSCSI backends; nvmet boot requires a literal IP). |
 | `role` | No | Roles: `disk` = can create system disks (storage node), `cd` = can mount ISOs (optical drive node). Default `{disk: false, cd: false}`. |
 | `tags` | No | Free-form tag array (e.g., `storage` / `rack-a3`), for **human annotation / display only**. It does not participate in `/boot-vars` separator derivation (the backend type is resolved by `/boot-vars` querying the Agent’s `/capabilities` in real time, see [Boot chain](./boot.md)). |
 | `enabled` | No | Whether the Agent is enabled. `false` = **drain**: no new disks accepted (always 409), existing disks keep serving and booted devices are unaffected. Default `true`. |
@@ -104,7 +104,7 @@ curl -s -X POST "$BASE_URL/agents" \
   -H "Content-Type: application/json" \
   -d '{
     "id": "c3d4e5f60123",
-    "base_url": "http://host.docker.internal:4840",
+    "base_url": "https://192.168.1.20:4840",
     "storager_ip": "192.168.1.6",
     "role": {"disk": true, "cd": false},
     "tags": ["storage"],
@@ -118,7 +118,7 @@ curl -s -X POST "$BASE_URL/agents" \
 ```json
 {
   "id": "c3d4e5f60123",
-  "base_url": "http://host.docker.internal:4840",
+  "base_url": "https://192.168.1.20:4840",
   "storager_ip": "192.168.1.6",
   "role": {"disk": true, "cd": false},
   "enabled": true,
@@ -131,7 +131,7 @@ curl -s -X POST "$BASE_URL/agents" \
 
 | Status Code | Scenario |
 |---|---|
-| `400` | Invalid `id` format / `base_url` does not start with http(s) |
+| `400` | Invalid `id` format / `base_url` is not a valid absolute http(s) URL / invalid `storager_ip` |
 | `409` | Agent `id` already exists |
 
 ---
@@ -153,7 +153,7 @@ Probes an Agent and auto-derives registration parameters (**read-only preview, n
 
 | Field | Required | Description |
 |---|---:|---|
-| `base_url` | Yes | Agent Control Plane API address. Must start with `http://` or `https://`. |
+| `base_url` | Yes | Agent Control Plane API address; an absolute http(s) URL without userinfo, query or fragment, with IPv6 hosts bracketed. The Agent serves HTTPS (mTLS), so probing requires `https://`. |
 | `agent_id` | No | When set, pins the peer serving certificate CN to `agent-<id>`; without it the peer must still present an `agent-<12 lowercase hex>` certificate. |
 
 ### curl
@@ -162,17 +162,17 @@ Probes an Agent and auto-derives registration parameters (**read-only preview, n
 curl -s -X POST "$BASE_URL/agents/probe" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"base_url": "http://host.docker.internal:4840"}'
+  -d '{"base_url": "https://192.168.1.20:4840"}'
 ```
 
 ### Success Response
 
 ```json
 {
-  "base_url": "http://host.docker.internal:4840",
+  "base_url": "https://192.168.1.20:4840",
   "role": {"disk": true, "cd": false},
   "tags": ["storage"],
-  "storager_ip": "host.docker.internal",
+  "storager_ip": "192.168.1.20",
   "enabled": true,
   "backend": "nvmet",
   "fs_type": "btrfs",
@@ -187,7 +187,7 @@ curl -s -X POST "$BASE_URL/agents/probe" \
 
 | Status Code | Scenario |
 |---|---|
-| `400` | `base_url` does not start with http(s) |
+| `400` | `base_url` is not a valid absolute http(s) URL |
 | `502` | Agent unreachable (`/healthz` failed) or `/capabilities` call failed (e.g., mTLS client certificate not issued by the Control Plane CA) |
 
 ---
@@ -204,8 +204,8 @@ Use cases: disable/enable a node (drain), data-plane address migration, remark a
 
 | Field | Required | Description |
 |---|---:|---|
-| `base_url` | Yes | Agent Control Plane API address. Must start with `http://` or `https://`. Trailing `/` is removed automatically. |
-| `storager_ip` | No | Data-plane address (IPv4/IPv6 literal or hostname, without a zone id or IPv4-mapped IPv6 address); its address family selects whether the protected data-plane port binds `0.0.0.0` or `::`. Falls back to the hostname of `base_url` if omitted (usable for iSCSI backends; nvmet boot requires a literal IP). |
+| `base_url` | Yes | Agent Control Plane API address; an absolute http(s) URL without userinfo, query or fragment, with IPv6 hosts bracketed and any trailing `/` removed. The Agent serves HTTPS (mTLS), so probing and calls require `https://`. |
+| `storager_ip` | No | Data-plane address (IPv4/IPv6 literal or hostname; literals cannot have a zone id, be IPv4-mapped IPv6, or be loopback, unspecified, link-local or multicast); a literal's address family selects whether the protected data-plane port binds `0.0.0.0` or `::`. Falls back to the hostname of `base_url` if omitted (usable for iSCSI backends; nvmet boot requires a literal IP). |
 | `role` | No | Roles: `disk` = can create system disks, `cd` = can mount ISOs. Default `{disk: false, cd: false}`. |
 | `tags` | No | Free-form tag array (human annotations only). |
 | `enabled` | No | Whether the Agent is enabled. `false` = **drain**: no new disks accepted (always 409), existing disks keep serving and booted devices are unaffected. Default `true`. |
@@ -218,7 +218,7 @@ curl -s -X PUT "$BASE_URL/agents/c3d4e5f60123" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
-    "base_url": "http://host.docker.internal:4840",
+    "base_url": "https://192.168.1.20:4840",
     "storager_ip": "192.168.1.8",
     "role": {"disk": true, "cd": false},
     "tags": ["storage"],
@@ -232,7 +232,7 @@ curl -s -X PUT "$BASE_URL/agents/c3d4e5f60123" \
 ```json
 {
   "id": "c3d4e5f60123",
-  "base_url": "http://host.docker.internal:4840",
+  "base_url": "https://192.168.1.20:4840",
   "storager_ip": "192.168.1.8",
   "role": {"disk": true, "cd": false},
   "enabled": true,
@@ -245,7 +245,7 @@ curl -s -X PUT "$BASE_URL/agents/c3d4e5f60123" \
 
 | Status Code | Scenario |
 |---|---|
-| `400` | `base_url` does not start with http(s) |
+| `400` | `base_url` is not a valid absolute http(s) URL |
 | `404` | Agent `id` not found |
 | `404` | Agent not found |
 

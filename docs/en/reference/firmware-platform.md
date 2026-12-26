@@ -2,9 +2,33 @@
 
 The platform-side firmware reference includes the patch set, device information fields, NIC support matrix, target configuration and server-side errors. The interface between firmware and the platform (commands, NV, TOFU for unsigned debugging, challenge-attestation and boot variables) is covered in the [Firmware Contract](./firmware-contract.md); building and artifact selection are covered in [Build Signed Firmware](../tasks/build-firmware.md), deployment in [Deliver Signed Firmware](../tasks/deploy-firmware.md).
 
+## Capability Overview
+
+| Capability | Summary | Reference |
+| --- | --- | --- |
+| NVMe/TCP SAN boot | Built-in `nvmetcp` driver connects to the data plane with TLS 1.3 PSK and boots the system disk after DH-HMAC-CHAP authentication | [Boot Chain](../concepts/boot-chain.md), [Firmware Boot Flow](#firmware-boot-flow) |
+| Credential relay | Installs the NBCT credentials table; initramfs reads NBFT/NBCT and reconnects to rootfs with the same credentials | [Hand-over to the Kernel](../concepts/boot-chain/handover.md) |
+| NIC support | Native drivers, protocol-layer path and unsupported range | [NIC support](#nic-support) |
+| Distribution matrix | Master-image customization and full cold-boot acceptance for 8 distributions | [Distribution Matrix](./distributions.md) |
+| Secure Boot | Signed first hop, embedded boot CA and platform-key enrollment | [Build Signed Firmware](../tasks/build-firmware.md), [Deliver Signed Firmware](../tasks/deploy-firmware.md), [Provision Target Trust Stores](../tasks/enroll-platform-keys.md) |
+| No-console shell | `--no-console-shell` artifacts without shell or Ctrl-B, rebooting on failure | [Build Signed Firmware](../tasks/build-firmware.md#artifacts) |
+
+## Firmware Boot Flow
+
+The firmware-side sequence from first hop to hand-over follows below; control-plane admission, variable projection and trust boundaries are covered in the [Boot Chain](../concepts/boot-chain.md).
+
+1. **First hop and script entry**: UEFI loads the signed `snponly.efi` or `ipxe.efi` verified through `db`. The image embeds the boot scripts, boot CA and boot HTTPS port; `embed/auto.ipxe` initializes IPv6 and DHCPv4 concurrently with `ifconf --any`, chains `tftp://${next-server}/boot.ipxe` when `${next-server}` exists, and otherwise chains `${netX.dhcpv6/filename}` from DHCPv6 option 59 (the HTTPS URL of `/boot/ipxe`), obtaining the menu, variables and challenge endpoint anchored by the boot CA.
+2. **Identity and projection**: firmware takes the MAC from `${netX/mac}`, exports the TPM AK with `akgen`/`akpub`, and produces an attestation over PCR 0/2/4/7 with `quote`; after `/devices/challenge` and `/boot-vars` verify it, the control plane returns `disk-nqn`, `storager-uri-host`, `nvmeof-secret`, `nvmeof-tls-psk`, `nvmeof-tls-port` and related variables. Commands and variable fields are covered in the [Firmware Contract](./firmware-contract.md).
+3. **NVMe/TCP session**: `sanboot nvme://<storager-uri-host>:<trsvcid>/<disk_nqn>?...` is handled by the `nvmetcp` driver. An IPv6 URI host is bracketed and normalized to a bare address before opening connections and writing NBCT. When the URI port equals `tls_trsvcid`, the connection completes the TLS 1.3 PSK handshake first (PSK identity `NVMe0R01 <hostnqn> <subsysnqn>`) before entering the NVMe/TCP protocol phases; otherwise it is a plaintext connection for local test targets only, with no plaintext fallback on the production path.
+   - Admin connection: after the TCP/TLS connection is established, the driver sends ICReq/ICResp and uses Connect to establish the admin queue (qid 0); when the target requires authentication it runs DH-HMAC-CHAP (Negotiate → Challenge → Reply → Success1), then Property Set (`CC.EN=1`), Identify Controller and Identify Namespace in order.
+   - I/O connection: after Identify Namespace succeeds, it opens a second connection, repeats TCP/TLS and ICReq/ICResp, and uses Connect to establish the I/O queue (qid 1); the session then becomes ready for block I/O.
+4. **Exposure and hand-over**: `sanboot` exposes the target disk as an EFI Block I/O device to the on-disk GRUB and kernel; firmware installs the NBCT ACPI table with the target, port, subsystem NQN, host NQN, DHHC-1 key and TLS parameters. After kernel start, the initramfs `nvmeof-connect` reads NBFT/NBCT and reconnects to rootfs with `--tls` on the same port.
+
+To diagnose connection-phase issues, rebuild firmware with `DEBUG=nvmetcp:3` or `DEBUG=nvmetcp,nvmetcp_auth:3`; a successful session logs `sending Property Set (CC)`, `namespace 1: N blocks of 4096 bytes` and `I/O queue established`.
+
 ## Patch set
 
-Patches are applied in filename order; if any patch fails against the pinned baseline, the build fails. The current chain has eleven patches:
+Patches are applied in filename order; if any patch fails against the pinned baseline, the build fails. The current chain has fourteen patches:
 
 | No. | Name | Content |
 | --- | --- | --- |
@@ -19,8 +43,11 @@ Patches are applied in filename order; if any patch fails against the pinned bas
 | 0009 | `nvmetcp-nbct-acpi-table` | NBCT ACPI table and kernel credential handoff |
 | 0010 | `tls13-psk` | TLS 1.3 PSK client and record layer |
 | 0011 | `tpm-attestation` | TPM 2.0 AK creation and persistence, PCR quote, and the `akgen` / `akpub` / `quote` commands |
+| 0012 | `sbenroll` | Secure Boot platform-key enrollment command `sbenroll` (writes PK → KEK → db, idempotently, with the result in `sbenroll-result`) |
+| 0013 | `dhcpv6-bootfile-host` | Derives `bootfile-host` / `bootfile-uri-host` from DHCPv6 option 59 (accepts IPv4 or bracketed IPv6 literal hosts in an https URL) |
+| 0014 | `ifconf-any-family` | Concurrent family initialization via `ifconf --any`, cancelling the remaining configurators on the first success |
 
-Besides the patches, `embed/auto.ipxe` is a build-level EMBED asset compiled into the `direct-uefi` artifacts via `EMBED=`; it is not part of the patch sequence. Licensing differs across the set: the RTL8125/8126 adaptation is GPL-2.0 only and may not be redistributed under UBDL; the other patches follow their file-header terms. Read `patches/README` before redistribution.
+Besides the patches, `embed/auto.ipxe` is a build-level EMBED asset compiled via `EMBED=` into all `pxe-uefi` and `direct-uefi` artifacts; it is not part of the patch sequence. Licensing differs across the set: the RTL8125/8126 adaptation is GPL-2.0 only and may not be redistributed under UBDL; the other patches follow their file-header terms. Read `patches/README` before redistribution.
 
 ## Device information fields
 
@@ -33,7 +60,7 @@ Firmware collects four groups of settings and reports them over HTTP GET:
 | Memory | `mem-total`, `mem-type`, `mem-speed` | SMBIOS type 17 (patch 0004) |
 | NIC | `netX/mac`, `netX/chip`, `netX/busid`, `netX/bustype`, `netX/linktype` | netdev settings; `chip` enabled by patch 0004 |
 
-Numeric settings follow the iPXE convention and are expanded as hexadecimal; the server must accept both hexadecimal and decimal parsing. Strings may contain spaces and special characters, so confirm URL encoding before reporting. Environments without SMBIOS type 17 do not provide memory fields; under SNP boot `${netX/chip}` reports `snpnet`, and only native drivers report the chip model. See the [firmware contract](./firmware-contract.md#device-reporting) for field-level details.
+Numeric settings follow the iPXE convention and are expanded as hexadecimal; the server must accept both hexadecimal and decimal parsing. Strings may contain spaces and special characters, so confirm URL encoding before reporting. Environments without SMBIOS type 17 do not provide memory fields; under SNP boot `${netX/chip}` reports `snpnet`, and only native drivers report the chip model. See the [firmware contract](./firmware-contract.md#device-reporting) for field-level details. The boot script takes the device identity MAC from `${netX/mac}`, not the DHCPv4-only `${mac}`.
 
 ## NIC support
 
@@ -91,6 +118,18 @@ When a server NIC ships a UEFI SNP stack, no in-firmware driver is required; use
 | 2026-08-11 | Realtek RTL8125 | Custom firmware (0001) | Works |
 
 Selection order: prefer NICs covered by native drivers; for server NICs without a native driver but with a UEFI boot ROM, use the `snponly` artifact and assess the SNP iSCSI hang risk; validate RTL8126 on the target motherboard before production; do not use USB NICs or WiFi for diskless boot.
+
+## IPv6 first hop
+
+The first hop is dual-stack. IPv4 uses DHCPv4 `next-server` and TFTP; IPv6 uses RA/DHCPv6 addresses, TFTPv6 (UDP 69) first-stage firmware and DHCPv6 option 59:
+
+- dnsmasq uses DHCPv6 option 59 (`option6:bootfile-url`) to serve `tftp://[<controller-ip>]/snponly.efi` to UEFI PXE and `https://[<controller-ip>]:<port>/boot/ipxe` to the iPXE user class;
+- firmware `embed/auto.ipxe` initializes IPv6 and DHCPv4 concurrently with `ifconf --any` (bounded timeouts, cancelling the other family on the first success, and falling back to DHCPv4 only when IPv6 has an address but no boot information); it chains `tftp://${next-server}/boot.ipxe` when `${next-server}` exists, and chains `${netX.dhcpv6/filename}` from DHCPv6 option 59 when it is absent (IPv6-only);
+- the control plane `/boot/ipxe` presets `controller_ip`, `https-port` and `https-url` before chaining `boot.ipxe.cfg`, which derives defaults from IPv4 `next-server` and the default port only when variables are unset;
+- device identity uses `${netX/mac}`; on IPv6-only boots the hostname may be empty and `/boot-vars` identifies the device by MAC. There is no DUID model and no DHCPv6 static hostname or address binding;
+- the Secure Boot build discovers the controller address at runtime by default: build-time `CONTROLLER_IP` is an explicit override only; otherwise it uses DHCPv4 `next-server` and then the host in the DHCPv6 option 59 HTTPS URL. An IPv6 literal is bracketed in HTTPS URLs, and the certificate SAN must cover that address.
+
+IPv4 and IPv6 first-hop scripts, config rendering, the `/boot/ipxe` endpoint, and IPv6-only, dual-stack and Secure Boot dynamic IPv6 controller boots have been validated in local QEMU/OVMF; all eight distributions have completed full cold-boot acceptance against the real control plane (seven with Secure Boot + TPM and Arch Linux without Secure Boot), and IPv6 boot on the dual-stack deployment has been validated to a login prompt with TPM `proven` on the seven Secure Boot + TPM distributions. IPv6-only control-plane deployment without an IPv4 declaration, the Arch Linux IPv6 matrix and real hardware remain unverified.
 
 ## Target configuration
 
@@ -198,12 +237,12 @@ iseq ${ak-type} rsa2048 && set sigalg rsassa-pkcs1v15-sha256-2048 ||
 set attestation {"version":2,"ak":{"type":"${ak-type}","public":"${ak-public}"},"signature":{"alg":"${sigalg}","value":"${quote-sig}"},"quote":"${quote}","pcr":{"bank":"sha256","selection":[0,2,4,7]}}
 chain --autofree https://<control-plane>/boot-vars?mac=${q-mac:uristring}&hostname=${q-hostname:uristring}&nonce=${q-nonce:uristring}&attestation=${attestation:uristring} \
   || goto failed
-sanboot nvme://<traddr>:<trsvcid>/<nqn>?secret=${nbft-secret}
+sanboot nvme://<traddr>:<trsvcid>/<nqn>?secret=${nvmeof-secret}
 :failed
 shell
 ```
 
-When data-plane TLS is enabled, the control plane also issues `nbft-tls-psk` and `nbft-tls-port`; the script appends `&tls_psk=${nbft-tls-psk}&tls_trsvcid=${nbft-tls-port}` to the URI. If the port or key is missing, the script must enter the failure branch and must not fall back to the plaintext port. `/boot-vars` does not require a login session; credentials are injected only after the one-time nonce and a valid device quote (AK signature, `extraData` equal to the nonce, PCR matching the baseline). Unproven requests receive only non-credential variables.
+When data-plane TLS is enabled, the control plane also issues `nvmeof-tls-psk` and `nvmeof-tls-port`; the script appends `&tls_psk=${nvmeof-tls-psk}&tls_trsvcid=${nvmeof-tls-port}` to the URI. If the port or key is missing, the script must enter the failure branch and must not fall back to the plaintext port. `/boot-vars` does not require a login session; credentials are injected only after the one-time nonce and a valid device quote (AK signature, `extraData` equal to the nonce, PCR matching the baseline). Unproven requests receive only non-credential variables.
 
 When the `sanboot` URI port equals `tls_trsvcid`, firmware performs a TLS 1.3 PSK handshake for that connection:
 

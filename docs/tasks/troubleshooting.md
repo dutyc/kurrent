@@ -6,9 +6,9 @@
 
 - **浏览器或 CLI 无法登录**：管理面 443 / nginx / 控制面；`curl -k https://<控制面IP>/healthz`；nginx 日志。
 - **能登录但 Agent 非 `ok`**：控制面 → Agent 4840；`kurrent agents list`；节点 `spec.agent.advertiseUrl`。
-- **设备没有 DHCP 应答**：dnsmasq / PXE 网段；设备网段、`interface=`、防火墙 67/69。
-- **有 DHCP 但无 TFTP 下载**：TFTP 根 / 69；TFTP 根文件与权限。
-- **iPXE 卡在 4443 HTTPS**：boot CA / 4443 证书 / 端口；固件构建的 boot CA、叶证书 SAN 与端口。
+- **设备没有 DHCP/DHCPv6 应答**：dnsmasq / PXE 网段；设备网段、`interface=`、防火墙 67/UDP、547/UDP 与 ICMPv6 RA。
+- **有 DHCP/DHCPv6 但无 TFTP 下载**：TFTP 根 / 69（TFTPv4/TFTPv6）；TFTP 根文件、权限与 IPv6 路由。
+- **iPXE 卡在引导 HTTPS**：boot CA / TLS 证书 / 端口（签名固件默认 4443，未签名调试脚本 `KURRENT_HTTPS_PORT` 默认 443）；固件构建使用的 boot CA、叶证书 SAN（含 IPv6 地址）与端口。
 - **设备不入池**：部署注册窗口 / TPM AK / Secure Boot / 吊销；Devices 页窗口状态与证明列；设备上报。
 - **菜单为空或循环重启**：绑定 / 系统盘 / 默认盘；Worker 详情；`/boot-vars` 投影。
 - **菜单后数据面连接失败**：4421 / tlshd / 凭据；`kurrent host check --role storage`；凭据推送状态。
@@ -39,7 +39,7 @@ docker logs kurrent-nvmet-host
 
 | 检查 | 说明 |
 | --- | --- |
-| 控制面能否访问 `spec.agent.advertiseUrl` | 默认 `https://<节点IP>:4840`；检查防火墙与地址声明 |
+| 控制面能否访问 `spec.agent.advertiseUrl` | 默认 `https://<节点地址>:4840`（IPv6 地址使用方括号）；检查防火墙与地址声明 |
 | Agent 是否反复重启 | 常见原因是控制面 443 不可达，或 `bootstrap/agent.token` 缺失 |
 | 证书是否被吊销 | Agent 启动自检失败会阻止服务；用新 bootstrap token 重新 `join` |
 
@@ -61,6 +61,15 @@ kurrent join https://<控制面地址> --token <token> --agent-id <agent_id> --s
 4. 检查控制面审计与日志中是否有 `/devices/report` 记录。
 
 窗口关闭后未知设备的上报不入池、不写台账，只留拒绝审计。没有窗口外的注册通道。
+
+## IPv6 首跳
+
+- 确认 dnsmasq 已生成 RA 与 DHCPv6 池（`spec.networking.ipv6`），设备侧放通 UDP 547/546、UDP 69（TFTPv6）与 ICMPv6 RA。
+- 确认 DHCPv6 option 59 对 UEFI PXE 下发 `tftp://[<控制面地址>]/snponly.efi`（`boot_firmware=full` 设备下发 `ipxe.efi`）、对 iPXE 用户类下发 `https://[<控制面地址>]:<端口>/boot/ipxe`；IPv6-only 下未签名默认固件通过 `ifconf --any` 并发初始化 IPv6 与 DHCPv4（有界超时，任一成功即取消另一族），在 `${next-server}` 缺失时链 DHCPv6 option 59 下发的 `${netX.dhcpv6/filename}`，不再依赖 `${next-server}`。`/boot/ipxe` 在未声明 `spec.networking.ipv6` 时返回 404。
+- `/boot/ipxe` 与 `boot.ipxe.cfg` 复用预置的 `controller_ip`、`https-port`、`https-url`；证书 SAN 须覆盖设备访问的 IPv6 地址，URL 中 IPv6 使用方括号。
+- IPv6-only 下没有 DHCPv6 静态主机名/DUID 绑定，主机名为空属正常；设备身份取 `${netX/mac}`，`/boot-vars` 以 MAC 从设备台账识别。`dhcp-hosts.conf` 的 MAC→主机名映射只作用于 IPv4。
+- Secure Boot 固件默认在运行时发现控制面地址：显式 `CONTROLLER_IP` 优先，其次 DHCPv4 `next-server`，再次 DHCPv6 option 59 HTTPS URL 的主机地址；option 59 的端口与路径被忽略，连接使用内嵌 boot CA 与引导端口（默认 4443）。`/boot-assets` 的 `secureboot.status=ok` 与证书 SAN 覆盖相应地址同样适用。
+- IPv4 与 IPv6 首跳脚本、配置渲染、`/boot/ipxe` 端点，以及 IPv6-only、双栈与 Secure Boot 动态 IPv6 控制面已在本地 QEMU/OVMF 环境验证；8 个发行版均已通过真实控制面完成完整冷启动验收（7 个 Secure Boot + TPM，Arch Linux 为非 Secure Boot），双栈部署下的 IPv6 引导已在 7 个 Secure Boot + TPM 发行版验证到登录提示符与 TPM `proven`。不声明 IPv4 的 IPv6-only 控制面部署、Arch Linux 的 IPv6 部署矩阵与真机硬件尚未验证。
 
 ## 引导被拒绝
 
@@ -118,14 +127,14 @@ kurrent cert list
 | `sb_disabled` | 注册期上报 `sb=0`，Secure Boot 未开启 | 在固件设置中开启 Secure Boot，预置站点信任库后重新入池 |
 | `window_closed` | 未知 MAC 在窗口关闭或额度用尽时上报 | 按需开启部署注册窗口后重新上报 |
 | `ak_unregistered` | 设备尚无 AK 身份 | 在部署注册窗口内带 AK 上报完成认领 |
-| `missing_mac` | `/boot-vars` 未带 MAC，主机名也无法定位设备 | 引导脚本传 `mac=${net0/mac}` |
+| `missing_mac` | `/boot-vars` 未带 MAC，主机名也无法定位设备 | 引导脚本以 `${netX/mac}` 作为 `mac` 参数 |
 | `nonce_invalid` | nonce 缺失、已使用、过期或与 MAC 不符 | 重新请求 `/devices/challenge` 后重试，不要复用旧 nonce |
 | `quote_invalid` | quote 结构、extraData 或签名不符；v2 信封版本未知或与 v1 字段混用 | 确认固件 quote 对 PCR 0/2/4/7 做 SHA-256，且 extraData 原样等于 nonce |
 | `algorithm_unsupported` | v2 信封的 `signature.alg` 与实际 AK 类型不符 | 核对固件 `ak-type` 与信封 `signature.alg`（ECC → `ecdsa-sha256-p256`，RSA → `rsassa-pkcs1v15-sha256-2048`） |
 | `pcr_mismatch` | PCR 摘要与平台基线不一致（固件或启动配置变更） | 核对变更后在设备详情点击「批准新基线」，设备下次启动重新证明 |
 | `baseline_approved` | 基线刚被批准，等待下次证明 | 重启设备完成一次证明 |
 
-- **引导 HTTPS 被拒**：服务器证书无法链到固件内嵌的 boot CA；核对固件构建用的 `BOOT_CA_CERT` 与控制面 `state/pki/ca/boot/ca.crt`，以及 4443 叶证书 SAN 是否覆盖设备访问的地址。
+- **引导 HTTPS 被拒**：服务器证书无法链到固件内嵌的 boot CA；核对固件构建用的 `BOOT_CA_CERT` 与控制面 `state/pki/ca/boot/ca.crt`，以及 4443 叶证书 SAN 是否覆盖设备访问的 IPv4/IPv6 地址。
 - **访问第二个 HTTPS 主机被拒**：boot CA 为全局单锚；统一引导 HTTPS 入口与证书，其余流量走 TFTP/HTTP。
 - **TLS 握手失败**：服务端 TLS 高于 1.2 或套件不兼容；服务端限制到 TLS 1.2。
 - **`${quote}` / `${quote-sig}` 为空**：TPM 命令失败或设备没有 TPM；检查固件日志，无 TPM 设备不入池。

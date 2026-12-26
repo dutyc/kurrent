@@ -13,10 +13,12 @@ The system is split along one clean line: the **control plane** handles identity
 The brain. A containerized node running:
 
 - the **Control Plane HTTP service** (in-container unix socket `/run/kurrent/cp.sock`, reached by nginx only; no TCP listener) — device ledger & pool, device↔Worker binding, worker lifecycle, storage scheduling (system disk create / delete), boot-variable projection, audit log
-- **nginx** (`:443`, the only external entry) — WebUI SPA, management API (`/api/cp/`), boot-chain bare paths (`/devices/…`, `/boot-vars`) and iPXE menus (`/tftp/`); `:80` only redirects with 301
-- **dnsmasq** (host network) — DHCP / TFTP and boot-file distribution
+- **nginx** (host network; `:443` management entry, `:4443` boot HTTPS, `:80` redirect only) — WebUI SPA, management API (`/api/cp/`), boot-chain bare paths (`/devices/…`, `/boot-vars`) and iPXE menus (`/tftp/`); listener address families follow the `spec.networking` declaration
+- **dnsmasq** (host network) — DHCP/DHCPv6, RA, TFTP/TFTPv6 and boot-file distribution
 - the **Web UI** — one client of the REST API, not a separate system; it authenticates with a session cookie
 - the **CLI** (`kurrent`) — `config print` emits the declaration → `init` converges the control plane → `token create` issues bootstrap credentials → `join` brings a node in
+
+All runtime containers use host networking and listen directly on host ports.
 
 Control-plane ledgers, sessions, users and both audit streams are persisted in `control-plane/state/kurrent.db` (SQLite, WAL, 0600) under the state root outside the repository; key material and derived files stay on disk. The system state root is `/var/lib/kurrent` (root 0700) and the deployment record is `<state>/deployment.yaml`. The in-repository `control_plane/kurrent.yaml` is the source declaration; a system deployment installs it at `/etc/kurrent/kurrent.yaml` through `kurrent init --system` and mounts it read-only, and artifacts such as `dnsmasq.conf` are rendered from it at control-plane startup. State is decoupled from the repository, so moving or renaming the checkout does not change the deployment. Every capability is exposed as REST — the Web UI and the CLI are just clients of it.
 
@@ -24,7 +26,7 @@ Control-plane ledgers, sessions, users and both audit streams are persisted in `
 
 Block storage. Each node runs two components:
 
-- **API Agent** (`:4840`, mTLS) — disk-file lifecycle (master scan, reflink clone, delete) and the storage-scheduling client, driving the local backend over HTTP
+- **API Agent** (host network `:4840`, mTLS) — disk-file lifecycle (master scan, reflink clone, delete) and the storage-scheduling client, driving the local backend over HTTP
 - **nvmet-host** (shared-volume UDS, host-network host service, mTLS) — translates control-plane commands into kernel configfs operations (subsystem / namespace / port / `allowed_hosts` and `dhchap_key`) and injects TLS pre-shared keys into the kernel's global `.nvme` keyring; the data-plane port is **`4421` (TLS 1.3), shared by the firmware and kernel boot segments**
 
 The backend of choice is **nvmet**; the iSCSI backends (stgt / lio) keep their code but have no live boot path on the main branch (the historical implementation lives in the `iscsi-classic` branch). Backend differences are encapsulated inside the Agent: the control plane only ever speaks HTTP, and the data-plane address and Host NQN are delivered to devices through boot variables.
@@ -60,7 +62,7 @@ The binding relationship is authoritative on the **device side** (`bound_worker_
 4. **`/boot-vars` admission**: identity match (MAC resolved through the device ledger; hostname is a fallback when no MAC is supplied or the ledger has no hit) → **binding is authentication** (the request MAC must belong to the matched Worker's bound device) → TPM attestation (enforcement is on by default; no AK / invalid quote / replayed nonce / PCR mismatch are all rejected) → credentials injected only when the key store has an entry (**on nvmet nodes the key is issued automatically when a system disk is created**); only then are root-path, NQN and key projected
 5. A pooled-but-unbound device loops on `reboot` until bound
 6. **Data-plane connect**: root-path is `nvme://<storager>:4421/<disk NQN>?secret=…&tls_psk=…&tls_trsvcid=4421`, authenticated with **DH-HMAC-CHAP** and encrypted with **TLS 1.3**; the key follows the Worker and lives only for this boot session — it is never written to disk
-7. **Hand-off to the OS**: at sanboot the firmware installs the **NBCT** credentials table (a custom ACPI table, registered iBFT-style, one record per session: traddr / trsvcid / nqn / hostnqn / secret, plus the TLS PSK and TLS port when the control plane provisioned them); the initramfs `nbft-connect` consumes **NBFT** (network and subsystem discovery) and **NBCT** (credentials and hostnqn identity relay) to reconnect — with `--tls` on the TLS port, once a PSK is available — and mount the root filesystem
+7. **Hand-off to the OS**: at sanboot the firmware installs the **NBCT** credentials table (a custom ACPI table, registered iBFT-style, one record per session: traddr / trsvcid / nqn / hostnqn / secret, plus the TLS PSK and TLS port when the control plane provisioned them); the initramfs `nvmeof-connect` consumes **NBFT** (network and subsystem discovery) and **NBCT** (credentials and hostnqn identity relay) to reconnect — with `--tls` on the TLS port, once a PSK is available — and mount the root filesystem
 8. The system boots to a login prompt — **not a single byte of machine identity is written into the disk**
 
 > Status: NBCT is produced by the firmware (patch `0009`); **iPXE-side NBFT generation is still pending** — the verified end-to-end chain (QEMU + nvmet, six rings, authenticated) injects an NBFT table to emulate the "firmware pre-generated" stage.
@@ -98,6 +100,6 @@ records issuer evidence that reaches the app), an authentication-failure burst, 
 
 ## Protocol Evolution
 
-The data plane has moved from iSCSI to **NVMe-oF (NVMe over TCP)**: the firmware main branch carries the full patch set (`0001`–`0010`, including the nvmetcp driver, TOFU fingerprinting, the device-key commands, NBCT and the firmware-side TLS 1.3 PSK client), and cold boot has passed whole-machine acceptance on several distributions.
+The data plane has moved from iSCSI to **NVMe-oF (NVMe over TCP)**: the firmware main branch carries the full patch set (`0001`–`0014`, including the nvmetcp driver, TOFU fingerprinting, the device-key commands, NBCT, the firmware-side TLS 1.3 PSK client, `sbenroll`, DHCPv6 option 59 boot-host parsing and `ifconf --any` concurrent family initialization), and cold boot has passed whole-machine acceptance on several distributions.
 
 The semantics — stateless compute, disk-machine decoupling, one identity chain from MAC to boot — do not depend on the protocol: Storager backends are already abstracted behind the Agent, so swapping the transport does not touch the architecture. iSCSI has no live boot path on the main branch (its historical implementation is kept in the `iscsi-classic` branch); cold boot over NVMe/TCP TLS — the firmware segment (iPXE `sanboot` performing the TLS 1.3 PSK handshake itself) and the kernel segment (`nvme connect --tls`) — has passed end-to-end acceptance for both, and what remains is aligning the NBCT table with distribution/upstream ecosystems.

@@ -21,8 +21,8 @@
 | `storager-ip` | 持有该盘的存储节点裸地址（IPv4 或 IPv6） |
 | `data-plane-adrfam` / `storager-uri-host` | 数据面地址族，以及用于 `nvme://` URI 的主机表示（IPv6 带方括号） |
 | `hostnqn` | 该 Worker 的发起端 Host NQN |
-| `nbft-secret` | DH-HMAC-CHAP 认证密钥 |
-| `nbft-tls-psk` / `nbft-tls-port` | 由认证密钥派生的 TLS PSK 与数据面端口 |
+| `nvmeof-secret` | DH-HMAC-CHAP 认证密钥 |
+| `nvmeof-tls-psk` / `nvmeof-tls-port` | 由认证密钥派生的 TLS PSK 与数据面端口 |
 | `menu-default` | 菜单超时后的启动项 |
 
 非凭据变量只在显式关闭证明强制时下发；非 nvmet 后端不投影 NVMe-oF 密钥与 PSK。所有路径都不拼接明文 URI。

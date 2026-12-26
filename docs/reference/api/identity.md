@@ -141,7 +141,7 @@ curl -s -X DELETE "$BASE_URL/pki/tokens/a1b2c3" \
 
 agent 组件引导（`POST /enroll`，Bearer = 绑定该节点身份的 bootstrap token）时，若 `kurrent.db 的 agents 表` 无该 id，**自动创建条目**：role_disk=True、role_cd=False、enabled=True、tags=`("auto", "storage")`。旧 agent 不上报能力时仅 `("auto",)`。**后端类型不进 tags**，它由 `/boot-vars` 实时查 `/capabilities` 判定。
 
-请求体 `base_url` 字段（agent 侧 `spec.agent.advertiseUrl`，控制面可达地址）写入台账。数据面地址取请求体 `storager_ip`（agent 侧 `spec.agent.storagerIp`），未上报时取 `base_url` 的主机；两者都必须能解析为 IP，且不得带 zone id 或为 IPv4-mapped IPv6 地址，否则 400（不自动登记，额度退回）。昵称不随引导写入，注册后由管理员在 WebUI 或通过「更新 Agent」设置。
+请求体 `base_url` 字段（agent 侧 `spec.agent.advertiseUrl`，控制面可达地址）写入台账。数据面地址取请求体 `storager_ip`（agent 侧 `spec.agent.storagerIp`），未上报时取 `base_url` 的主机；该数据面地址必须是裸 IP 字面量，不得带 zone id、为 IPv4-mapped IPv6，或为回环、未指定、链路本地、组播地址，否则 400（不自动登记，额度退回）。昵称不随引导写入，注册后由管理员在 WebUI 或通过「更新 Agent」设置。
 
 响应同时下发两张证书（client / serving，nodes CA 签发，subject 只含 CN）与**两个信任锚**：`ca_nodes_crt`（校验同伴组件）与 `ca_control_crt`（校验控制面客户端）。
 
@@ -151,27 +151,29 @@ agent 组件引导（`POST /enroll`，Bearer = 绑定该节点身份的 bootstra
 - `/enroll/renew` 凭据 = 组件现有 client cert（nginx 该路径强制 mTLS，issuer 必须是 nodes CA → class=component；人类证书 `403`），校验 CN == `<前缀>-<agent_id>` 后重签
 - 响应附带 `renew_threshold`（声明 `spec.pki.renewThreshold`，默认 0.2）：组件落盘为 `policy.json`，按证书剩余生命周期低于该比例时 renew；旧组件忽略该字段（保留内置默认）
 - `nvmet-host` 组件**不自动登记**（与 agent 共享 agent_id，须 agent 组件先行在册；否则 400，容器重启重试；额度不消耗）
-- `base_url` 非空时必须为 `http://` / `https://` 开头，否则 400（不自动登记）
-- 数据面地址必须是 IP（不得带 zone id 或为 IPv4-mapped IPv6 地址）：`storager_ip` 缺省取 `base_url` 主机，主机名（如单机实验的 `host.docker.internal`）不可路由，按 400 拒绝自动登记并在 `spec.agent.storagerIp` 中给出提示；该地址作为数据面地址由 `/boot-vars` 投影
+- `base_url` 非空时必须是绝对 http(s) URL，不含 userinfo、query 与 fragment，IPv6 主机加方括号；否则 400（不自动登记）
+- 数据面地址必须是裸 IP：`storager_ip` 缺省取 `base_url` 主机，主机名或回环、未指定、链路本地、组播、zone id、IPv4-mapped 地址按 400 拒绝自动登记并在 `spec.agent.storagerIp` 中给出提示；该地址作为数据面地址由 `/boot-vars` 投影
 - 已登记 agent 再次 enroll/renew 时只刷新 `role.cd`；**`base_url` 不写回登记表**（登记值由管理员经 `PUT /agents/{id}` 维护），上报地址与登记值的主机不同时记一条 `agent.address.drift` 审计（只报告、不改写）；控制面属性 `enabled` / `storager_ip` / `tags` / `remark` **不碰**，节点未上报的字段保留现有值
 - agent 上报 `backend=nvmet` → 响应附加 `nvmet_token`（派生 nvmet-host 凭据）；stgt/lio 或旧 agent 无此字段
 - 响应附带 `nodes_crl` / `control_crl`（各根 CRL 拼接的 PEM）、`ca_nodes_crt` / `ca_control_crt`（各根证书拼接的信任包）与 `next_update`：组件落盘后用于入站/出站的吊销校验；CRL 生成失败时省略该组字段（尽力而为），组件启动后经 `/enroll/crl` 补齐
 
 ### 一键加入命令（节点侧）
 
-声明式工作流（配置即声明、CLI 即工具）：控制面签发 token 时输出**带控制面地址与节点 id 的 join 命令**，存储节点粘贴执行即获得地址与身份。
+声明式工作流（配置即声明、CLI 即工具）：控制面签发 token 时输出**带控制面地址、节点 id 与数据面地址的 join 命令**（CLI 用 `--storager-ip` 指定数据面地址，省略时输出占位符 `DATA_PLANE_IP`；WebUI 在签发表单中填写），存储节点粘贴执行即获得地址与身份。
 
 节点声明 `storager/kurrent.yaml` 缺失时由 join 按模板自动生成（地址同步进 `spec.controlPlane.url`），已存在则读入合并。身份写入节点状态根下的 `storager/state/agent.id`：首次必须提供 `--agent-id`，重跑须与状态文件一致。随后收敛启动 agent，幂等可重跑。仓库根以外执行用 `--dir` 指向仓库根或 `storager` 目录；分机部署用 `--cp-ca` 提供控制面信任锚。
 
 ```bash
 # 控制面（签发绑定节点身份的 bootstrap token；--cp-url = 存储节点可达的控制面 HTTPS 入口，
 # 缺省按 --server 推导；省略 --agent-id 时由控制面分配 12 位小写 hex 新身份，
-# 显式指定则绑定已有身份用于恢复）：
-kurrent token create --cp-url https://<cp-host>
+# 显式指定则绑定已有身份用于恢复；--storager-ip = 写入 join 命令的存储节点数据面地址）：
+kurrent token create --cp-url https://<cp-host> --storager-ip <data-plane-ip>
 
-# 存储节点（粘贴上一条输出的 join 命令；节点 id 由控制面分配并已包含在命令中；业务键可用 kurrent config print node-defaults 预置模板编辑）：
+# 存储节点（粘贴上一条输出的 join 命令；节点 id 与数据面地址已包含在命令中；业务键可用 kurrent config print node-defaults 预置模板编辑）：
 kurrent join https://<cp-host> --token a1b2c3.0123456789abcdef --agent-id <agent_id-from-response> --storager-ip <data-plane-ip>
 ```
+
+IPv6 地址在 URL 中加方括号（如 `https://[fd00:80::2]`、`--cp-url https://[fd00:80::2]`），`--storager-ip` 写裸地址。
 
 ### GET /enroll/crl（组件 CRL 分发）
 
@@ -313,7 +315,7 @@ CLI 对应 `kurrent cert keygen <cn> [--out DIR]`、`kurrent cert issue <cn> --c
 吊销后的恢复（不删除本地证书）：
 
 1. 签发新的节点绑定 bootstrap token（WebUI「证书」→「存储节点」→「恢复」，或 `kurrent token create --agent-id <id>`）。吊销时旧 token 已被删除，不能复用
-2. 在节点上执行 `kurrent join <cp-url> --token <token> --agent-id <id>`
+2. 在节点上执行 `kurrent join <cp-url> --token <token> --agent-id <id> --storager-ip <data-plane-ip>`（节点声明已有 `storagerIp` 时可省略 `--storager-ip`）
 3. agent 启动时自检本地 client / serving 序列号，命中吊销表即用新 token 重新 enroll 并覆盖本地证书（无手工删除步骤）。join 等待 agent 写出派生的 nvmet-host 凭据后自动重启 nvmet-host
 
 ```bash

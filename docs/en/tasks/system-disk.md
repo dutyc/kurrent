@@ -33,7 +33,7 @@ The firmware repository packages these constraints as six phases, A–F.
 
 Verified distributions and versions are in the [distribution matrix](../reference/distributions.md); anything outside it is not verified, and RHEL 9.x has not been tested.
 
-Native NBFT consumption is not native authentication: the RHEL/SUSE `95nvmf` module only runs a credential-less `nvme connect-all --nbft`; this project's `95nbft` consumes the credential-bearing NBCT and is built with `--omit nvmf`.
+Native NBFT consumption is not native authentication: the RHEL/SUSE `95nvmf` module only runs a credential-less `nvme connect-all --nbft`; this project's `95nvmeof` consumes the credential-bearing NBCT and is built with `--omit nvmf`.
 
 > "Verified" denotes the full chain: PXE cold boot → firmware-phase authentication → GRUB → kernel → initramfs consumes NBFT/NBCT → rootfs → login prompt. Reaching GRUB or the kernel alone does not count.
 
@@ -68,9 +68,9 @@ Select the directory and defaults matching the master:
 | Debian 13<br>`debian13` | netinst; initramfs-tools | `uname -r` (stock kernel is sufficient)<br>`mirrors.aliyun.com/debian` |
 | Ubuntu 24.04<br>`ubuntu2404` | live-server; autoinstall, ESP is rebuilt; initramfs-tools | `uname -r`<br>`mirrors.aliyun.com/ubuntu` |
 | Ubuntu 26.04<br>`ubuntu2604` | live-server; autoinstall, runtime suite detection; initramfs-tools | `uname -r`<br>`mirrors.aliyun.com/ubuntu` |
-| Fedora 44<br>`fedora44` | Server DVD; XFS/LVM; install on a 4K-logical-block disk; dracut `95nbft` | `uname -r`<br>`mirrors.aliyun.com/fedora` |
-| AlmaLinux 10.2<br>`almalinux10` | minimal ISO; kickstart, XFS; install on a 4K-logical-block disk; dracut `95nbft` | `uname -r`<br>`repo.huaweicloud.com/almalinux` |
-| openSUSE Leap 16.0<br>`opensuse-leap16` | online installer (Agama); Agama profile, XFS; target disk must be empty; dracut `95nbft` | `uname -r`<br>`mirrors.tuna.tsinghua.edu.cn/opensuse` |
+| Fedora 44<br>`fedora44` | Server DVD; XFS/LVM; install on a 4K-logical-block disk; dracut `95nvmeof` | `uname -r`<br>`mirrors.aliyun.com/fedora` |
+| AlmaLinux 10.2<br>`almalinux10` | minimal ISO; kickstart, XFS; install on a 4K-logical-block disk; dracut `95nvmeof` | `uname -r`<br>`repo.huaweicloud.com/almalinux` |
+| openSUSE Leap 16.0<br>`opensuse-leap16` | online installer (Agama); Agama profile, XFS; target disk must be empty; dracut `95nvmeof` | `uname -r`<br>`mirrors.tuna.tsinghua.edu.cn/opensuse` |
 | Arch Linux<br>`archlinux` | arch ISO (2026.11.01); archinstall; mkinitcpio | `uname -r`<br>`mirrors.tuna.tsinghua.edu.cn/archlinux` |
 
 The generated scripts embed the initramfs components and the GRUB 2.14 artifact, so a single `.sh` file can be copied into the master and run; cloning the whole repository is unnecessary.

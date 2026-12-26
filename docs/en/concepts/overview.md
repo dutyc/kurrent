@@ -45,7 +45,7 @@ The control plane handles provisioning, identity and configuration and is not on
 
 ## One run: from power-on to login
 
-1. **Network boot** — the device obtains an address and next hop over DHCP and fetches the signed first-hop iPXE from the control plane over TFTP. The control plane is the only DHCP and TFTP provider on that segment.
+1. **Network boot** — the device obtains an address and boot-server information over DHCP or DHCPv6/RA and fetches the signed first-hop iPXE from the control plane over TFTP or TFTPv6. The control plane is the only DHCP/DHCPv6 and TFTP/TFTPv6 provider on that segment.
 2. **Identity and attestation** — the firmware creates or reuses an AK inside the TPM, reports the device fingerprint and AK public key; the control plane issues a one-shot nonce, and the device quotes PCR 0/2/4/7.
 3. **Admission and projection** — the control plane checks the binding, the quote signature, the nonce and the platform baseline; only then does it return the root-path, NQN, storage address and credentials. Requests that do not pass receive menu variables only.
 4. **Data-plane connection** — the firmware authenticates with DH-HMAC-CHAP and connects to port `4421` on the storage node over TLS 1.3.
@@ -70,7 +70,7 @@ Entry points are the WebUI, the CLI and the REST API; commands and endpoints are
 
 ## Current boundaries
 
-- Boot architecture is x86_64 UEFI; the PXE first hop and boot scripts use IPv4, the NVMe-oF data plane selects IPv4 or IPv6 per storage node, and the management plane supports IPv6; ARM is not complete.
+- Boot architecture is x86_64 UEFI; the PXE first hop and boot scripts support dual-stack IPv4/IPv6 (DHCPv6 option 59 and TFTPv6), the NVMe-oF data plane selects IPv4 or IPv6 per storage node, and the management plane supports IPv6; ARM is not complete.
 - The control plane is single-node with file state; high availability is not provided, and its failure affects new provisioning and boots.
 - Post-boot application orchestration is out of scope and can be provided by an upper layer.
 - Cold migration requires a manual fence; live migration is not supported.

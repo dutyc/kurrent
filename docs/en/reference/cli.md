@@ -95,13 +95,13 @@ sudo kurrent config status
 
 ```bash
 # Control plane: issue a bootstrap token bound to the node identity and print the full join command
-kurrent token create --agent-id 3f2a9c1d8b7e --cp-url https://192.168.80.1
+kurrent token create --agent-id 3f2a9c1d8b7e --cp-url https://192.168.80.1 --storager-ip 192.168.80.10
 
 # Node: run the command output in the previous step
 kurrent join https://192.168.80.1 --token <token> --agent-id 3f2a9c1d8b7e --storager-ip 192.168.80.10
 ```
 
-`--agent-id` is the node identity and accepts only 12 lowercase hex characters; when omitted, the control plane allocates it at bootstrap-token issuance (an explicit value binds an existing identity for recovery), and both `kurrent token create` and the WebUI only consume the returned `agent_id`. The first join writes it to `storager/state/agent.id` under the node state root; reruns must match the state file. Nicknames belong to the control-plane ledger and are set with `kurrent agents edit <id> --remark <text>`. The control-plane address is an origin (a reverse-proxy path prefix is allowed); a mistakenly pasted `/api/cp` suffix is removed before the declaration is written. `--storager-ip` writes `spec.agent.storagerIp` (an IPv4/IPv6 literal without a zone id or IPv4-mapped IPv6 address); it is required for the nvmet backend when generating a declaration or when the declaration leaves the field empty, and optional for stgt/lio.
+`--agent-id` is the node identity and accepts only 12 lowercase hex characters; when omitted, the control plane allocates it at bootstrap-token issuance (an explicit value binds an existing identity for recovery), and both `kurrent token create` and the WebUI only consume the returned `agent_id`. `--storager-ip` is only written into the printed join command and is not sent in the token request; when omitted, the output carries the `DATA_PLANE_IP` placeholder. The first join writes it to `storager/state/agent.id` under the node state root; reruns must match the state file. Nicknames belong to the control-plane ledger and are set with `kurrent agents edit <id> --remark <text>`. The control-plane address is an origin (a reverse-proxy path prefix is allowed); a mistakenly pasted `/api/cp` suffix is removed before the declaration is written. An IPv6 control-plane origin must use brackets (for example `https://[fd00:80::1]`). `--storager-ip` writes `spec.agent.storagerIp` (a bare IPv4/IPv6 literal without a zone id or IPv4-mapped IPv6, and not loopback, unspecified, link-local or multicast); it is required for the nvmet backend when generating a declaration or when the declaration leaves the field empty, and optional for stgt/lio.
 
 `join` does the following:
 
@@ -124,7 +124,7 @@ kurrent host check --role storage              # kernel nvmet prerequisites / co
 sudo kurrent host check --role control -o json --strict
 ```
 
-A read-only local check that does not call the management API and works before the control plane starts. Public TCP listeners, Docker daemon TCP exposure, and `DOCKER-USER`/ufw are checked for both roles, with role-specific port allowlists (control: 22/53/67/69/80/443; storage: 22/4840/4421). `control` additionally checks control-plane container exposure, credential permissions, the state root (outside the repository, 0700, correct owner, matching the deployment record) and the CA master key (present, 32 bytes, mode 0400/0600, outside the state root); `storage` additionally checks the nvmet / nvmet-tcp modules, configfs, and `tlshd`; `all` is the union. Containers are identified by compose service labels, not fixed names. Statuses are `ok` / `warn` / `fail` / `skip`; exit codes are `0` pass, `1` FAIL, `2` usage error, and `--strict` also counts SKIP as failure. Fixing system state still uses `sudo bash storager/nvmeof/host-prepare.sh`.
+A read-only local check that does not call the management API and works before the control plane starts. Public TCP/UDP listeners (using `ss -lnt` and `ss -lnu` respectively, covering IPv4 and IPv6), Docker daemon TCP exposure, and ufw/nft/iptables/ip6tables inbound rules are checked for both roles, with role- and protocol-specific port allowlists (control: TCP 22/53/80/443/4443, UDP 53/67/69/547; storage: TCP 22/4840/4421, no UDP). Unexpected entries carry a `tcp` / `udp` protocol prefix. `control` additionally checks control-plane container exposure, credential permissions, the state root (outside the repository, 0700, correct owner, matching the deployment record) and the CA master key (present, 32 bytes, mode 0400/0600, outside the state root); `storage` additionally checks the nvmet / nvmet-tcp modules, configfs, and `tlshd`; `all` is the union. Containers are identified by compose service labels, not fixed names. Statuses are `ok` / `warn` / `fail` / `skip`; exit codes are `0` pass, `1` FAIL, `2` usage error, and `--strict` also counts SKIP as failure. Fixing system state still uses `sudo bash storager/nvmeof/host-prepare.sh`.
 
 ## Credential issuance
 
@@ -133,12 +133,14 @@ A read-only local check that does not call the management API and works before t
 ```bash
 kurrent token create --agent-id 3f2a9c1d8b7e
 kurrent token create --agent-id 3f2a9c1d8b7e --uses 20
+kurrent token create --agent-id 3f2a9c1d8b7e --storager-ip 192.168.80.10
 ```
 
 - Single-use by default, 60 minutes (TTL comes from the control-plane declaration `spec.pki.bootstrapTokenTtlMinutes`);
 - bound to `agent_id` (12 lowercase hex); enroll accepts only the same identity;
 - `--uses` opens up the use count (1..1000, and no higher than the control-plane `spec.pki.bootstrapTokenMaxUses`, default 100);
-- prints a join command carrying the control-plane address and node id.
+- `--storager-ip` places the storage-node data-plane address in the printed join command (it is not sent in the token request); when omitted, the command keeps the `DATA_PLANE_IP` placeholder;
+- prints a join command carrying the control-plane address, node id and data-plane address.
 
 ### Management token
 

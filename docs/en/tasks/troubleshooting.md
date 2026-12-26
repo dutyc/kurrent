@@ -6,9 +6,9 @@ Failures are located by symptom: first identify the boundary where the failure o
 
 - **Browser or CLI cannot sign in** — management plane 443 / nginx / control plane; `curl -k https://<control-plane-ip>/healthz`; nginx logs.
 - **Signed in, but an Agent is not `ok`** — control plane → Agent 4840; `kurrent agents list`; node `spec.agent.advertiseUrl`.
-- **Device gets no DHCP response** — dnsmasq / PXE segment; device segment, `interface=`, firewall 67/69.
-- **DHCP works but TFTP download fails** — TFTP root / 69; TFTP root files and permissions.
-- **iPXE stalls at 4443 HTTPS** — boot CA / 4443 certificate / port; boot CA used at firmware build time, leaf SAN and port.
+- **Device gets no DHCP/DHCPv6 response** — dnsmasq / PXE segment; device segment, `interface=`, firewall 67/UDP, 547/UDP and ICMPv6 RA.
+- **DHCP/DHCPv6 works but TFTP download fails** — TFTP root / 69 (TFTPv4/TFTPv6); TFTP root files, permissions and IPv6 routes.
+- **iPXE stalls at boot HTTPS** — boot CA / TLS certificate / port (default 4443 for signed firmware, `KURRENT_HTTPS_PORT` default 443 for unsigned debugging scripts); boot CA used at firmware build time, leaf SAN (including IPv6 addresses) and port.
 - **Device not pooled** — deployment enrollment window / TPM AK / revocation; window state on Devices; device report.
 - **Empty menu or boot loop** — binding / system disk / default disk; Worker details; `/boot-vars` projection.
 - **Data plane fails after the menu** — 4421 / tlshd / credentials; `kurrent host check --role storage`; credential push state.
@@ -39,7 +39,7 @@ docker logs kurrent-nvmet-host
 
 | Check | Meaning |
 | --- | --- |
-| Can the control plane reach `spec.agent.advertiseUrl` | Defaults to `https://<node-ip>:4840`; check firewall and address declaration |
+| Can the control plane reach `spec.agent.advertiseUrl` | Defaults to `https://<node-address>:4840` (bracket IPv6 addresses); check firewall and address declaration |
 | Does the Agent restart repeatedly | Usually the control plane on 443 is unreachable, or `bootstrap/agent.token` is missing |
 | Is the certificate revoked | A failed startup self-check blocks service; run `join` again with a new bootstrap token |
 
@@ -61,6 +61,15 @@ Old certificates do not need manual deletion; the Agent startup self-check re-en
 4. Check control plane logs and audit for `/devices/report`.
 
 After the window closes, reports from unknown devices do not pool them or write the ledger, leaving only a rejection audit record. There is no registration path outside the window.
+
+## IPv6 first hop
+
+- Confirm dnsmasq renders RA and the DHCPv6 pool (`spec.networking.ipv6`), and the device side allows UDP 547/546, UDP 69 (TFTPv6) and ICMPv6 RA.
+- Confirm DHCPv6 option 59 serves `tftp://[<controller-ip>]/snponly.efi` (`ipxe.efi` for `boot_firmware=full` devices) to UEFI PXE and `https://[<controller-ip>]:<port>/boot/ipxe` to the iPXE user class; on IPv6-only boots default unsigned firmware initializes IPv6 and DHCPv4 concurrently with `ifconf --any` (bounded timeouts, cancelling the other family on the first success) and chains `${netX.dhcpv6/filename}` from DHCPv6 option 59 when `${next-server}` is absent, without depending on `${next-server}`. `/boot/ipxe` returns 404 when `spec.networking.ipv6` is not declared.
+- `/boot/ipxe` and `boot.ipxe.cfg` reuse the preset `controller_ip`, `https-port` and `https-url`; the certificate SAN must cover the IPv6 address devices use, and IPv6 appears bracketed in URLs.
+- There is no DHCPv6 static hostname or DUID binding, so an empty hostname is expected on IPv6-only boots; device identity uses `${netX/mac}` and `/boot-vars` identifies the device by MAC from the device ledger. The MAC-to-hostname mapping in `dhcp-hosts.conf` applies to IPv4 only.
+- Secure Boot firmware discovers the controller address at runtime: an explicit `CONTROLLER_IP` wins, followed by DHCPv4 `next-server` and the host in the DHCPv6 option 59 HTTPS URL. The option 59 port and path are ignored, and connections use the embedded boot CA and boot port (default 4443). `secureboot.status=ok` in `/boot-assets` and certificate SAN coverage of the selected address apply as well.
+- IPv4 and IPv6 first-hop scripts, config rendering, the `/boot/ipxe` endpoint, and IPv6-only, dual-stack and Secure Boot dynamic IPv6 controller boots have been validated in local QEMU/OVMF; all eight distributions have completed full cold-boot acceptance against the real control plane (seven with Secure Boot + TPM and Arch Linux without Secure Boot), and IPv6 boot on the dual-stack deployment has been validated to a login prompt with TPM `proven` on the seven Secure Boot + TPM distributions. IPv6-only control-plane deployment without an IPv4 declaration, the Arch Linux IPv6 matrix and real hardware remain unverified.
 
 ## Boot refused
 
@@ -118,14 +127,14 @@ Device identity is a TPM 2.0 AK, and attestation is submitted with `/boot-vars`.
 | `sb_disabled` | The registration-time report says `sb=0` (Secure Boot off) | Enable Secure Boot, enroll the site trust store, and admit the device again |
 | `window_closed` | An unknown MAC reported while the window was closed or the quota was exhausted | Open the deployment enrollment window and report again |
 | `ak_unregistered` | The device has no AK identity yet | Report with an AK while the deployment enrollment window is open |
-| `missing_mac` | `/boot-vars` carried no MAC and the hostname could not locate a device | Pass `mac=${net0/mac}` from the boot script |
+| `missing_mac` | `/boot-vars` carried no MAC and the hostname could not locate a device | Pass `mac` from `${netX/mac}` in the boot script |
 | `nonce_invalid` | The nonce is missing, used, expired or bound to another MAC | Request `/devices/challenge` again; do not reuse an old nonce |
 | `quote_invalid` | Quote structure, extraData or signature does not verify; a v2 envelope has an unknown version or is mixed with v1 fields | Confirm firmware quotes PCR 0/2/4/7 with SHA-256 and copies the nonce verbatim into extraData |
 | `algorithm_unsupported` | The v2 envelope's `signature.alg` does not match the actual AK type | Check the firmware `ak-type` against the envelope `signature.alg` (ECC → `ecdsa-sha256-p256`, RSA → `rsassa-pkcs1v15-sha256-2048`) |
 | `pcr_mismatch` | The PCR digest does not match the platform baseline (firmware or boot configuration changed) | Verify the change, then click Approve New Baseline in the device detail; the next boot re-attests |
 | `baseline_approved` | The baseline was just approved and awaits the next attestation | Reboot the device to complete one attestation |
 
-- **Boot HTTPS rejected** — the server certificate does not chain to the boot CA embedded in firmware; check the `BOOT_CA_CERT` used at build time against `state/pki/ca/boot/ca.crt`, and whether the 4443 leaf SAN covers the address devices use.
+- **Boot HTTPS rejected** — the server certificate does not chain to the boot CA embedded in firmware; check the `BOOT_CA_CERT` used at build time against `state/pki/ca/boot/ca.crt`, and whether the 4443 leaf SAN covers the IPv4/IPv6 address devices use.
 - **A second HTTPS host is rejected** — the boot CA is a global single anchor; consolidate boot HTTPS endpoints and certificates; use TFTP/HTTP for other traffic.
 - **TLS handshake fails** — server TLS is above 1.2 or uses incompatible suites; limit the server to TLS 1.2.
 - **`${quote}` / `${quote-sig}` is empty** — the TPM command failed or the device has no TPM; check firmware logs; devices without a TPM are not admitted.

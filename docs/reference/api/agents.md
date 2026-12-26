@@ -50,7 +50,7 @@ curl -s "$BASE_URL/agents?live=false" \
 [
   {
     "id": "a1b2c3d4e5f6",
-    "base_url": "http://10.0.0.11:4840",
+    "base_url": "https://10.0.0.11:4840",
     "role": {
       "disk": true,
       "cd": false
@@ -95,8 +95,8 @@ curl -s "$BASE_URL/agents?live=false" \
 | 字段 | 必填 | 说明 |
 |---|---:|---|
 | `id` | 是 | 机器身份：12 位小写十六进制；昵称写 `remark` |
-| `base_url` | 是 | Agent 控制面 API 地址，须以 `http://` 或 `https://` 开头，末尾 `/` 自动去除 |
-| `storager_ip` | 否 | 数据面地址（IPv4/IPv6 字面量或主机名，不得带 zone id 或为 IPv4-mapped IPv6 地址）；地址族决定该节点受保护数据面端口绑定 `0.0.0.0` 或 `::`。缺省时回退为 `base_url` 的主机名（iSCSI 后端可用；nvmet 引导要求字面 IP） |
+| `base_url` | 是 | Agent 控制面 API 地址；绝对 http(s) URL，不含 userinfo、query 与 fragment，IPv6 主机必须加方括号，末尾 `/` 自动去除。Agent 实际以 HTTPS（mTLS）提供服务，探测与调用要求 `https://` |
+| `storager_ip` | 否 | 数据面地址（IPv4/IPv6 字面量或主机名；字面量不得带 zone id、为 IPv4-mapped IPv6，或为回环、未指定、链路本地、组播地址）；字面量地址的地址族决定该节点受保护数据面端口绑定 `0.0.0.0` 或 `::`。缺省时回退为 `base_url` 的主机名（iSCSI 后端可用；nvmet 引导要求字面 IP） |
 | `role` | 否 | 角色：`disk`=可建系统盘（存储节点），`cd`=可挂载 ISO（光驱节点）；默认 `{disk: false, cd: false}` |
 | `tags` | 否 | 自由标签数组（如 `storage` / `rack-a3`），**纯人工标注 / 展示用**；不参与 `/boot-vars` 连接符推导（后端类型由 `/boot-vars` 实时查 Agent `/capabilities` 判定，见[引导链](./boot.md)） |
 | `enabled` | 否 | 是否启用。`false` = **排空**：不再接任何新增盘（自动挑选 / 显式点名 / 直接对该节点建 LUN 一律拒绝），存量盘照常服务、已引导设备不受影响；默认 `true` |
@@ -110,7 +110,7 @@ curl -s -X POST "$BASE_URL/agents" \
   -H "Content-Type: application/json" \
   -d '{
     "id": "c3d4e5f60123",
-    "base_url": "http://host.docker.internal:4840",
+    "base_url": "https://192.168.1.20:4840",
     "storager_ip": "192.168.1.6",
     "role": {"disk": true, "cd": false},
     "tags": ["storage"],
@@ -124,7 +124,7 @@ curl -s -X POST "$BASE_URL/agents" \
 ```json
 {
   "id": "c3d4e5f60123",
-  "base_url": "http://host.docker.internal:4840",
+  "base_url": "https://192.168.1.20:4840",
   "storager_ip": "192.168.1.6",
   "role": {"disk": true, "cd": false},
   "enabled": true,
@@ -137,7 +137,7 @@ curl -s -X POST "$BASE_URL/agents" \
 
 | 状态码 | 场景 |
 |---|---|
-| `400` | `id` 格式非法 / `base_url` 非 http(s) 开头 |
+| `400` | `id` 格式非法 / `base_url` 不是合法绝对 http(s) URL / `storager_ip` 非法 |
 | `409` | Agent `id` 已存在 |
 
 ---
@@ -159,7 +159,7 @@ curl -s -X POST "$BASE_URL/agents" \
 
 | 字段 | 必填 | 说明 |
 |---|---:|---|
-| `base_url` | 是 | Agent 控制面 API 地址，须以 `http://` 或 `https://` 开头 |
+| `base_url` | 是 | Agent 控制面 API 地址；绝对 http(s) URL，不含 userinfo、query 与 fragment，IPv6 主机必须加方括号。Agent 以 HTTPS（mTLS）提供服务，探测要求 `https://` |
 | `agent_id` | 否 | 给定后按 `agent-<id>` 校验对端 serving 证书 CN；缺省仍要求对端证书为 `agent-<12 位小写 hex>` |
 
 ### curl
@@ -168,17 +168,17 @@ curl -s -X POST "$BASE_URL/agents" \
 curl -s -X POST "$BASE_URL/agents/probe" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"base_url": "http://host.docker.internal:4840"}'
+  -d '{"base_url": "https://192.168.1.20:4840"}'
 ```
 
 ### 成功返回
 
 ```json
 {
-  "base_url": "http://host.docker.internal:4840",
+  "base_url": "https://192.168.1.20:4840",
   "role": {"disk": true, "cd": false},
   "tags": ["storage"],
-  "storager_ip": "host.docker.internal",
+  "storager_ip": "192.168.1.20",
   "enabled": true,
   "backend": "nvmet",
   "fs_type": "btrfs",
@@ -193,7 +193,7 @@ curl -s -X POST "$BASE_URL/agents/probe" \
 
 | 状态码 | 场景 |
 |---|---|
-| `400` | `base_url` 非 http(s) 开头 |
+| `400` | `base_url` 不是合法绝对 http(s) URL |
 | `502` | Agent 不可达（`/healthz` 失败）或 `/capabilities` 调用失败（如 mTLS 客户端证书非控制面 CA 签发） |
 
 ---
@@ -212,8 +212,8 @@ curl -s -X POST "$BASE_URL/agents/probe" \
 
 | 字段 | 必填 | 说明 |
 |---|---:|---|
-| `base_url` | 是 | Agent 控制面 API 地址，须以 `http://` 或 `https://` 开头，末尾 `/` 自动去除 |
-| `storager_ip` | 否 | 数据面地址（IPv4/IPv6 字面量或主机名，不得带 zone id 或为 IPv4-mapped IPv6 地址）；地址族决定受保护数据面端口绑定 `0.0.0.0` 或 `::`。缺省时回退为 `base_url` 的主机名（iSCSI 后端可用；nvmet 引导要求字面 IP） |
+| `base_url` | 是 | Agent 控制面 API 地址；绝对 http(s) URL，不含 userinfo、query 与 fragment，IPv6 主机必须加方括号，末尾 `/` 自动去除。Agent 实际以 HTTPS（mTLS）提供服务，探测与调用要求 `https://` |
+| `storager_ip` | 否 | 数据面地址（IPv4/IPv6 字面量或主机名；字面量不得带 zone id、为 IPv4-mapped IPv6，或为回环、未指定、链路本地、组播地址）；字面量地址的地址族决定受保护数据面端口绑定 `0.0.0.0` 或 `::`。缺省时回退为 `base_url` 的主机名（iSCSI 后端可用；nvmet 引导要求字面 IP） |
 | `role` | 否 | 角色：`disk`=可建系统盘，`cd`=可挂载 ISO；默认 `{disk: false, cd: false}` |
 | `tags` | 否 | 自由标签数组（纯人工标注） |
 | `enabled` | 否 | 是否启用。`false` = **排空**：不再接任何新增盘（一律 409），存量盘照常服务、已引导设备不受影响；默认 `true` |
@@ -226,7 +226,7 @@ curl -s -X PUT "$BASE_URL/agents/c3d4e5f60123" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
-    "base_url": "http://host.docker.internal:4840",
+    "base_url": "https://192.168.1.20:4840",
     "storager_ip": "192.168.1.8",
     "role": {"disk": true, "cd": false},
     "tags": ["storage"],
@@ -240,7 +240,7 @@ curl -s -X PUT "$BASE_URL/agents/c3d4e5f60123" \
 ```json
 {
   "id": "c3d4e5f60123",
-  "base_url": "http://host.docker.internal:4840",
+  "base_url": "https://192.168.1.20:4840",
   "storager_ip": "192.168.1.8",
   "role": {"disk": true, "cd": false},
   "enabled": true,
@@ -253,7 +253,7 @@ curl -s -X PUT "$BASE_URL/agents/c3d4e5f60123" \
 
 | 状态码 | 场景 |
 |---|---|
-| `400` | `base_url` 非 http(s) 开头 |
+| `400` | `base_url` 不是合法绝对 http(s) URL |
 | `404` | Agent `id` 不存在 |
 
 > **编辑探测**：编辑场景建议先调 `POST /agents/probe` 验证地址可达再保存——探测经控制面 mTLS 客户端证书鉴权（身份绑定组件 CA），无需 token。

@@ -159,7 +159,7 @@ iPXE device info reporting endpoint (**no auth**; `boot.ipxe.cfg` chains it befo
 
 | Parameter | Required | Description |
 |---|---|---|
-| `mac` | Yes | MAC; accepts colon format (`${mac}`) and compact hex (`${netX/mac}`) |
+| `mac` | Yes | MAC; accepts colon-separated (`52:54:00:12:34:56`) and compact hex (`525400123456`) formats, normalized by the backend |
 | `uuid` / `manufacturer` / `product` / `serial` / `cpumodel` / `mem-type` / `chip` / `busid` | No | String fields; empty values tolerated |
 | `mem-total` / `mem-speed` | No | Integer; accepts `0x` hex and decimal; stored normalized as decimal |
 | `ak_public` | No | AK public key, SPKI DER hex (`ecc_p256` or `rsa2048`), used for enrollment/claim; absent or invalid → no identity |

@@ -14,7 +14,7 @@ Boot-chain checks snapshot (requires management authentication: `human` or `auto
 
 - Checks: `firmware`, `secureBoot` (optional; omitted when no signed artifacts exist), `service`, `dataPlane`, `workers`, `report`; status values are `normal` / `degraded` / `blocked` / `unknown`
 - `overall` aggregates as `blocked` > `degraded` > `unknown` > `normal`; `unknown` checks are excluded from `counted` and `normal`
-- `service` probes stage2 files with status `ok` whose paths start with `/tftp/` via `HEAD` against the internal nginx, pinning the exact leaf certificate from the control-plane server certificate file
+- `service` probes stage2 files with status `ok` whose paths start with `/tftp/` via `HEAD` against the control-plane nginx, using `127.0.0.1` or `[bootServerIp]` according to the declared address family, and pins the exact leaf certificate from the control-plane server certificate file
 - `service.detail` contains `verified`, `ok`, `unreachable`, and a stable `probe_code` (`null` when all probes succeed; otherwise `pin_certificate_missing` / `pin_certificate_invalid` / `pin_certificate_mismatch` / `probe_unavailable` / `probe_target_invalid`); when no chain path can be verified, `service.status=unknown` and the overall verdict is never reported as `normal`
 - `report.detail` returns `mac`, `worker`, `at`, and `last_seen`; relative age is computed by the presentation layer
 - A component loader failure yields an `unknown` check with its reason in `errors`; the endpoint still returns 200
@@ -44,18 +44,19 @@ curl -s --cert client.crt --key client.key -H 'If-None-Match: "<etag>"' https://
 
 ### Description
 
-Boot-chain status (requires management authentication: `human` or `automation`). The control plane parses `dhcp-boot` in `dnsmasq.conf` and the `boot.ipxe → boot.ipxe.cfg → menu.ipxe` chain to answer three questions: whether the UEFI firmware is present with the capabilities the scripts require, whether the script chain is complete, and whether the menu is parsable. It reports status only: no menu entries are expanded and no directory browsing is performed. The control plane must have `./tftp` mounted read-only (`404` when `dnsmasq.conf` is missing).
+Boot-chain status (requires management authentication: `human` or `automation`). The control plane parses `dhcp-boot`, `option6:bootfile-url` in `dnsmasq.conf` and the `boot.ipxe → boot.ipxe.cfg → menu.ipxe` chain to answer three questions: whether the UEFI firmware is present with the capabilities the scripts require, whether the script chain is complete, and whether the menu is parsable. It reports status only: no menu entries are expanded and no directory browsing is performed. The control plane must have `./tftp` mounted read-only (`404` when `dnsmasq.conf` is missing).
 
 ### Response Fields
 
 | Field | Description |
 |---|---|
-| `firmware[]` | First-hop UEFI firmware declared by `dhcp-boot` (`tag:efi64` → `snponly.efi`, `tag:full` → `ipxe.efi`): `tag` (`efi64` / `full`), `mode` (always `uefi`), `label`, `file`, `path`, `host_path`, `status` (ok/incomplete/missing/empty/rejected), `size`, `mtime`; when readable, also `version` and `capabilities[]` (`id`/`label`/`present`) |
-| `stage2[]` | Script-chain files (`boot.ipxe`, `boot.ipxe.cfg`, `menu.ipxe`): `file`, `path`, `host_path`, `status`, `size`, `mtime` |
+| `firmware[]` | First-hop UEFI firmware declared by `dhcp-boot` and DHCPv6 option 59: IPv4 tags are `efi64` / `full`; DHCPv6 option 59 tags `snponly.efi` as `default`, `ipxe.efi` as `full`, and any other `.efi` as `ipv6`, listing each filename once. Fields include `tag` (`efi64` / `default` / `full` / `ipv6`), `mode` (always `uefi`), `label`, `file`, `path`, `host_path`, `status` (ok/incomplete/missing/empty/rejected), `size`, `mtime`; when readable, also `version` and `capabilities[]` (`id`/`label`/`present`) |
+| `stage2[]` | Script-chain files (`boot.ipxe`, `boot.ipxe.cfg`, `menu.ipxe`); when `tag:ipxe` declares `boot.ipxe` the config is resolved from its chain target, while IPv6-only without `boot.ipxe` starts at `boot.ipxe.cfg`: `file`, `path`, `host_path`, `status`, `size`, `mtime` |
 | `menu` | `status` (ok/unavailable), `items` (selectable item count, skipping `--gap` lines), and `options[]` (ordered backend menu defaults `{value, label}`, excluding `boot-os` derived from the default disk) |
-| `secureboot` | Optional Secure Boot artifacts: `present`, `status` (ok/incomplete/missing), `artifact`, `path`, `artifact_sha256`, `artifact_size`, `manifest_present`, `manifest_matches`, `signer`, `built_at`, `boot_https_port`, `port_matches`, `boot_ca_present`, `boot_ca_sha256`, `boot_ca_matches` |
+| `ipv6` | DHCPv6 boot configuration: `bootfile_urls[]` lists `{tags, url}` declarations parsed from `option6:bootfile-url` in `dnsmasq.conf` in configuration line order (`tags` is an empty array when the line carries no tag; `bootfile_urls` is empty when undeclared) |
+| `secureboot` | Optional Secure Boot artifacts: `present`, `status` (ok/incomplete/missing), `manifest_present`, `manifest_matches`, `noshell_matches`, `signer`, `signer_present`, `built_at`, `upstream_commit`, `tofu`, `boot_https_port`, `port_matches`, `boot_ca_present`, `boot_ca_sha256`, `boot_ca_matches`, `controller_source`, `controller`, `controller_url_host`, `controller_matches`, `declared_boot_ips`, `artifacts` and `noshell_artifacts`; each artifact entry has `file`, `path`, `present`, `sha256`, `size`, `sha256_matches`, `size_matches`, `matches` |
 
-`status=incomplete` means the firmware file exists but lacks any of `HTTPS` / `efi_nvs` / `akgen` / `akpub` / `quote` / `sbenroll` / `TOFU` — stock iPXE cannot complete TPM attestation or platform enrollment either. `status=empty` is a zero-byte file, `missing` means the file does not exist, and `rejected` means the path escapes the tftp root (the control plane refuses it and never reads it). `host_path` is the host path relative to the deployment root (`tftp/...`), used when adding a missing file. `menu.status=ok` requires at least one `menu` section and one non-`--gap` `item`. `secureboot.status=ok` requires the signed image, a matching manifest hash, a boot HTTPS port baked into the image that equals the deployed `KURRENT_BOOT_HTTPS_PORT`, a present boot CA certificate, and a manifest CA fingerprint that matches the current control-plane boot CA (a wrong port cannot be reached, a wrong anchor is refused by the firmware); without `tftp/secureboot/` artifacts `present=false` and the other checks are unaffected.
+`status=incomplete` means the firmware file exists but lacks any of `HTTPS` / `efi_nvs` / `akgen` / `akpub` / `quote` / `sbenroll` / `TOFU` — stock iPXE cannot complete TPM attestation or platform enrollment either. `status=empty` is a zero-byte file, `missing` means the file does not exist, and `rejected` means the path escapes the tftp root (the control plane refuses it and never reads it). `host_path` is the host path relative to the deployment root (`tftp/...`), used when adding a missing file. `menu.status=ok` requires at least one `menu` section and one non-`--gap` `item`. `secureboot.status=ok` requires a v2 manifest with both required `snponly` and `ipxe` artifacts; each required artifact present with matching SHA-256 and size; all optional `noshell_artifacts` matching when declared; a non-empty `signer`; a manifest `boot_https_port` equal to `KURRENT_BOOT_HTTPS_PORT`; a present boot CA whose fingerprint matches the manifest `boot_ca_sha256`; and a matching controller source (`controller_source=dynamic` requires `controller` and `controller_url_host` to be `null`; `controller_source=fixed` requires a normalized bare IP (rejecting loopback/unspecified/link-local/multicast and IPv4-mapped IPv6) and its URL host form, belonging to the declared boot address set: `ipv6.bootServerIp` plus effective server certificate IP SANs). A wrong port cannot be reached and a wrong anchor is refused by the firmware; without `tftp/secureboot/` artifacts `present=false` and the other checks are unaffected.
 
 ### curl
 
@@ -65,11 +66,40 @@ curl --cert client.crt --key client.key https://<host>/api/cp/boot-assets
 
 ---
 
+## GET /boot/ipxe
+
+### Description
+
+IPv6 first-hop boot script (**no authentication**). DHCPv6 option 59 (`option6:bootfile-url`) points the iPXE user class at this endpoint; the control plane renders an iPXE script from the declared `spec.networking.ipv6.bootServerIp` and the `KURRENT_HTTPS_PORT` environment variable (default 443), setting only `controller_ip` (bare IPv6), `https-port`, and `https-url`, then `chain`s `boot.ipxe.cfg` and `menu.ipxe` (`${menu-url}`) in order. It accepts no request parameters and the script contains no keys or credentials.
+
+Returns `404` (`detail=ipv6 boot is not configured`) when `spec.networking.ipv6` (including `bootServerIp`) is not declared.
+
+**Rate limit**: scope `boot_ipxe`, sliding window per source IP (240 requests/minute by default; override with `KURRENT_CP_RATE_LIMIT_BOOT_IPXE`, `<=0` disables); over the limit returns `429` with `Retry-After` and emits a `boot_rate_limited` alarm.
+
+### Example Response (`text/plain`)
+
+```ipxe
+#!ipxe
+set controller_ip fd00:80::2
+set https-port 443
+set https-url https://[fd00:80::2]:443/
+chain --autofree ${https-url}tftp/boot.ipxe.cfg ||
+isset ${menu-url} && chain --replace --autofree ${menu-url} ||
+```
+
+### curl
+
+```bash
+curl -s https://[fd00:80::2]/boot/ipxe
+```
+
+---
+
 ## GET /boot-vars
 
 ### Description
 
-Provides per-worker boot variables for iPXE boot scripts. This endpoint does not require authentication and only exposes variables needed for booting within a controlled network. NVMe-oF credentials (`nbft_secret` / `nbft_tls_psk`) are **injected only after TPM attestation passes** (`mac` + one-time `nonce` + a PCR quote bound to that nonce, see this section).
+Provides per-worker boot variables for iPXE boot scripts. This endpoint does not require authentication and only exposes variables needed for booting within a controlled network. NVMe-oF credentials (`nvmeof_secret` / `nvmeof_tls_psk`) are **injected only after TPM attestation passes** (`mac` + one-time `nonce` + a PCR quote bound to that nonce, see this section).
 
 Attestation requests have two encodings: v1 uses the `quote` and `quote_sig` query parameters; v2 uses a single `attestation` query parameter carrying URL-encoded JSON (`version` / `ak` / `signature.alg` / `quote` / `pcr`). The two must not be combined. An unknown version or structural error is rejected as `quote_invalid`; a signature algorithm that does not match the AK type is rejected as `algorithm_unsupported`; neither consumes the nonce. See the [firmware contract](../firmware-contract.md#challenge-attestation) for field definitions.
 
@@ -100,9 +130,9 @@ The response of `/boot-vars` is a projection of the inventory:
 | `data_plane_adrfam` | Data-plane address family: `ipv4` or `ipv6`, derived from the `storager_ip` family; for nvmet it must match the `adrfam` of the Agent-reported data-plane port; returned when the address is a literal IP |
 | `storager_uri_host` | URI host form: IPv4 verbatim, IPv6 as `[addr]`; used in `nvme://` URIs and never used as the bare address for NVMe connection targets; returned with `data_plane_adrfam` |
 | `iscsi_sep` | The iSCSI root **separator** (the part between `${storager-ip}` and `${base-iqn}`). **Returned for stgt / LIO backends only**: `:::1:` for stgt backends (lun placeholder 1), `::::` for LIO backends (empty placeholder). The backend type is resolved by **querying the Agent’s `/capabilities` `backend` field in real time** (the node reports its own capability — capability is truth); if the agent is unregistered / the query fails / the value is invalid, the backend is treated as unknown, a warning is logged, and the whole boot-variable payload is withheld (fail-closed; it never falls back to stgt format). It is **not derived from the Agent’s `tags`** in the `agents` table in `state/kurrent.db` (tags are human annotations only — otherwise a drifting tag would assemble a wrong separator). **Not sent for nvmet backends**. Not returned when there is no system disk. The current boot scripts do not consume this field; it is retained for API clients of the iSCSI compatibility backend. |
-| `nbft_secret` | The Worker’s NVMe-oF authentication key (DHHC-1, the `credentials` table in `state/kurrent.db` indexed by worker_id, see [System disks](./disks.md)). **Injected only when the Worker is bound, has a key entry, and TPM attestation passes**; not returned when there is no key / the Worker is unbound / the request is unverified / the request is denied. Consumed by the firmware as `nvme://...?secret=${nbft-secret}` (on nvmet backends a missing key withholds the whole `/boot-vars` payload and the menu refuses to boot) |
-| `nbft_tls_psk` | Pre-shared key for NVMe/TCP TLS: a **pure function of the authentication key** (`HMAC-SHA256(raw_key, b"kurrent-nvme-tls-psk-v1")` → 64 hex, see [System disks](./disks.md); no separate storage field — rotating or revoking the key rotates or revokes the PSK atomically). Returned **only when all four hold: the Worker is bound with a key, TPM attestation passes, the backend is nvmet, and the Agent reports a ready data-plane port**; otherwise the whole boot-variable payload is withheld (boot refused, audited) — encryption is the default and there is no plaintext fallback. The firmware uses it for its own handshake on that port and hands it to the initramfs via the NBCT table, which reconnects with `--tls` on the same port |
-| `nbft_tls_port` | Data-plane port (shared by the firmware and kernel boot segments; read live from the Agent’s `/capabilities.port.trsvcid` — capability is truth, same live-query rule as `iscsi_sep`/`backend`); returned under the same conditions as `nbft_tls_psk`. The menu appends `&tls_psk=${nbft-tls-psk}&tls_trsvcid=${nbft-tls-port}` to the sanboot URI |
+| `nvmeof_secret` | The Worker’s NVMe-oF authentication key (DHHC-1, the `credentials` table in `state/kurrent.db` indexed by worker_id, see [System disks](./disks.md)). **Injected only when the Worker is bound, has a key entry, and TPM attestation passes**; not returned when there is no key / the Worker is unbound / the request is unverified / the request is denied. Consumed by the firmware as `nvme://...?secret=${nvmeof-secret}` (on nvmet backends a missing key withholds the whole `/boot-vars` payload and the menu refuses to boot) |
+| `nvmeof_tls_psk` | Pre-shared key for NVMe/TCP TLS: a **pure function of the authentication key** (`HMAC-SHA256(raw_key, b"kurrent-nvme-tls-psk-v1")` → 64 hex, see [System disks](./disks.md); no separate storage field — rotating or revoking the key rotates or revokes the PSK atomically). Returned **only when all four hold: the Worker is bound with a key, TPM attestation passes, the backend is nvmet, and the Agent reports a ready data-plane port**; otherwise the whole boot-variable payload is withheld (boot refused, audited) — encryption is the default and there is no plaintext fallback. The firmware uses it for its own handshake on that port and hands it to the initramfs via the NBCT table, which reconnects with `--tls` on the same port |
+| `nvmeof_tls_port` | Data-plane port (shared by the firmware and kernel boot segments; read live from the Agent’s `/capabilities.port.trsvcid` — capability is truth, same live-query rule as `iscsi_sep`/`backend`); returned under the same conditions as `nvmeof_tls_psk`. The menu appends `&tls_psk=${nvmeof-tls-psk}&tls_trsvcid=${nvmeof-tls-port}` to the sanboot URI |
 | `hostnqn` | The Worker’s initiator Host NQN (disk NQN prefix + `:host.<worker_id>`, in the same namespace as the disk NQN and matching the host entry registered in nvmet-host); **injected when the default disk carries an NQN**. Consumed by the firmware: iPXE nvmetcp defaults hostnqn to `nqn.2014-08.org.ipxe:<uuid>` (falling back to `:ipxe` without a UUID); a mismatch against the registered value fails strict-mode authentication, so it must be overridden with this field (firmware patch `0005` supports the `hostnqn` setting) |
 | `os` | The OS name of the Worker’s default boot disk (the disk for `default_disk`; if not set, the first disk; the disk record is authoritative) — the menu keeps a single generic OS item (`boot-os`), and this variable is display-only for the menu label; the data-plane path comes from `disk_nqn`. Not returned when the Worker has no system disk (reboot loop waits for disk creation). |
 | `os_version` | Version annotation of the default boot disk (disk record `os_version`; `''` = no version) — omitted when empty; the `os-label` assembly in menu.ipxe adapts (shows `os version` when present). Not returned when the Worker has no system disk. |
@@ -162,7 +192,7 @@ Enrollment and claiming are logged as operations (`device.register` / `device.cl
 
 ### Anti-Impersonation (Binding as Authentication)
 
-When a request carries a `mac`, the Control Plane verifies the Worker that the device is **bound to** (`bound_worker_id`, the binding authority); if it does not match (device bound to another Worker / unbound / unknown), the request is **denied** — an empty script is returned and the boot vars are not leaked. Requests without a `mac` (hostname only) cannot be verified: with attestation enforcement on (the default) they are **rejected** (`missing_mac`); when it is explicitly off, only menu/navigation variables are served and credentials are never injected. This makes the device↔Worker binding and TPM attestation the boot-time authentication boundary: only the bound device, after attestation passes, can receive the Worker's boot configuration and data-plane credentials (e.g., `disk_nqn` / `nbft_secret` / `nbft_tls_psk`).
+When a request carries a `mac`, the Control Plane verifies the Worker that the device is **bound to** (`bound_worker_id`, the binding authority); if it does not match (device bound to another Worker / unbound / unknown), the request is **denied** — an empty script is returned and the boot vars are not leaked. Requests without a `mac` (hostname only) cannot be verified: with attestation enforcement on (the default) they are **rejected** (`missing_mac`); when it is explicitly off, only menu/navigation variables are served and credentials are never injected. This makes the device↔Worker binding and TPM attestation the boot-time authentication boundary: only the bound device, after attestation passes, can receive the Worker's boot configuration and data-plane credentials (e.g., `disk_nqn` / `nvmeof_secret` / `nvmeof_tls_psk`).
 
 ### Query Parameters
 
@@ -179,14 +209,14 @@ When a request carries a `mac`, the Control Plane verifies the Worker that the d
 It is recommended to pass at least one of `mac` or `hostname`. From iPXE, it is best to pass both:
 
 ```ipxe
-set q-mac ${mac}
-set q-hostname ${hostname}
+set q-mac ${netX/mac}
+isset ${hostname} && set q-hostname ${hostname} || set q-hostname
 /boot-vars?mac=${q-mac:uristring}&hostname=${q-hostname:uristring}
 ```
 
 Query parameter values must be URL-encoded. iPXE's `:uristring` overrides the setting's native type, so non-string settings such as `mac` and `uuid` must first be stored in string variables with `set` before encoding.
 
-> **Note**: Although `${mac:hexraw}` is technically equivalent to `${mac}` (both are normalized), some real iPXE firmware expands the `hexraw` modifier incorrectly (possibly empty). In practice, you must use colon-separated `${mac}` — do not change it back to `hexraw`.
+> **Note**: The device identity MAC is taken from the NIC setting `${netX/mac}`; `${mac}` is provided only by DHCPv4 and is empty on IPv6-only networks. Although `${mac:hexraw}` is technically equivalent to `${mac}` (both are normalized), some real iPXE firmware expands the `hexraw` modifier incorrectly (possibly empty), so `hexraw` is not used either.
 
 ### curl (iPXE Format)
 
@@ -204,9 +234,9 @@ set base-iqn iqn.2026-07.com.kurrent
 set storager-ip 192.168.80.3
 set data-plane-adrfam ipv4
 set storager-uri-host 192.168.80.3
-set nbft-secret DHHC-1:01:<base64>   # only when NVMe-oF authentication is enabled (see "System Disks and Credentials")
-set nbft-tls-psk <64 hex>            # derived from the authentication key
-set nbft-tls-port 4421
+set nvmeof-secret DHHC-1:01:<base64>   # only when NVMe-oF authentication is enabled (see "System Disks and Credentials")
+set nvmeof-tls-psk <64 hex>            # derived from the authentication key
+set nvmeof-tls-port 4421
 set hostnqn nqn.2026-07.com.kurrent:host.0a1b2c3d4e5f
 set os ubuntu
 set menu-default boot-os
@@ -245,9 +275,9 @@ Example success response:
   "storager_ip": "192.168.80.3",
   "data_plane_adrfam": "ipv4",
   "storager_uri_host": "192.168.80.3",
-  "nbft_secret": "DHHC-1:01:<base64>",
-  "nbft_tls_psk": "<64 hex>",
-  "nbft_tls_port": "4421",
+  "nvmeof_secret": "DHHC-1:01:<base64>",
+  "nvmeof_tls_psk": "<64 hex>",
+  "nvmeof_tls_port": "4421",
   "hostnqn": "nqn.2026-07.com.kurrent:host.0a1b2c3d4e5f",
   "os": "ubuntu",
   "menu_default": "boot-os",
@@ -289,8 +319,8 @@ In `tftp/boot.ipxe.cfg`, the trust chain of the unsigned debugging scripts fetch
 ```ipxe
 # Stage 3: challenge-attest — a non-secret nonce binds this boot
 # Snapshot native settings into string variables before :uristring encoding
-set q-mac ${mac}
-set q-hostname ${hostname}
+set q-mac ${netX/mac}
+isset ${hostname} && set q-hostname ${hostname} || set q-hostname
 :challenge
 chain --autofree ${https-url}devices/challenge?mac=${q-mac:uristring} && goto quoted || goto bootvars
 
@@ -311,12 +341,12 @@ chain --autofree ${https-url}boot-vars?mac=${q-mac:uristring}&hostname=${q-hostn
 
 :vars-done
 isset ${iscsi-sep} || set iscsi-sep :::1:
-isset ${hostname} && set initiator-iqn ${base-iqn}:${hostname} || set initiator-iqn ${base-iqn}:${mac}
+isset ${hostname} && set initiator-iqn ${base-iqn}:${hostname} || set initiator-iqn ${base-iqn}:${netX/mac}
 ```
 
 `${quote}` / `${quote-sig}` are iPXE variables written by the firmware (hyphenated names); the request parameters are `quote` / `quote_sig`. On success, the returned `disk-nqn` / `storager-ip` may override the static defaults; derived variables are re-built at `:vars-done`. `base-iqn` is used to derive `initiator-iqn`; the default `iscsi-sep` does not participate in menu assembly.
 
-In `menu.ipxe`, the main boot entry assembles the NVMe-oF root-path (`set root-path nvme://${storager-uri-host}:${nbft-tls-port}/${disk-nqn}`, with `?secret=` appended when `nbft-secret` is injected and `&tls_psk=…&tls_trsvcid=…` appended from the injected TLS variables; `nbft-tls-port` / `nbft-tls-psk` are required — their absence means the target is not encryption-ready, and the entry drops to `failed` instead of assembling a plaintext URI). Only the IPv4 branch sets `netX/gateway ${storager-ip}`; the IPv6 branch uses routes supplied by RA/DHCPv6 and never writes the data-plane target into the IPv4 gateway.
+In `menu.ipxe`, the main boot entry assembles the NVMe-oF root-path (`set root-path nvme://${storager-uri-host}:${nvmeof-tls-port}/${disk-nqn}`, with `?secret=` appended when `nvmeof-secret` is injected and `&tls_psk=…&tls_trsvcid=…` appended from the injected TLS variables; `nvmeof-tls-port` / `nvmeof-tls-psk` are required — their absence means the target is not encryption-ready, and the entry drops to `failed` instead of assembling a plaintext URI). Only the IPv4 branch sets `netX/gateway ${storager-ip}`; the IPv6 branch uses routes supplied by RA/DHCPv6 and never writes the data-plane target into the IPv4 gateway.
 
 ### Agent Data-Plane Address
 
@@ -325,11 +355,11 @@ In `menu.ipxe`, the main boot entry assembles the NVMe-oF root-path (`set root-p
 ```yaml
 agents:
   a1b2c3d4e5f6:
-    base_url: http://host.docker.internal:4840
+    base_url: https://192.168.80.3:4840
     storager_ip: 192.168.80.3
 ```
 
-For nvmet backends, `/boot-vars` requires a literal IP data-plane address matching the `adrfam` of the Agent-reported port; falling back to the `base_url` hostname is kept for iSCSI backends only. When `base_url` is `host.docker.internal`, this fallback value is not suitable for physical Workers.
+The Agent uses host networking and listens directly on 4840. For nvmet backends, `/boot-vars` requires a literal IP data-plane address matching the `adrfam` of the Agent-reported port; falling back to the `base_url` hostname is kept for iSCSI backends only. Bracket IPv6 literals in `base_url` (for example `https://[fd00:80::3]:4840`); `storager_ip` stays bare.
 
 ### Deployment Enrollment Window & Attestation Enforcement (/settings/enrollment-window, /settings/enforcement)
 

@@ -117,20 +117,13 @@ curl -s "$BASE_URL/boot-vars?mac=000c29b98b2d&hostname=worker-01&format=json"
 
 ### 查 Agent 配置和能力
 
-`state/kurrent.db 的 agents 表` 由控制面容器内部读取。Agent 如果和控制面在同一台宿主机上，不能写 `http://localhost:4840`——容器里的 `localhost` 指向控制面容器自己。
-
-默认 compose 已配置：
+`state/kurrent.db 的 agents 表` 由控制面容器内部读取。控制面与 Agent 都使用宿主网络，同宿主机上的 Agent 直接监听宿主 4840，因此 `base_url` 写宿主可达地址即可，例如 `https://192.168.1.10:4840`（IPv6 地址加方括号：`https://[fd00:80::2]:4840`）：
 
 ```yaml
-extra_hosts:
-  - "host.docker.internal:host-gateway"
+base_url: https://192.168.1.10:4840
 ```
 
-因此同宿主机上的 Agent 建议写：
-
-```yaml
-base_url: http://host.docker.internal:4840
-```
+Agent 以 HTTPS（mTLS）提供服务，探测与调用要求 `https://`。
 
 ```bash
 curl -s "$BASE_URL/agents?live=true" \

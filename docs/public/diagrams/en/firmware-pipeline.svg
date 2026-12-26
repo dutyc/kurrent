@@ -28,7 +28,7 @@
 
     <rect x="216" y="190" width="120" height="70" rx="7" fill="#faf9f6" stroke="#c9c2b6"/>
     <text x="230" y="214" font-size="12" font-weight="600" fill="#151412">patches</text>
-    <text x="230" y="232" font-size="10" fill="#6f6a61">0001–0012</text>
+    <text x="230" y="232" font-size="10" fill="#6f6a61">0001–0014</text>
     <text x="230" y="248" font-size="10" fill="#8d867b">file order</text>
 
     <rect x="360" y="190" width="120" height="70" rx="7" fill="#faf9f6" stroke="#c9c2b6"/>

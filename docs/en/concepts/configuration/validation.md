@@ -14,7 +14,10 @@ sudo kurrent config show                  # Effective declaration with defaults 
 | --- | --- |
 | `extra="forbid"` | Unknown fields, typos and old keys are rejected |
 | Default injection | Missing policy blocks use schema defaults |
-| Cross-field checks | Subnet/gateway/pool consistency, token TTL caps, certificate day caps and more |
+| Cross-field checks | Subnet/gateway/pool consistency, at least one of `ipv4`/`ipv6`, token TTL caps, certificate day caps and more |
+| Address families | `spec.networking` accepts only `interface`, `ipv4` and `ipv6`; legacy flat fields are rejected, as are explicit `null` blocks. When `ipv6` is present, `bootServerIp` is required, must be a single IPv6 address inside the subnet and outside the DHCP pool; `ipv6.dns` and `bootServerIp` reject CIDRs, zone ids, IPv4-mapped, link-local, unspecified, multicast and loopback addresses at declaration time, and `bootServerIp` must not be the subnet network address |
+| URL fields | Control-plane URLs and `advertiseUrl` accept only absolute http(s) URLs without userinfo, query or fragment; IPv6 hosts must be bracketed, and zone ids, unbracketed IPv6 and IPv4-mapped IPv6 are rejected |
+| Data-plane address | `storagerIp` and `--storager-ip` reject zone ids, IPv4-mapped IPv6, and loopback, unspecified, link-local and multicast addresses; the control-plane iSCSI hostname fallback remains unchanged |
 | Paths/NQN | Absolute paths, NQN namespace and addresses are validated at declaration time; node identity is checked against the state file by join |
 | Version lock | `apiVersion` and `kind` must match |
 
@@ -25,7 +28,7 @@ sudo kurrent init --system
 ```
 
 1. build the validation image (internal step);
-2. validate the declaration with the runtime schema inside the image;
+2. validate the declaration with the runtime schema inside the image; when `spec.networking.ipv6` is present, the effective server certificate SAN and HTTP redirect allowlist automatically include `IP:<bootServerIp>` without writing it back to the declaration; the default SAN follows the declared families (IPv4 defaults to `IP:127.0.0.1,DNS:localhost`; IPv6 appends `bootServerIp`);
 3. apply the declaration to `control_plane/kurrent.yaml`, then to `/etc/kurrent/kurrent.yaml` for system deployments;
 4. start or recreate containers and restart the control plane;
 5. wait for `/healthz`; a failed startup derivation returns 503;

@@ -78,7 +78,7 @@ curl -s -D - "$BASE_URL/status" \
   "agents": [
     {
       "id": "a1b2c3d4e5f6",
-      "base_url": "http://a1b2c3d4e5f6:8000",
+      "base_url": "https://192.168.80.3:4840",
       "enabled": true,
       "role": {"disk": true, "cd": false},
       "tags": ["storage"],
@@ -102,14 +102,33 @@ curl -s -D - "$BASE_URL/status" \
       {"path": "/tftp/boot.ipxe", "host_path": "tftp/boot.ipxe", "status": "missing", "file": "boot.ipxe"}
     ],
     "menu": {"status": "unavailable", "items": 0},
+    "ipv6": {"bootfile_urls": []},
     "secureboot": {
       "present": false,
       "status": "missing",
-      "artifact": "snponly-sb.efi",
-      "path": "/tftp/secureboot/snponly-sb.efi",
+      "manifest_present": false,
       "manifest_matches": false,
+      "noshell_matches": false,
+      "signer": null,
+      "signer_present": false,
+      "built_at": null,
+      "upstream_commit": null,
+      "tofu": null,
       "boot_https_port": 4443,
-      "boot_ca_present": true
+      "port_matches": false,
+      "boot_ca_present": true,
+      "boot_ca_sha256": "<sha256>",
+      "boot_ca_matches": false,
+      "controller_source": null,
+      "controller": null,
+      "controller_url_host": null,
+      "controller_matches": false,
+      "declared_boot_ips": ["127.0.0.1"],
+      "artifacts": {
+        "snponly": {"file": "snponly-sb.efi", "path": "/tftp/secureboot/snponly-sb.efi", "present": false, "sha256": null, "size": null, "sha256_matches": false, "size_matches": false, "matches": false},
+        "ipxe": {"file": "ipxe-sb.efi", "path": "/tftp/secureboot/ipxe-sb.efi", "present": false, "sha256": null, "size": null, "sha256_matches": false, "size_matches": false, "matches": false}
+      },
+      "noshell_artifacts": {}
     }
   },
   "enrollment_window": {

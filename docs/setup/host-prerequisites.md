@@ -25,7 +25,7 @@
 | 架构与固件 | x86_64；仅 UEFI 引导，需在固件设置中关闭 CSM/Legacy | 没有对应产物，无法进入引导链 |
 | TPM | TPM 2.0（独立 TPM 或 Intel PTT / AMD fTPM）；可创建 ECC P-256 或 RSA-2048 的 AK；SHA-256 PCR 0/2/4/7 可读 | 注册期拒绝入池（`no_tpm`）；证明失败不下发凭据 |
 | Secure Boot | 未锁厂商密钥（Setup Mode 或可关闭）；首次网络启动经部署注册窗口写入 PK / KEK / db，db 含站点签名证书与 Microsoft UEFI CA | 注册期拒绝入池（`sb_disabled`）；未签名首跳不执行 |
-| 网络引导 | 支持 UEFI IPv4 网络启动（DHCP + TFTP），网卡提供 UEFI SNP 栈 | 无法下载首跳；网卡无 UEFI SNP 时改用全驱动首跳（设备 `boot_firmware=full`） |
+| 网络引导 | 支持 UEFI IPv4/IPv6 网络启动（DHCP/DHCPv6 + TFTP/TFTPv6），网卡提供 UEFI SNP 栈 | 无法下载首跳；网卡无 UEFI SNP 时改用全驱动首跳（设备 `boot_firmware=full`） |
 
 - 本地磁盘不是前提；设备不持有持久状态。
 - CPU 与内存只需满足所装发行版要求。
@@ -46,8 +46,8 @@ SNP 栈只能从 UEFI 设置或厂商文档确认；命令需要 `mokutil` 与 `
 
 ## 网络与端口
 
-- **管理面**：浏览器与存储节点访问 443；可使用 IPv4 或 IPv6（IPv6 访问需将对应地址列入 `spec.serverCert.san`）。
-- **引导面**：当前首跳使用 UEFI IPv4 网络启动，设备访问 DHCP（67/UDP）、TFTP（69/UDP）与引导 HTTPS（4443）；`spec.networking.interface` 绑定这一侧。可选 `spec.networking.ipv6` 在同一接口提供 DHCPv6 与 RA。
+- **管理面**：浏览器与存储节点访问 443；可使用 IPv4 或 IPv6。`spec.networking.ipv6.bootServerIp` 会自动并入生效服务器证书 SAN；其余 IPv6 管理地址需列入 `spec.serverCert.san`。
+- **引导面**：首跳使用 UEFI 网络启动，设备访问 DHCP（67/UDP）、DHCPv6（547/UDP）、TFTP（69/UDP）与引导 HTTPS（4443）；`spec.networking.interface` 绑定这一侧。可选 `spec.networking.ipv6` 在同一接口提供 DHCPv6、RA 与 DHCPv6 引导文件 URL（option 59）。
 
 两侧建议用独立网卡或 VLAN；单网卡时 PXE 网段必须隔离。
 
@@ -73,12 +73,12 @@ SNP 栈只能从 UEFI 设置或厂商文档确认；命令需要 `mokutil` 与 `
 
 ## 宿主基线
 
-控制面只应暴露 22、53/67/69、80/443；存储节点另有 4840/4421。
+控制面宿主只应暴露 22、53/67/69/547、80/443/4443（547 与 ICMPv6 RA 仅在启用 IPv6 网络声明时）；存储节点另有 4840/4421。
 
 - 控制面管理面无 TCP 监听；nvmet-host 走共享卷 UDS。
 - 控制面容器不挂载 `docker.sock`。
 - CA 私钥密文、`kurrent.db 的 users 表`、`kurrent.db 的 sessions 表`、`admin.conf`、`audit.db 的 auth_audit 表` 为 600；CA 主密钥为 32 字节、权限 0400/0600，位于状态根之外。
-- ufw 不过滤 Docker 发布端口；入站限制在 `DOCKER-USER` 链集中配置。
+- 运行时容器统一使用宿主网络并直接监听宿主端口，`ufw`/`nft`（或 `iptables`/`ip6tables`）入站规则直接生效；按部署页的端口清单放通。
 
 `sudo kurrent host check`（分机用 `--role control|storage`，同机用 `all`）；`--strict` 把 SKIP 计为失败。完整检查项见[安全检查清单](../setup/deployment.md#安全检查清单)与[日常运维](../tasks/operations.md#安全基线)。
 

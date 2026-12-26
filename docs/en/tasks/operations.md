@@ -22,8 +22,9 @@ Common changes:
 | `spec.networking` | `kurrent init` | Regenerates `dnsmasq.conf` and restarts dnsmasq |
 | `spec.auth` / `spec.registration` / `spec.credentials` | `kurrent init` | New values are read on the next request or background cycle |
 | `spec.pki` | `kurrent init` | CRL refresh period and token caps change accordingly |
-| `spec.serverCert.san` / `days` | `kurrent init` | Reports drift by default; affects the 443 management certificate and the 4443 boot leaf |
-| `spec.serverCert.rotateOnChange: true` | `kurrent init` | Reissues leaf certificates under the existing CA; devices trust only the boot CA and need no reprovisioning |
+| `spec.serverCert.san` | `kurrent init` | The 443 management certificate reports SAN drift by default; the 4443 boot leaf reissues automatically from the effective SAN (including `ipv6.bootServerIp`) |
+| `spec.serverCert.days` | `kurrent init` | Applies only to the 443 management certificate; drift is reported by default |
+| `spec.serverCert.rotateOnChange: true` | `kurrent init` | Reissues the 443 management certificate under the existing CA; TOFU-pinned fingerprints then require re-trust |
 | `spec.boot` | `kurrent init` | Affects menu timeout and default `/boot-vars` behaviour |
 
 Do not edit `$STATE/control-plane/dnsmasq/dnsmasq.conf` by hand: it is derived from `spec.networking` and regenerated at control-plane startup. `$STATE` is the state root from the deployment record (`/var/lib/kurrent` for system deployments); `kurrent deployment show` prints it.
@@ -42,11 +43,13 @@ The node identity lives in `<state>/storager/state/agent.id`; component certific
 
 ### Server certificate drift
 
-`derived.serverCert.drift` in `config status` lists SAN or validity differences from the declaration. The default behaviour is **report only**; certificates are not reissued. To rotate deliberately:
+`derived.serverCert.drift` in `config status` lists SAN or validity differences between the 443 management certificate and the declaration. The default behaviour for the 443 management certificate is **report only**; it is not reissued. To rotate the 443 management certificate deliberately:
 
 1. Set `spec.serverCert.rotateOnChange: true` and run `kurrent init`.
-2. The control plane reissues the 443 management certificate and the 4443 boot leaf under the existing CA. Devices trust only the boot CA embedded at build time, so a leaf change does not affect admission and requires no NVRAM change.
+2. The control plane reissues the 443 management certificate under the existing CA; unsigned debug artifacts using TOFU must re-pin the new fingerprint.
 3. Set the flag back to `false` when done.
+
+The 4443 boot leaf certificate is not gated by `rotateOnChange`: when its effective SAN changes, fewer than 30 days remain, or the boot CA changes, the control plane reissues it automatically under the current boot CA and reloads nginx. Signed devices trust only the boot CA embedded at build time, so a leaf change does not affect admission and requires no NVRAM change.
 
 Rotating the boot CA itself is a different operation: rebuild the signed firmware; the platform keys (PK / KEK / db) do not change with it, so no re-enrollment is needed.
 
@@ -113,7 +116,7 @@ Recovering a revoked node:
    `kurrent token create --agent-id <id> --cp-url https://<cp-host>`. The WebUI pre-fills
    the controller URL and shows a single-use token plus the join command after issuance
    (plaintext visible once).
-2. Node: run the printed `kurrent join <cp-url> --token <token> --agent-id <id>`.
+2. Node: run the printed `kurrent join <cp-url> --token <token> --agent-id <id> --storager-ip <data-plane-ip>` (omit `--storager-ip` when the node declaration already has `storagerIp`).
 3. Startup self-check: the agent finds the local client / serving serials in the nodes CRL,
    re-enrolls with the new token, and overwrites the local certificates; join then waits
    for the derived credential and restarts nvmet-host automatically.
@@ -245,10 +248,10 @@ When the audit write fails the request returns 503 (fail-closed). Alarm delivery
 sudo kurrent host check --role all    # co-located hosts; use control / storage when split
 ```
 
-- The control-plane host exposes only 22, 53/67/69 and 80/443; storage nodes additionally expose 4840/4421.
+- The control-plane host exposes only 22, 53/67/69/547, 80/443/4443 (547 and ICMPv6 RA only when IPv6 networking is declared); storage nodes additionally expose 4840/4421.
 - Output is `ok` / `warn` / `fail` / `skip`; exit 0 passes, 1 has a FAIL, 2 is a usage error. Firewall checks report `skip` without root, and `--strict` counts `skip` as failure.
 - The nvmet-host management plane uses a shared-volume UDS with no TCP listener.
 - The control-plane container does not mount `docker.sock`.
 - CA private-key ciphertext, the `users` table in `state/kurrent.db`, the `sessions` table in `state/kurrent.db`, `admin.conf` and the `auth_audit` table in `state/audit.db` should be 600; the CA master key must be 32 bytes, mode 0400/0600, outside the state root. `kurrent host check` verifies the master key's presence, length, mode and placement and rejects plaintext CA private keys.
-- Docker-published ports bypass ufw; enforce inbound restrictions in the `DOCKER-USER` chain.
+- All runtime containers use host networking and listen directly on host ports, so `ufw`/`nft` (or `iptables`/`ip6tables`) inbound rules apply directly; allow the ports listed on the [Deployment](../setup/deployment.md) page.
 - Isolate the PXE network as described in [Deployment](../setup/deployment.md), with DHCP snooping, Dynamic ARP Inspection and port security enabled.

@@ -122,31 +122,34 @@ Returns `{"revoked": "a1b2c3"}` on success; `404` when the token does not exist.
 
 ### enroll auto-registration (POST /enroll, nginx entry /api/cp/enroll)
 
-First-report auto-registration: when an `agent` component enrolls (`POST /enroll`, Bearer = bootstrap token bound to that node identity) and the id is absent from the `agents` table in `state/kurrent.db`, the control plane **auto-creates the entry** (role_disk=True, role_cd=False, enabled=True, tags=`("auto", "storage")`; `("auto",)` only for legacy agents that report no capabilities — the **backend type is not written into tags**, it is resolved by `/boot-vars` querying `/capabilities` in real time) and persists the request’s `base_url` field (agent side `spec.agent.advertiseUrl`, control-plane-reachable address) into the registry. The data-plane address comes from the request’s `storager_ip` (agent side `spec.agent.storagerIp`), falling back to the `base_url` host; both must resolve to an IP literal without a zone id or IPv4-mapped IPv6 address, otherwise the request is rejected with 400 (no auto-registration, allowance released). The nickname is not written during bootstrap and is set by an administrator in the WebUI or via `PUT /agents/{agent_id}` after registration. The response carries two certificates (client / serving, issued by the nodes CA, subject = CN only) and **two trust anchors**: `ca_nodes_crt` (validate peer components) and `ca_control_crt` (validate control-plane clients). Rules:
+First-report auto-registration: when an `agent` component enrolls (`POST /enroll`, Bearer = bootstrap token bound to that node identity) and the id is absent from the `agents` table in `state/kurrent.db`, the control plane **auto-creates the entry** (role_disk=True, role_cd=False, enabled=True, tags=`("auto", "storage")`; `("auto",)` only for legacy agents that report no capabilities — the **backend type is not written into tags**, it is resolved by `/boot-vars` querying `/capabilities` in real time) and persists the request’s `base_url` field (agent side `spec.agent.advertiseUrl`, control-plane-reachable address) into the registry. The data-plane address comes from the request’s `storager_ip` (agent side `spec.agent.storagerIp`), falling back to the `base_url` host; that data-plane address must be a bare IP literal without a zone id, IPv4-mapped IPv6, loopback, unspecified, link-local or multicast addresses, otherwise the request is rejected with 400 (no auto-registration, allowance released). The nickname is not written during bootstrap and is set by an administrator in the WebUI or via `PUT /agents/{agent_id}` after registration. The response carries two certificates (client / serving, issued by the nodes CA, subject = CN only) and **two trust anchors**: `ca_nodes_crt` (validate peer components) and `ca_control_crt` (validate control-plane clients). Rules:
 
 - Token validation: format / registry entry / component match / binding match (`agent_id` equals the ledger entry) / not expired; on success an allowance is **reserved atomically** and released if certificate issuance fails; single-use by default (`max_uses` can raise it)
 - `/enroll/renew` uses the component’s existing client cert (nginx forces mTLS on that path; the issuer must be the nodes CA → class=component; human certs get `403`), and re-signs only when CN == `<prefix>-<agent_id>`
 - The response includes `renew_threshold` (`spec.pki.renewThreshold`, default 0.2): components persist it as `policy.json` and renew when the certificate's remaining lifetime drops below it; legacy components ignore the field (keep the built-in default)
 - `nvmet-host` components are **not auto-registered** (they share the agent_id; the agent component must be registered first — otherwise 400, container restart retries; the allowance is not consumed)
-- A non-empty `base_url` must start with `http://` / `https://`, otherwise 400 (no auto-registration)
-- The data-plane address must be an IP without a zone id or IPv4-mapped IPv6 address: `storager_ip` falls back to the `base_url` host, and a hostname (such as `host.docker.internal` in single-host labs) is not routable — auto-registration is rejected with 400 and the message points at `spec.agent.storagerIp`; `/boot-vars` projects this address as the data-plane address
+- A non-empty `base_url` must be an absolute http(s) URL without userinfo, query or fragment, with IPv6 hosts bracketed; otherwise 400 (no auto-registration)
+- The data-plane address must be a bare IP: `storager_ip` falls back to the `base_url` host, and a hostname or loopback, unspecified, link-local, multicast, zone-id or IPv4-mapped address is rejected with 400 and the message points at `spec.agent.storagerIp`; `/boot-vars` projects this address as the data-plane address
 - When an already-registered agent enrolls/renews again, only `role.cd` is refreshed; **`base_url` is not written back to the registry** (the registered value is maintained by an administrator via `PUT /agents/{id}`), and a reported host that differs from the registered one only records an `agent.address.drift` audit entry (report-only, never rewritten); control-plane attributes `enabled` / `storager_ip` / `tags` / `remark` are **left untouched**, and fields the node does not report keep their current values
 - An agent reporting `backend=nvmet` gets an extra `nvmet_token` field in the response (derived nvmet-host credential); stgt/lio backends and legacy agents have no such field
 - The response also carries `nodes_crl` / `control_crl` (concatenated per-root CRLs), `ca_nodes_crt` / `ca_control_crt` (concatenated per-root trust bundles) and `next_update`, which components persist for inbound/outbound revocation checks; if CRL generation fails these fields are omitted (best effort) and the component fetches them via `/enroll/crl` after startup
 
 ### One-command join (node side)
 
-Declarative workflow (declaration-driven config, CLI as tooling): the control plane issues the token and prints a **join command carrying the control-plane URL and the node id**; pasting it on the storage node yields both the address and the identity — the node declaration `storager/kurrent.yaml` is auto-generated from defaults when missing (the address synced into `spec.controlPlane.url`) or read in and merged when present, and the identity is written to `storager/state/agent.id` under the node state root (the first run must provide `--agent-id`; reruns must match the state file), then the agent is converged-started (idempotent, re-runnable; use `--dir` to point at the repository root or the `storager` directory from outside, and `--cp-ca` to supply the controller trust anchor on split hosts):
+Declarative workflow (declaration-driven config, CLI as tooling): the control plane issues the token and prints a **join command carrying the control-plane URL, node id and data-plane address** (the CLI takes the data-plane address with `--storager-ip` and uses the `DATA_PLANE_IP` placeholder when omitted; the WebUI collects it in the issue form); pasting it on the storage node yields the address and identity — the node declaration `storager/kurrent.yaml` is auto-generated from defaults when missing (the address synced into `spec.controlPlane.url`) or read in and merged when present, and the identity is written to `storager/state/agent.id` under the node state root (the first run must provide `--agent-id`; reruns must match the state file), then the agent is converged-started (idempotent, re-runnable; use `--dir` to point at the repository root or the `storager` directory from outside, and `--cp-ca` to supply the controller trust anchor on split hosts):
 
 ```bash
 # Control plane (issue a node-bound bootstrap token; --cp-url = control-plane HTTPS entry reachable
 # from the storage node, derived from --server otherwise; omitting --agent-id makes the control plane
-# allocate a new 12-lowercase-hex identity; an explicit id binds an existing identity for recovery):
-kurrent token create --cp-url https://<cp-host>
+# allocate a new 12-lowercase-hex identity; an explicit id binds an existing identity for recovery;
+# --storager-ip = storage-node data-plane address written into the join command):
+kurrent token create --cp-url https://<cp-host> --storager-ip <data-plane-ip>
 
-# Storage node (paste the join command printed above; the node id was allocated by the control plane and is already included; business keys can be pre-declared via kurrent config print node-defaults):
+# Storage node (paste the join command printed above; the node id and data-plane address are already included; business keys can be pre-declared via kurrent config print node-defaults):
 kurrent join https://<cp-host> --token a1b2c3.0123456789abcdef --agent-id <agent_id-from-response> --storager-ip <data-plane-ip>
 ```
+
+Bracket IPv6 literals in URLs (for example `https://[fd00:80::2]` or `--cp-url https://[fd00:80::2]`); `--storager-ip` stays bare.
 
 ### GET /enroll/crl (component CRL distribution)
 
@@ -331,7 +334,7 @@ Recovery after revocation (no local certificate deletion):
 1. Issue a new node-bound bootstrap token (WebUI "Certificates" → "Storage nodes" →
    "Recover", or `kurrent token create --agent-id <id>`); revocation deleted the old
    tokens, so they cannot be reused
-2. Run `kurrent join <cp-url> --token <token> --agent-id <id>` on the node
+2. Run `kurrent join <cp-url> --token <token> --agent-id <id> --storager-ip <data-plane-ip>` on the node (omit `--storager-ip` when the node declaration already has `storagerIp`)
 3. At startup the agent checks the local client / serving serials; a CRL hit makes it
    re-enroll with the new token and overwrite the local certificates (no manual deletion).
    join waits for the agent to write the derived nvmet-host credential, then restarts

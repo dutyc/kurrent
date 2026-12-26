@@ -95,17 +95,17 @@ sudo kurrent config status
 
 ```bash
 # 控制面：签发绑定节点身份的 bootstrap token，输出完整 join 命令
-kurrent token create --agent-id 3f2a9c1d8b7e --cp-url https://192.168.80.1
+kurrent token create --agent-id 3f2a9c1d8b7e --cp-url https://192.168.80.1 --storager-ip 192.168.80.10
 
 # 节点：粘贴上一步输出的命令
 kurrent join https://192.168.80.1 --token <token> --agent-id 3f2a9c1d8b7e --storager-ip 192.168.80.10
 ```
 
-`--agent-id` 是节点身份，只接受 12 位小写十六进制。省略时由控制面在签发 bootstrap token 时分配；显式传入则绑定已有身份，用于恢复。`kurrent token create` 与 WebUI 都只消费响应返回的 `agent_id`。
+`--agent-id` 是节点身份，只接受 12 位小写十六进制。省略时由控制面在签发 bootstrap token 时分配；显式传入则绑定已有身份，用于恢复。`kurrent token create` 与 WebUI 都只消费响应返回的 `agent_id`。`--storager-ip` 仅写入输出的 join 命令，不随 token 请求提交；省略时输出占位符 `DATA_PLANE_IP`。
 
 join 首次执行把身份写入节点状态根下的 `storager/state/agent.id`，之后重跑须与状态文件一致。昵称属于控制面台账，用 `kurrent agents edit <id> --remark <text>` 设置。
 
-控制面入口是 origin 地址（可带反向代理路径）；误贴的 `/api/cp` 后缀会在写声明前自动去除。`--storager-ip` 写入 `spec.agent.storagerIp`（IPv4/IPv6 字面量，不得带 zone id 或为 IPv4-mapped IPv6 地址）；nvmet 后端自动生成声明或声明未填该字段时必须提供，stgt/lio 可省略。
+控制面入口是 origin 地址（可带反向代理路径）；误贴的 `/api/cp` 后缀会在写声明前自动去除。控制面入口为 IPv6 时必须加方括号（例如 `https://[fd00:80::1]`）。`--storager-ip` 写入 `spec.agent.storagerIp`（IPv4/IPv6 裸字面量，不得带 zone id、为 IPv4-mapped IPv6，也不得为回环、未指定、链路本地或组播地址）；nvmet 后端自动生成声明或声明未填该字段时必须提供，stgt/lio 可省略。
 
 `join` 的行为：
 
@@ -130,7 +130,7 @@ sudo kurrent host check --role control -o json --strict
 
 只读本地检查，不访问管理 API，控制面未启动时也可用。
 
-两种角色都检查公共 TCP 监听、Docker 守护进程 TCP 暴露与 `DOCKER-USER`/ufw，端口白名单按角色区分（control：22/53/67/69/80/443；storage：22/4840/4421）。
+两种角色都检查公共 TCP/UDP 监听（分别使用 `ss -lnt` 与 `ss -lnu`，覆盖 IPv4 与 IPv6）、Docker 守护进程 TCP 暴露与 ufw/nft/iptables/ip6tables 入站规则，端口白名单按角色与协议区分（control：TCP 22/53/80/443/4443，UDP 53/67/69/547；storage：TCP 22/4840/4421，无 UDP）。异常项带 `tcp` / `udp` 协议前缀。
 
 - `control` 另查控制面容器暴露面、凭据权限、状态根（须在仓库外、0700、属主正确，且与部署记录一致）以及 CA 主密钥（存在、32 字节、权限 0400/0600、位于状态根之外）。
 - `storage` 另查 nvmet / nvmet-tcp 模块、configfs 与 `tlshd`。
@@ -145,12 +145,14 @@ sudo kurrent host check --role control -o json --strict
 ```bash
 kurrent token create --agent-id 3f2a9c1d8b7e
 kurrent token create --agent-id 3f2a9c1d8b7e --uses 20
+kurrent token create --agent-id 3f2a9c1d8b7e --storager-ip 192.168.80.10
 ```
 
 - 默认一次性、60 分钟（TTL 由控制面声明 `spec.pki.bootstrapTokenTtlMinutes` 决定）；
 - 绑定 `agent_id`（12 位小写 hex），enroll 只接受同一身份；
 - `--uses` 放开使用次数（1..1000，且不超过控制面 `spec.pki.bootstrapTokenMaxUses`，默认 100）；
-- 输出带控制面地址与节点 id 的 join 命令。
+- `--storager-ip` 把存储节点数据面地址写入输出的 join 命令（不随 token 请求提交）；省略时命令保留 `DATA_PLANE_IP` 占位符；
+- 输出带控制面地址、节点 id 与数据面地址的 join 命令。
 
 ### 管理 token
 

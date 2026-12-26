@@ -25,7 +25,7 @@ These requirements apply to the `main` line; devices without a TPM use the `lega
 | Architecture and firmware | x86_64; UEFI boot only, with CSM/Legacy disabled | No matching artifact exists, so the boot chain cannot start |
 | TPM | TPM 2.0 (discrete TPM or Intel PTT / AMD fTPM); can create an ECC P-256 or RSA-2048 AK; SHA-256 PCR 0/2/4/7 readable | Registration is rejected (`no_tpm`); failed attestation withholds credentials |
 | Secure Boot | Not locked to vendor keys (Setup Mode or can be disabled); the first network boot writes PK / KEK / db through the deployment enrollment window, and db includes the site certificate and the Microsoft UEFI CA | Registration is rejected (`sb_disabled`); an unsigned first hop never runs |
-| Network boot | UEFI IPv4 network boot (DHCP + TFTP) with a UEFI SNP stack on the NIC | The first hop cannot be downloaded; NICs without a UEFI SNP must use the all-driver first hop (`boot_firmware=full`) |
+| Network boot | UEFI IPv4/IPv6 network boot (DHCP/DHCPv6 + TFTP/TFTPv6) with a UEFI SNP stack on the NIC | The first hop cannot be downloaded; NICs without a UEFI SNP must use the all-driver first hop (`boot_firmware=full`) |
 
 - A local disk is not a prerequisite; the device holds no persistent state.
 - CPU and memory only need to meet the installed distribution's requirements.
@@ -46,8 +46,8 @@ Whether a NIC provides an SNP stack can only be confirmed in UEFI setup or from 
 
 ## Network and ports
 
-- **Management plane**: browsers and storage nodes reach 443 over IPv4 or IPv6 (include the IPv6 address in `spec.serverCert.san` for IPv6 access).
-- **Boot plane**: the current first hop uses UEFI IPv4 network boot, with devices reaching DHCP (67/UDP), TFTP (69/UDP) and boot HTTPS (4443); `spec.networking.interface` binds this side. The optional `spec.networking.ipv6` block provides DHCPv6 and RA on the same interface.
+- **Management plane**: browsers and storage nodes reach 443 over IPv4 or IPv6. `spec.networking.ipv6.bootServerIp` is added automatically to the effective server certificate SAN; any other IPv6 management address must be listed in `spec.serverCert.san`.
+- **Boot plane**: the first hop uses UEFI network boot, with devices reaching DHCP (67/UDP), DHCPv6 (547/UDP), TFTP (69/UDP) and boot HTTPS (4443); `spec.networking.interface` binds this side. The optional `spec.networking.ipv6` block provides DHCPv6, RA and the DHCPv6 bootfile URL (option 59) on the same interface.
 
 Prefer a dedicated NIC or VLAN for each side; with one NIC the PXE segment must be isolated.
 
@@ -73,12 +73,12 @@ Both hosts need Docker, Compose v2, `git`, `curl`, `jq`, `openssl` and Go 1.27+ 
 
 ## Host baseline
 
-The control plane should expose only 22, 53/67/69 and 80/443; storage nodes additionally expose 4840/4421.
+The control-plane host should expose only 22, 53/67/69/547, 80/443/4443 (547 and ICMPv6 RA only when IPv6 networking is declared); storage nodes additionally expose 4840/4421.
 
 - The control-plane management plane has no TCP listener; nvmet-host uses a shared-volume UDS.
 - Control-plane containers do not mount `docker.sock`.
 - CA private-key ciphertext, the `users` table in `state/kurrent.db`, the `sessions` table in `state/kurrent.db`, `admin.conf` and the `auth_audit` table in `state/audit.db` are 600; the CA master key is 32 bytes, mode 0400/0600 and outside the state root.
-- ufw does not filter Docker-published ports; restrict inbound traffic in the `DOCKER-USER` chain.
+- All runtime containers use host networking and listen directly on host ports, so `ufw`/`nft` (or `iptables`/`ip6tables`) inbound rules apply directly; allow the ports listed on the deployment page.
 
 `sudo kurrent host check` (`--role control|storage` when split, `all` when co-located); `--strict` counts SKIP as failure. The full checklist is in the [Security Checklist](../setup/deployment.md#security-checklist) and [Operations](../tasks/operations.md#security-baseline).
 

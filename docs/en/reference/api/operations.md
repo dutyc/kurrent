@@ -117,20 +117,13 @@ curl -s "$BASE_URL/boot-vars?mac=000c29b98b2d&hostname=worker-01&format=json"
 
 ### Check Agent Configuration and Capabilities
 
-Note: the `agents` table in `state/kurrent.db` is read from inside the Control Plane container. If an Agent is on the same host as the Control Plane, you cannot use `http://localhost:4840` because `localhost` inside the container points to the Control Plane container itself.
-
-The default Compose file already configures:
+The `agents` table in `state/kurrent.db` is read from inside the Control Plane container. The control plane and Agents both use host networking, so an Agent on the same host listens directly on host port 4840; set `base_url` to a host-reachable address such as `https://192.168.1.10:4840` (bracket IPv6: `https://[fd00:80::2]:4840`):
 
 ```yaml
-extra_hosts:
-  - "host.docker.internal:host-gateway"
+base_url: https://192.168.1.10:4840
 ```
 
-Therefore, for an Agent on the same host, configure it as:
-
-```yaml
-base_url: http://host.docker.internal:4840
-```
+The Agent serves HTTPS (mTLS), so probing and calls require `https://`.
 
 ```bash
 curl -s "$BASE_URL/agents?live=true" \

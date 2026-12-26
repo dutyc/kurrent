@@ -9,7 +9,7 @@ References: [Configuration](../reference/configuration.md) (declarations), [CLI]
 ## Preparation
 
 - Hosts and devices meet the [deployment prerequisites](../setup/host-prerequisites.md): x86_64 UEFI, TPM 2.0, Secure Boot, SNP NIC;
-- the PXE segment is dedicated and the controller is its only DHCP/TFTP/4443 provider;
+- the PXE segment is dedicated and the controller is its only DHCP/DHCPv6, TFTP/TFTPv6 and 4443 provider;
 - the repository, `kurrent` CLI and WebUI build dependencies are ready (installation in the [CLI Reference](../reference/cli.md#install-and-credentials));
 - both repositories use `main`; devices without a TPM use `legacy/no-tpm` on both sides (see [Repositories and Branches](../reference/branches.md)).
 
@@ -26,7 +26,7 @@ A co-located deployment shares one system state root, `/var/lib/kurrent` (root 0
 | Path | Content | Ports |
 | --- | --- | --- |
 | Management | Browsers, storage nodes | 443 |
-| Boot | DHCP, TFTP, boot HTTPS (`spec.networking.interface` binds this side) | 67, 69, 4443 |
+| Boot | DHCP, DHCPv6, TFTP, boot HTTPS (`spec.networking.interface` binds this side) | 67, 69, 547, 4443 |
 | Data | Devices to storage nodes | 4421 |
 
 Example: PXE `192.168.80.0/24`, controller `192.168.80.1`, pool `.50–.100`, gateway `.2`, DNS `223.5.5.5`; management `192.168.1.10`, storage `192.168.1.20`.
@@ -72,21 +72,25 @@ metadata:
 spec:
   networking:
     interface: enp3s0
-    subnet: 192.168.80.0/24
-    dhcpRange: 192.168.80.50,192.168.80.100
-    gateway: 192.168.80.2
-    dns: 223.5.5.5
+    ipv4:
+      subnet: 192.168.80.0/24
+      dhcpRange: 192.168.80.50,192.168.80.100
+      gateway: 192.168.80.2
+      dns: 223.5.5.5
 ```
 
 - `interface`: the PXE-facing interface, not the management NIC.
+- At least one of `ipv4` and `ipv6` is required: keep only `ipv4` for IPv4-only, replace it with `ipv6` for IPv6-only (see the [Configuration Reference](../reference/configuration.md)), and declare both for dual-stack.
 - `dhcpRange`: one `start,end` string.
 
-To open the WebUI by management IP, add the SAN first:
+The default SAN already covers local management and the IPv6 boot address (with `ipv4` it includes `IP:127.0.0.1,DNS:localhost`; with `ipv6` it appends `bootServerIp`). To open the WebUI by management IP, add that address to the server certificate SAN while keeping the loopback entry needed for local management:
 
 ```yaml
   serverCert:
     san: "IP:192.168.1.10,IP:192.168.80.1,IP:127.0.0.1,DNS:localhost"
 ```
+
+An IPv6-only deployment defaults to a SAN containing only `[bootServerIp]`, and `admin.conf` defaults to `https://[bootServerIp]/api/cp`; add any other IPv6 management address to `san`.
 
 ```bash
 sudo kurrent config validate && sudo kurrent config show
@@ -105,8 +109,9 @@ A system deployment also installs the in-repository declaration at `/etc/kurrent
 
 ```bash
 STATE=/var/lib/kurrent
-curl -k https://127.0.0.1/healthz
-curl -ks https://127.0.0.1/ | grep -q '<div id="root">'
+CP=https://127.0.0.1     # IPv6-only: https://[fd00:80::2]
+curl -k "$CP/healthz"
+curl -ks "$CP/" | grep -q '<div id="root">'
 sudo kurrent config status
 ```
 
@@ -123,15 +128,20 @@ api() { sudo curl -sS --cert "$P/pki/users/admin/client.crt" --key "$P/pki/users
   --cacert "$STATE/control-plane/state/certs/server.crt" "https://<controller-management-address>/api/cp$1" "${@:2}"; }
 ```
 
+Bracket IPv6 literals in the management URL (for example `https://[fd00:80::2]/api/cp`).
+
 ### 1.4 Firewall and host baseline
 
+All containers use host networking and listen directly on host ports, so `ufw`/`nft` rules apply to the management, boot and data-plane ports:
+
 ```bash
-sudo ufw allow 67,69/udp && sudo ufw allow 80,443/tcp && sudo ufw reload
-sudo ufw allow 53 && sudo ufw reload    # only when spec.networking.dns points at the controller
+sudo ufw allow 67/udp && sudo ufw allow 69/udp && sudo ufw allow 547/udp
+sudo ufw allow 80/tcp && sudo ufw allow 443/tcp && sudo ufw allow 4443/tcp
+sudo ufw allow 53 && sudo ufw reload    # only when spec.networking.ipv4.dns or ipv6.dns points at the controller
 sudo kurrent host check
 ```
 
-4443 is a Docker-published port and bypasses ufw; restrict it to the boot segment at the network layer per the [Security Checklist](#security-checklist).
+Per the [Security Checklist](#security-checklist), further restrict 4443 to the boot segment.
 
 ### 1.5 Issue the node token
 
@@ -166,12 +176,12 @@ spec:
     url: https://192.168.1.10
 ```
 
-- `advertiseUrl`: controller → Agent 4840 address; must be the storage management address on split hosts.
-- `storagerIp`: address devices use for data-plane 4421 (IPv4 or IPv6 literal, required for nvmet); `join --storager-ip` overrides it.
+- `advertiseUrl`: controller → Agent HTTPS address on port 4840; must be the storage management address on split hosts, with IPv6 bracketed (for example `https://[fd00:80::3]:4840`).
+- `storagerIp`: address devices use for data-plane 4421 (bare IPv4 or IPv6 literal, required for nvmet); `join --storager-ip` overrides it.
 - `diskDir`: absolute path on a mounted data disk.
 - `nqnBase`: consistent across the cluster.
 
-Co-located deployment (controller and storage node on one host): the controller runs in a container, so use `https://host.docker.internal:4840` for `advertiseUrl` (compose already maps it to the host); set `storagerIp` to the PXE-side address (for example `192.168.80.1`) so devices reach 4421 (it can be adjusted on the WebUI Agents detail page after registration); run the host baseline with `kurrent host check --role all`.
+Co-located deployment (controller and storage node on one host): the Agent uses host networking and listens directly on host 4840; set `advertiseUrl` to a controller-reachable address on that host (usually the same host as the controller, for example `https://192.168.1.10:4840`, or `https://[fd00:80::2]:4840` on IPv6-only). Set `storagerIp` to the PXE-side address (for example `192.168.80.1`) so devices reach 4421 (it can be adjusted on the WebUI Agents detail page after registration); run the host baseline with `kurrent host check --role all`.
 
 The identity is not in the declaration; join writes it to `storager/state/agent.id`.
 
@@ -187,6 +197,8 @@ Split hosts supply the controller trust anchor on the first join. The system sta
 ssh admin@192.168.1.10 'sudo cat /var/lib/kurrent/control-plane/state/certs/server.crt' > /tmp/cp-ca.crt
 sudo kurrent join https://192.168.1.10 --token <token> --agent-id 3f2a9c1d8b7e --storager-ip 192.168.1.20 --cp-ca /tmp/cp-ca.crt
 ```
+
+Bracket IPv6 controller addresses (for example `kurrent join https://[fd00:80::2] ...`); `--storager-ip` stays bare.
 
 Validation failures write nothing; reruns are idempotent. The flow is in the [CLI Reference](../reference/cli.md#node-join).
 
@@ -304,8 +316,8 @@ For an empty menu, a data-plane connection failure, an authentication failure or
 
 | Item | Requirement |
 | --- | --- |
-| Network and switching | Dedicated PXE segment with the control plane as the only DHCP/TFTP provider; TFTP root mounts only the first-stage images (`snponly.efi` / `ipxe.efi`) and `boot.ipxe`; switches enable DHCP snooping, DAI, RA guard and port security |
-| Exposed ports | Control plane 22, 53/67/69, 80/443/4443 (4443 boot segment only); storage nodes 4840/4421 |
+| Network and switching | Dedicated PXE segment with the control plane as the only DHCP/DHCPv6 and TFTP/TFTPv6 provider; TFTP root mounts only the first-stage images (`snponly.efi` / `ipxe.efi`) and `boot.ipxe`; switches enable DHCP snooping, DAI, RA guard and port security |
+| Exposed ports | Control plane 22, 53/67/69/547, 80/443/4443 (4443 boot segment only); storage nodes 4840/4421 |
 | Host baseline | `sudo kurrent host check --strict` with no FAIL or SKIP; CA ciphertext, `admin.conf`, credentials and audit files at 600; the CA master key is outside the state root, mode 0400/0600 and 32 bytes long |
 | Registration and attestation | deployment enrollment window opened on demand with a quota and closed afterwards; TPM attestation on by default; devices without a TPM are not admitted |
 | Secure Boot and artifacts | Site signing certificate and the Microsoft UEFI CA in `db`; artifacts from a `build-sb.sh` signed build, with `secureboot.status=ok` in `/boot-assets` |

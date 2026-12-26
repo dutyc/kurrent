@@ -21,8 +21,8 @@ Once the checks pass, the control plane projects the model into boot variables:
 | `storager-ip` | Bare storage-node address holding the disk (IPv4 or IPv6) |
 | `data-plane-adrfam` / `storager-uri-host` | Data-plane address family and the host form for the `nvme://` URI (bracketed for IPv6) |
 | `hostnqn` | Initiator Host NQN for the Worker |
-| `nbft-secret` | DH-HMAC-CHAP authentication key |
-| `nbft-tls-psk` / `nbft-tls-port` | TLS PSK derived from the key, and the data-plane port |
+| `nvmeof-secret` | DH-HMAC-CHAP authentication key |
+| `nvmeof-tls-psk` / `nvmeof-tls-port` | TLS PSK derived from the key, and the data-plane port |
 | `menu-default` | Boot entry selected after the menu timeout |
 
 Non-credential variables are served only when attestation enforcement is explicitly disabled; non-nvmet backends project no NVMe-oF key or PSK. No path assembles a plaintext URI.

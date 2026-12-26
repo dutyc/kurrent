@@ -33,26 +33,33 @@ Validation happens before anything is written. Declaration errors surface at `ku
 
 ### `spec.networking` (required)
 
-PXE deployment network declaration and the sole authority for `dnsmasq.conf`.
+PXE deployment network declaration and the sole authority for `dnsmasq.conf` and the nginx listen snippets (`pki/nginx/listen-{http,https,boot}.conf`).
 
 | Field | Type | Required | Constraint | Meaning |
 | --- | --- | --- | --- | --- |
 | `interface` | string | yes | 1–15 chars, no whitespace | NIC dnsmasq binds to |
-| `subnet` | string | yes | IPv4 CIDR | Service subnet |
-| `dhcpRange` | string | yes | `start,end`, both inside the subnet, excluding network/broadcast | DHCP pool |
-| `gateway` | string | yes | IPv4 inside the subnet | DHCP option 3 |
-| `dns` | string | yes | IPv4 | DHCP option 6 |
-| `ipv6` | object | no | See below | Optional DHCPv6 and RA configuration on the same interface |
+| `ipv4` | object | no | See below | DHCPv4 configuration on the same interface |
+| `ipv6` | object | no | See below | DHCPv6 and RA configuration on the same interface |
 
-When present, `ipv6` enables the DHCPv6 pool and RA; An explicit `ipv6: null` is rejected; omit the key when it is not needed. When omitted, dnsmasq serves IPv4 only. The default route is advertised by dnsmasq RA from the interface link-local address, so this block has no separate gateway field.
+At least one of `ipv4` and `ipv6` is required. An undeclared family renders no pool, boot options, or nginx `listen` line for that family. With only IPv4 declared, dnsmasq keeps the `dhcp-range=::,static` placeholder to disable dynamic DHCPv6 and serves IPv4 only; with only IPv6 declared, it serves DHCPv6 and RA only and renders no IPv4 pool or boot options. Either block may be omitted, but an explicit `null` is rejected; legacy flat fields (`subnet`, `dhcpRange`, `gateway`, `dns` directly under `networking`) are rejected by the schema.
 
 | Field | Type | Required | Constraint | Meaning |
 | --- | --- | --- | --- | --- |
-| `ipv6.subnet` | string | yes | IPv6 CIDR without a zone id, not covering the IPv4-mapped range `::ffff:0:0/96` | IPv6 service subnet |
-| `ipv6.dhcpRange` | string | yes | `start,end`, both IPv6 inside the subnet, `start <= end`, excluding the network address, unspecified, multicast, zone ids and IPv4-mapped IPv6 addresses | DHCPv6 pool |
-| `ipv6.dns` | string | yes | IPv6 without a zone id or IPv4-mapped IPv6 address | DHCPv6 DNS |
+| `ipv4.subnet` | string | yes | IPv4 CIDR not overlapping loopback, unspecified, link-local or multicast networks | IPv4 service subnet |
+| `ipv4.dhcpRange` | string | yes | `start,end`, both inside the subnet, `start <= end`, excluding network/broadcast addresses and reserved endpoints | DHCPv4 pool |
+| `ipv4.gateway` | string | yes | IPv4 inside the subnet, excluding network/broadcast and reserved addresses | DHCP option 3 |
+| `ipv4.dns` | string | yes | IPv4, not a reserved address | DHCP option 6 |
 
-The current network-boot first hop and boot scripts use IPv4; the `ipv6` block supplies IPv6 addresses and routing for devices paired with IPv6 data-plane storage nodes.
+| Field | Type | Required | Constraint | Meaning |
+| --- | --- | --- | --- | --- |
+| `ipv6.subnet` | string | yes | IPv6 CIDR without a zone id, not covering the IPv4-mapped range `::ffff:0:0/96`, and not overlapping reserved prefixes | IPv6 service subnet |
+| `ipv6.dhcpRange` | string | yes | `start,end`, both IPv6 inside the subnet, `start <= end`, excluding the network address, reserved addresses, zone ids and IPv4-mapped IPv6 addresses | DHCPv6 pool |
+| `ipv6.dns` | string | yes | IPv6 without a zone id, IPv4-mapped IPv6, or link-local, unspecified, multicast or loopback addresses | DHCPv6 DNS |
+| `ipv6.bootServerIp` | string | yes | Single IPv6 address inside the subnet; rejects the subnet network address, addresses inside the DHCP pool, reserved addresses, CIDRs, zone ids and IPv4-mapped addresses | Control-plane IPv6 address; added to the effective server certificate SAN |
+
+`ipv6.bootServerIp` is the control plane's address in the IPv6 subnet and the boot endpoint used by the IPv6 boot HTTPS certificate, the `/boot/ipxe` script and the nginx IPv6 listener. When the `ipv6` block is declared, the effective certificate SAN automatically appends `IP:<bootServerIp>` (deduplicated, preserving the other `spec.serverCert.san` entries); the 443 management certificate, the 4443 boot leaf and the HTTP-to-HTTPS redirect allowlist all use this effective value. The declared `spec.serverCert.san` stays unchanged and does not need to list the address again. The default route is advertised by dnsmasq RA from the interface link-local address, so this block has no separate gateway field.
+
+When the `ipv6` block is present, dnsmasq serves RA, a DHCPv6 pool and DHCPv6 option 59 bootfile URLs: UEFI PXE receives `tftp://[<bootServerIp>]/snponly.efi` by default and `tftp://[<bootServerIp>]/ipxe.efi` with `boot_firmware=full`, and the iPXE user class receives `https://[<bootServerIp>]:<port>/boot/ipxe`.
 
 ### `spec.pki`
 
@@ -67,15 +74,17 @@ The current network-boot first hop and boot scripts use IPv4; the `ipv6` block s
 
 ### `spec.serverCert`
 
-The nginx 443 management certificate; its SAN is also used by the 4443 boot leaf.
+The nginx 443 management certificate; its effective SAN is also used by the 4443 boot leaf and the HTTP-to-HTTPS redirect.
+
+The effective SAN is derived from the declared value and the address families in `spec.networking`: a non-empty `san` uses the declared entries; an empty `san` with `ipv4` declared defaults to `IP:127.0.0.1,DNS:localhost`; declaring `ipv6` appends `IP:<ipv6.bootServerIp>` (deduplicated). IPv4-only therefore defaults to loopback and localhost, IPv6-only defaults to `bootServerIp` alone, and dual-stack defaults to all three.
 
 | Field | Default | Range | Meaning |
 | --- | --- | --- | --- |
-| `san` | `IP:127.0.0.1,DNS:localhost` | At least one entry, no duplicates | Comma-separated `IP:` / `DNS:` entries |
-| `days` | `3650` | 1–36500 | Certificate lifetime |
-| `rotateOnChange` | `false` | — | Re-sign automatically when the declaration changes; reissues leaf certificates without changing the boot CA that devices trust |
+| `san` | `""` (empty) | When non-empty, at least one entry, no duplicates | Comma-separated `IP:` / `DNS:` entries; IP entries reject zone ids and IPv4-mapped IPv6 |
+| `days` | `3650` | 1–36500 | Management (443) certificate lifetime |
+| `rotateOnChange` | `false` | — | Whether the 443 management certificate is reissued when the declaration changes; does not change the boot CA devices trust |
 
-SAN or lifetime changes are reported as drift only; re-signing requires `rotateOnChange: true`. Devices trust the boot CA, so a leaf reissue needs no re-admission.
+SAN or lifetime changes on the 443 management certificate are reported as drift only; re-signing requires `rotateOnChange: true`. The 4443 boot leaf is not gated by `rotateOnChange`: it is reissued automatically under the current boot CA and nginx is reloaded when the effective SAN changes, fewer than 30 days remain, or the boot CA changes. Devices trust the boot CA, so a leaf reissue needs no re-admission.
 
 ### `spec.boot`
 
@@ -144,15 +153,17 @@ metadata:
 spec:
   networking:
     interface: enp3s0
-    subnet: 192.168.80.0/24
-    dhcpRange: 192.168.80.50,192.168.80.100
-    gateway: 192.168.80.2
-    dns: 223.5.5.5
-    # Optional: enable DHCPv6 and RA on the same interface
+    ipv4:
+      subnet: 192.168.80.0/24
+      dhcpRange: 192.168.80.50,192.168.80.100
+      gateway: 192.168.80.2
+      dns: 223.5.5.5
+    # Optional: also enable DHCPv6 and RA on the same interface; omit ipv4 for IPv6-only
     # ipv6:
     #   subnet: fd00:80::/64
     #   dhcpRange: fd00:80::100,fd00:80::200
     #   dns: fd00:80::1
+    #   bootServerIp: fd00:80::2
   pki:
     bootstrapTokenTtlMinutes: 60
     bootstrapTokenMaxTtlMinutes: 1440
@@ -161,7 +172,7 @@ spec:
     renewThreshold: 0.2
     crlRefreshHours: 12
   serverCert:
-    san: "IP:127.0.0.1,DNS:localhost"
+    san: ""
     days: 3650
     rotateOnChange: false
   boot:
@@ -200,8 +211,8 @@ The node declaration has no `metadata` block: the node identity (12 lowercase he
 | Field | Type | Required | Constraint | Meaning |
 | --- | --- | --- | --- | --- |
 | `backend` | string | no | `nvmet` / `stgt` / `lio`, default `nvmet` | Data-plane backend |
-| `advertiseUrl` | string | no | http(s) URL, may be empty | Agent address reachable from the control plane; written to the registry on the first enroll, after which address changes are made in the control plane via `PUT /agents/{id}` |
-| `storagerIp` | string | required for nvmet; may be empty for stgt/lio | IPv4 or IPv6 literal without a zone id or IPv4-mapped IPv6 address | Data-plane address; its address family selects whether the node's protected data-plane port binds `0.0.0.0` or `::`. Required when `backend` is `nvmet` (`join --storager-ip` writes it), otherwise declaration validation fails; auto-registration requires an IP literal (mandatory when `advertiseUrl` uses a hostname, otherwise enroll returns 400) |
+| `advertiseUrl` | string | no | Absolute http(s) URL, may be empty; no userinfo, query or fragment; IPv6 hosts must be bracketed | Agent address reachable from the control plane (the Agent listens directly on host port 4840); written to the registry on the first enroll, after which address changes are made in the control plane via `PUT /agents/{id}` |
+| `storagerIp` | string | required for nvmet; may be empty for stgt/lio | IPv4 or IPv6 literal without a zone id, IPv4-mapped IPv6, or loopback, unspecified, link-local or multicast addresses | Data-plane address; its address family selects whether the node's protected data-plane port binds `0.0.0.0` or `::`. Required when `backend` is `nvmet` (`join --storager-ip` writes it), otherwise declaration validation fails; auto-registration requires an IP literal (mandatory when `advertiseUrl` uses a hostname, otherwise enroll returns 400) |
 | `diskDir` | string | yes | Absolute host path | Disk image directory; join injects it as `KURRENT_DISK_DIR` for the compose mount |
 | `nqnBase` | string | yes | `nqn.<yyyy-mm>.<reverse-domain>` | Namespace for Host NQN and disk NQNs |
 
@@ -209,7 +220,7 @@ The node declaration has no `metadata` block: the node identity (12 lowercase he
 
 | Field | Type | Required | Constraint | Meaning |
 | --- | --- | --- | --- | --- |
-| `url` | string | yes | http(s) URL | mTLS target for component enroll / renew |
+| `url` | string | yes | Absolute http(s) URL; IPv6 hosts must be bracketed, with no userinfo, query or fragment | mTLS target for component enroll / renew |
 
 ### Complete example
 
@@ -226,6 +237,8 @@ spec:
   controlPlane:
     url: https://192.168.80.1
 ```
+
+Bracket IPv6 literals in URLs (for example `https://[fd00:80::2]` or `https://[fd00:80::3]:4840`); `storagerIp` stays bare.
 
 ## Apply and verify
 
@@ -262,7 +275,8 @@ Derived objects and drift:
 | Object | Source | Drift handling |
 | --- | --- | --- |
 | `dnsmasq.conf` | `spec.networking` | Regenerated at startup; `config status` reports differences |
-| Server certificate | `spec.serverCert` | Report-only by default; re-signed when `rotateOnChange` is on |
+| nginx listen snippets | `spec.networking` | Regenerated at startup for the declared families and ports as `listen-{http,https,boot}.conf`; nginx reloads automatically |
+| Server certificate | `spec.serverCert` | The 443 management certificate reports drift by default and is reissued after `rotateOnChange` is enabled; the 4443 boot leaf reissues automatically for effective SAN changes |
 | Component PKI | `spec.pki` | Checked at startup; missing or damaged material fails health |
 
 Runtime settings such as the deployment enrollment window and TPM attestation enforcement live in the `kv_settings` table in `state/kurrent.db`; they are not part of the declaration or `configHash`.

@@ -18,12 +18,13 @@ Applying the same declaration twice yields the same configHash; file timestamps 
 | Artifact | Authority | On drift |
 | --- | --- | --- |
 | `dnsmasq.conf` | `spec.networking` | `config status` reports consistency; `init` regenerates it |
-| Server certificate | `spec.serverCert` plus first generation | Reports SAN/day drift by default; only `rotateOnChange` re-signs |
+| nginx listen snippets | `spec.networking` | Re-rendered at startup as `listen-{http,https,boot}.conf` for the declared families and ports; nginx reloads them automatically |
+| Server certificate | `spec.serverCert` plus first generation | Reports SAN/day drift for the 443 management certificate by default; only `rotateOnChange` re-signs it. The 4443 boot leaf is re-issued automatically for effective SAN changes and renewal |
 | Component PKI | `spec.pki` | Idempotently filled at startup; deleting the PKI directory invalidates existing certificates, equivalent to rebuilding the trust root |
 | Credential rotation | `spec.credentials` | Read by the background periodic task |
 | deployment enrollment window | `spec.registration` | Caps the window; never opens it automatically |
 
-Re-signing a leaf certificate does not change the boot CA devices trust, so re-pooling is unnecessary; drift is reported by default and rotation must be enabled explicitly.
+Re-signing a leaf certificate does not change the boot CA devices trust, so re-pooling is unnecessary. For the 443 management certificate, drift is reported by default and rotation must be enabled explicitly with `rotateOnChange`; the 4443 boot leaf is re-issued automatically when its effective SAN changes or renewal approaches.
 
 ## Startup Errors
 

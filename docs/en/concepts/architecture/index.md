@@ -14,7 +14,7 @@ The system is split along one clean line: the control plane handles identity, sc
 
 ### Controller
 
-The Controller is the brain of the cluster. The control-plane HTTP service listens only on an in-container unix socket; nginx exposes `:443` as the management entry for the WebUI and management API. Signed firmware uses `:4443` for boot HTTPS, which proxies only `/boot-vars`, `/devices/report` and `/devices/challenge`; `:80` only redirects. dnsmasq runs on the host network and serves DHCP, TFTP and boot files. Control-plane ledgers, sessions, users and audit are persisted in `control-plane/state/kurrent.db` (SQLite, WAL, 0600) under the state root outside the repository; CA private keys are AES-256-GCM ciphertext inside the state root, decrypted by a master key outside it; derived files such as `control-plane/dnsmasq/` stay on disk. The system state root is `/var/lib/kurrent`, and the system master key is `/etc/kurrent/ca-master.key` (root 0400). The control-plane declaration is authoritative, and artifacts such as `dnsmasq.conf` are rendered from it at startup. The WebUI and CLI are just REST clients, and the state location is decoupled from the repository.
+The Controller is the brain of the cluster. The control-plane HTTP service listens only on an in-container unix socket; nginx exposes `:443` as the management entry for the WebUI and management API. Signed firmware uses `:4443` for boot HTTPS, which proxies only `/boot/phase`, `/devices/enroll-report`, `/boot-vars`, `/devices/report` and `/devices/challenge`; `:80` only redirects. The control plane, nginx, dnsmasq and storage-node components all use host networking and listen directly on host ports; the listener address families for management and boot ports follow the `spec.networking` declaration. dnsmasq serves DHCP/DHCPv6, RA, TFTP/TFTPv6 and boot files. Control-plane ledgers, sessions, users and audit are persisted in `control-plane/state/kurrent.db` (SQLite, WAL, 0600) under the state root outside the repository; CA private keys are AES-256-GCM ciphertext inside the state root, decrypted by a master key outside it; derived files such as `control-plane/dnsmasq/` stay on disk. The system state root is `/var/lib/kurrent`, and the system master key is `/etc/kurrent/ca-master.key` (root 0400). The control-plane declaration is authoritative, and artifacts such as `dnsmasq.conf` are rendered from it at startup. The WebUI and CLI are just REST clients, and the state location is decoupled from the repository.
 
 ### Storager
 
@@ -67,7 +67,7 @@ control plane
 
 ## Boot Chain
 
-Boot starts with the DHCP and TFTP first hop: the device fetches iPXE and its pointer, then retrieves the configuration over HTTPS. Device identity is a non-exportable AK inside the TPM, which quotes PCR 0/2/4/7 on every boot; an unknown MAC enters the pool only while the deployment enrollment window is open with a valid AK and Secure Boot enabled. `/boot-vars` checks the binding, quote signature, nonce and platform baseline in order, and only then projects root-path, NQN and credentials; the device connects with DH-HMAC-CHAP and encrypts with TLS 1.3. During sanboot the firmware installs the NBCT credential table, and initramfs consumes NBFT and NBCT to reconnect and mount the root filesystem — no machine identity is written into the disk.
+Boot starts with the DHCP/DHCPv6 and TFTP/TFTPv6 first hop: the device fetches iPXE and its script entry, then retrieves the configuration over HTTPS. Device identity is a non-exportable AK inside the TPM, which quotes PCR 0/2/4/7 on every boot; an unknown MAC enters the pool only while the deployment enrollment window is open with a valid AK and Secure Boot enabled. `/boot-vars` checks the binding, quote signature, nonce and platform baseline in order, and only then projects root-path, NQN and credentials; the device connects with DH-HMAC-CHAP and encrypts with TLS 1.3. During sanboot the firmware installs the NBCT credential table, and initramfs consumes NBFT and NBCT to reconnect and mount the root filesystem — no machine identity is written into the disk.
 
 ```text
 device
@@ -95,7 +95,7 @@ Derived artifacts flow one way from authority: the dnsmasq configuration is rend
 
 ## Ports
 
-Ports are grouped by ownership to make the exposed surface explicit: the control-plane host offers 443 (management, 80 only redirects), 4443 (boot HTTPS) plus the DNS, DHCP and TFTP ports required for boot, while the management plane itself has no TCP listener; storage nodes expose 4840 and 4421, where 4840 accepts only control-plane mTLS and 4421 enforces TLS 1.3; devices need only DHCP, TFTP, HTTPS and the storage-node data plane.
+Ports are grouped by ownership to make the exposed surface explicit: the control-plane host offers 443 (management, 80 only redirects), 4443 (boot HTTPS) plus the DNS, DHCP, DHCPv6 and TFTP ports required for boot, while the management plane itself has no TCP listener; storage nodes expose 4840 and 4421, where 4840 accepts only control-plane mTLS and 4421 enforces TLS 1.3; devices need only DHCP, DHCPv6, TFTP, HTTPS and the storage-node data plane.
 
 ### Control-Plane Host
 
@@ -103,12 +103,13 @@ Ports are grouped by ownership to make the exposed surface explicit: the control
 | --- | --- | --- |
 | 53 | UDP/TCP | dnsmasq DNS |
 | 67 / 69 | UDP | DHCP / TFTP |
+| 547 | UDP | DHCPv6 (when `spec.networking.ipv6` is enabled) |
 | 80 | TCP | 301 redirect to 443 only |
-| 443 | TCP | Management entry: WebUI, management API and unsigned debugging scripts |
-| 4443 | TCP | Boot HTTPS: `/boot-vars`, `/devices/report`, `/devices/challenge`; boot segment only |
+| 443 | TCP | Management entry: WebUI, management API, unsigned debugging scripts and the IPv6 first-hop script `/boot/ipxe` |
+| 4443 | TCP | Boot HTTPS: `/boot/phase`, `/devices/enroll-report`, `/boot-vars`, `/devices/report`, `/devices/challenge`; boot segment only |
 | — | unix socket | Control-plane management plane; nginx and health checks |
 
-The control plane has no TCP listener and does not mount `docker.sock`.
+The control plane has no TCP listener and does not mount `docker.sock`. With IPv6 networking declared on the control plane, 80/443/4443 add `[::]` listeners (`ipv6only=on`), dnsmasq adds DHCPv6/RA, and port 4421 selects its listen family per storage-node `storagerIp`. When a storage node declaration has an IPv6 literal in `storagerIp`, `advertiseUrl`, or `controlPlane.url`, Agent 4840 binds the dual-stack `::` wildcard and listens on both IPv4 and IPv6; otherwise it binds `0.0.0.0`.
 
 ### Storage Node
 
@@ -131,18 +132,18 @@ Failure impact follows process ownership: a stopped control plane, nginx or dnsm
 | --- | --- |
 | Control plane stops | New provisioning, new boots, configuration changes and audit stop; established NVMe/TCP I/O continues |
 | nginx stops | Management and boot-chain HTTPS unavailable; data plane unaffected |
-| dnsmasq stops | New devices cannot DHCP/TFTP boot; running systems unaffected |
+| dnsmasq stops | New devices cannot DHCP/DHCPv6 or TFTP/TFTPv6 boot; running systems unaffected |
 | One storage node stops | Disks on that node cannot boot or lose I/O; other nodes unaffected |
 | Control-plane host lost | Restore the state root and master key from backup; losing PKI/certificates forces components to re-enroll and devices to re-trust, and losing the master key makes CA keys undecryptable |
 | Device lost | Rebind a new device; system disk and Worker identity remain |
 
 ## Protocol Evolution
 
-The data plane has moved from iSCSI to NVMe-oF (NVMe/TCP). The firmware main branch carries the complete patch set (`0001`–`0011`), and cold boot has been verified on several distributions. The semantics — stateless compute, disk/machine decoupling and an identity chain from MAC to boot — do not depend on a particular protocol: the Storager backend is abstracted by the Agent, so replacing the transport does not touch the architecture. iSCSI has no live boot path on the main branch; its historical implementation lives in the `iscsi-classic` branch.
+The data plane has moved from iSCSI to NVMe-oF (NVMe/TCP). The firmware main branch carries the complete patch set (`0001`–`0014`), and cold boot has been verified on several distributions. The semantics — stateless compute, disk/machine decoupling and an identity chain from MAC to boot — do not depend on a particular protocol: the Storager backend is abstracted by the Agent, so replacing the transport does not touch the architecture. iSCSI has no live boot path on the main branch; its historical implementation lives in the `iscsi-classic` branch.
 
 ## Extension Points
 
-Storage backend differences are encapsulated inside the Agent, and the control plane only speaks HTTP; the boot menu, timeout and default disk are projected by the control plane and never written into the disk; firmware is built from patches in a separate repository and can be rebuilt on any upstream baseline. Future directions (high availability, IPv6, ARM, data disks) are in the [Roadmap](../../about/roadmap.md).
+Storage backend differences are encapsulated inside the Agent, and the control plane only speaks HTTP; the boot menu, timeout and default disk are projected by the control plane and never written into the disk; firmware is built from patches in a separate repository and can be rebuilt on any upstream baseline. Future directions (high availability, ARM, data disks) are in the [Roadmap](../../about/roadmap.md).
 
 The current architecture is a trade-off under today's constraints and will keep changing as they do. The goal is to decouple compute, storage and identity from individual machines so the system as a whole can be scheduled, migrated and rebuilt; the present components, protocols and deployment model are one way to get there.
 

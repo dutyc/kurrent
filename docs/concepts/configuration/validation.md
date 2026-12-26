@@ -14,7 +14,10 @@ sudo kurrent config show                  # 输出注入默认值后的生效声
 | --- | --- |
 | `extra="forbid"` | 未知字段、拼写错误、旧键直接拒绝 |
 | 默认值注入 | 缺失的策略块使用 schema 默认值 |
-| 跨字段校验 | 网段/网关/地址池一致性、token TTL 上限、证书天数上限等 |
+| 跨字段校验 | 网段/网关/地址池一致性、`ipv4`/`ipv6` 至少声明一个、token TTL 上限、证书天数上限等 |
+| 网络地址族 | `spec.networking` 只接受 `interface`、`ipv4`、`ipv6`；旧平铺字段直接拒绝，显式 `null` 块拒绝。`ipv6` 存在时 `bootServerIp` 必填，须为网段内的单个 IPv6 地址且不在 DHCP 地址池内；`ipv6.dns` 与 `bootServerIp` 均在声明期拒绝 CIDR、zone id、IPv4-mapped、链路本地、未指定、组播与回环地址，`bootServerIp` 还不得为网段网络地址 |
+| URL 字段 | 控制面地址与 `advertiseUrl` 只接受绝对 http(s) URL，拒绝 userinfo、query 与 fragment；IPv6 主机必须加方括号，拒绝 zone id、无方括号 IPv6 与 IPv4-mapped IPv6 |
+| 数据面地址 | `storagerIp` 与 `--storager-ip` 拒绝 zone id、IPv4-mapped IPv6，以及回环、未指定、链路本地、组播地址；控制面 iSCSI 主机名回退语义保持不变 |
 | 路径/NQN | 绝对路径、NQN 命名域、地址在声明期校验；节点身份由 join 校验状态文件 |
 | 版本锁 | `apiVersion` 与 `kind` 必须匹配 |
 
@@ -27,7 +30,7 @@ sudo kurrent init --system
 `kurrent init` 把声明收敛为运行态，依次执行：
 
 1. 构建校验镜像（内部步骤）；
-2. 在镜像内按运行时 schema 校验声明；
+2. 在镜像内按运行时 schema 校验声明；存在 `spec.networking.ipv6` 时，生效的服务器证书 SAN 与 HTTP 重定向允许列表自动包含 `IP:<bootServerIp>`（不写回声明）；缺省 SAN 按声明地址族推导（IPv4 默认 `IP:127.0.0.1,DNS:localhost`，IPv6 追加 `bootServerIp`）；
 3. 应用声明到 `control_plane/kurrent.yaml`，系统部署再安装到 `/etc/kurrent/kurrent.yaml`；
 4. 启动/重建容器，重启控制面；
 5. 等待 `/healthz`；启动期派生件失败会返回 503；

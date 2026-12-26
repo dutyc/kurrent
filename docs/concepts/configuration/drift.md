@@ -18,12 +18,13 @@ kurrent config show      # 注入默认值后的生效形态
 | 派生件 | 权威 | 漂移处理 |
 | --- | --- | --- |
 | `dnsmasq.conf` | `spec.networking` | `config status` 报告是否一致；`init` 重新生成 |
-| 服务器证书 | `spec.serverCert` + 首次生成 | 默认只报告 SAN/天数漂移；`rotateOnChange` 才重签 |
+| nginx 监听片段 | `spec.networking` | 启动时按声明的地址族与端口重渲染 `listen-{http,https,boot}.conf`，nginx 热加载 |
+| 服务器证书 | `spec.serverCert` + 首次生成 | 443 管理证书默认只报告 SAN/天数漂移，`rotateOnChange` 才重签；4443 引导叶证书按生效 SAN 与续签窗口自动重签 |
 | 组件 PKI | `spec.pki` | 启动时幂等补齐；删除 PKI 目录会使既有证书失效，等同于重建信任根 |
 | 凭据轮换 | `spec.credentials` | 后台周期任务读取 |
 | 部署注册窗口 | `spec.registration` | 约束窗口上限，不自动开窗 |
 
-重签叶证书不改变设备信任的 boot CA，不需要重新入池；默认只报告漂移，轮换必须显式开启。
+重签叶证书不改变设备信任的 boot CA，不需要重新入池。443 管理证书默认只报告漂移，轮换必须显式开启 `rotateOnChange`；4443 引导叶证书在生效 SAN 变化或临近到期时自动重签，不依赖该开关。
 
 ## 启动错误
 

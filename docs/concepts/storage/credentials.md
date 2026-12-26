@@ -38,7 +38,7 @@ TLS 预共享密钥由认证密钥派生，不单独存储：
 PSK = HMAC-SHA256(raw_dhhc1_key, "kurrent-nvme-tls-psk-v1")
 ```
 
-PSK 由认证密钥派生，不独立存储。轮换或吊销认证密钥因此会原子地轮换或吊销 PSK，两把密钥始终同步。存储节点侧由 nvmet-host 注入内核全局 `.nvme` keyring；设备侧随 `/boot-vars` 下发 `nbft-tls-psk` 与 `nbft-tls-port`。
+PSK 由认证密钥派生，不独立存储。轮换或吊销认证密钥因此会原子地轮换或吊销 PSK，两把密钥始终同步。存储节点侧由 nvmet-host 注入内核全局 `.nvme` keyring；设备侧随 `/boot-vars` 下发 `nvmeof-tls-psk` 与 `nvmeof-tls-port`。
 
 ## 静态明文边界
 

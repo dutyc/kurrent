@@ -11,7 +11,7 @@
 开始之前，确认四件事：
 
 - 主机与设备满足[部署前置](../setup/host-prerequisites.md)：x86_64 UEFI、TPM 2.0、Secure Boot、SNP 网卡；
-- PXE 网段独立，控制面是该网段唯一的 DHCP/TFTP/4443 提供者；
+- PXE 网段独立，控制面是该网段唯一的 DHCP/DHCPv6、TFTP/TFTPv6 与 4443 提供者；
 - 仓库、`kurrent` CLI 与 WebUI 构建依赖就绪（安装见[CLI 参考](../reference/cli.md#安装与凭据)）；
 - 主仓与固件仓取 `main` 分支；无 TPM 设备取两侧的 `legacy/no-tpm`（见[仓库与分支](../reference/branches.md)）。
 
@@ -30,7 +30,7 @@ git clone https://github.com/dutyc/kurrent && cd kurrent
 | 路径 | 内容 | 端口 |
 | --- | --- | --- |
 | 管理面 | 浏览器、存储节点 | 443 |
-| 引导面 | DHCP、TFTP、引导 HTTPS（`spec.networking.interface` 绑定） | 67、69、4443 |
+| 引导面 | DHCP、DHCPv6、TFTP、引导 HTTPS（`spec.networking.interface` 绑定） | 67、69、547、4443 |
 | 数据面 | 设备访问存储节点 | 4421 |
 
 示例：PXE `192.168.80.0/24`，控制面 `192.168.80.1`，池 `.50–.100`，网关 `.2`，DNS `223.5.5.5`；管理 `192.168.1.10`，节点 `192.168.1.20`。
@@ -78,21 +78,25 @@ metadata:
 spec:
   networking:
     interface: enp3s0
-    subnet: 192.168.80.0/24
-    dhcpRange: 192.168.80.50,192.168.80.100
-    gateway: 192.168.80.2
-    dns: 223.5.5.5
+    ipv4:
+      subnet: 192.168.80.0/24
+      dhcpRange: 192.168.80.50,192.168.80.100
+      gateway: 192.168.80.2
+      dns: 223.5.5.5
 ```
 
 - `interface` 填 PXE 接口，不是管理网口。
+- `ipv4` 与 `ipv6` 至少声明一个；只跑 IPv4 时只写 `ipv4` 块，只跑 IPv6 时删去 `ipv4` 并写 `ipv6` 块（见[配置参考](../reference/configuration.md)），两块同时存在为双栈。
 - `dhcpRange` 是单个 `start,end` 字符串。
 
-如果要用管理 IP 访问 WebUI，先把该地址加进服务器证书的 SAN（证书覆盖的地址列表），否则浏览器会报证书不匹配：
+默认 SAN 已覆盖本地管理与 IPv6 引导地址（存在 `ipv4` 时含 `IP:127.0.0.1,DNS:localhost`，存在 `ipv6` 时自动并入 `bootServerIp`）。如果要用管理 IP 访问 WebUI，把该地址加入服务器证书 SAN，并保留本地管理所需的回环项：
 
 ```yaml
   serverCert:
     san: "IP:192.168.1.10,IP:192.168.80.1,IP:127.0.0.1,DNS:localhost"
 ```
+
+IPv6-only 部署默认 SAN 只含 `[bootServerIp]`，`admin.conf` 的默认服务端也指向 `https://[bootServerIp]/api/cp`；若还要经其他 IPv6 管理地址访问，把该地址加入 `san`。
 
 ```bash
 sudo kurrent config validate && sudo kurrent config show
@@ -113,8 +117,9 @@ sudo kurrent init --system
 
 ```bash
 STATE=/var/lib/kurrent
-curl -k https://127.0.0.1/healthz
-curl -ks https://127.0.0.1/ | grep -q '<div id="root">'
+CP=https://127.0.0.1     # IPv6-only 改用 https://[fd00:80::2]
+curl -k "$CP/healthz"
+curl -ks "$CP/" | grep -q '<div id="root">'
 sudo kurrent config status
 ```
 
@@ -131,15 +136,20 @@ api() { sudo curl -sS --cert "$P/pki/users/admin/client.crt" --key "$P/pki/users
   --cacert "$STATE/control-plane/state/certs/server.crt" "https://<控制面管理地址>/api/cp$1" "${@:2}"; }
 ```
 
+控制面管理地址为 IPv6 时在 URL 中加方括号（如 `https://[fd00:80::2]/api/cp`）。
+
 ### 1.4 防火墙与宿主基线
 
+容器统一使用宿主网络，直接监听宿主端口，`ufw`/`nft` 规则对管理、引导与数据面端口都生效：
+
 ```bash
-sudo ufw allow 67,69/udp && sudo ufw allow 80,443/tcp && sudo ufw reload
-sudo ufw allow 53 && sudo ufw reload    # 仅当 spec.networking.dns 指向控制面
+sudo ufw allow 67/udp && sudo ufw allow 69/udp && sudo ufw allow 547/udp
+sudo ufw allow 80/tcp && sudo ufw allow 443/tcp && sudo ufw allow 4443/tcp
+sudo ufw allow 53 && sudo ufw reload    # 仅当 spec.networking.ipv4.dns 或 ipv6.dns 指向控制面
 sudo kurrent host check
 ```
 
-4443 是 Docker 发布端口，ufw 无法拦截；按[安全检查清单](#安全检查清单)在网络层只放通引导网段。
+按[安全检查清单](#安全检查清单)把 4443 限制在引导网段。
 
 ### 1.5 签发节点 token
 
@@ -176,12 +186,12 @@ spec:
     url: https://192.168.1.10
 ```
 
-- `advertiseUrl` 是控制面访问 Agent 的 4840 地址；分机部署必须写节点管理地址。
-- `storagerIp` 是设备访问数据面 4421 的地址（IPv4 或 IPv6 字面量，nvmet 后端必填）；`join` 的 `--storager-ip` 会覆盖该字段。
+- `advertiseUrl` 是控制面访问 Agent 的 4840 HTTPS 地址；分机部署必须写节点管理地址，IPv6 使用方括号（如 `https://[fd00:80::3]:4840`）。
+- `storagerIp` 是设备访问数据面 4421 的地址（IPv4 或 IPv6 裸字面量，nvmet 后端必填）；`join` 的 `--storager-ip` 会覆盖该字段。
 - `diskDir` 是已挂载数据盘的绝对路径。
 - `nqnBase` 在集群内保持一致。
 
-同机部署（控制面与存储节点同一宿主）时，控制面运行在容器内，`advertiseUrl` 要写 `https://host.docker.internal:4840`（compose 已把它指向宿主）；`storagerIp` 写 PXE 网段地址（如 `192.168.80.1`），供设备访问 4421，注册后也可在 WebUI Agents 详情调整；宿主基线用 `kurrent host check --role all`。
+同机部署（控制面与存储节点同一宿主）时，Agent 以宿主网络直接监听宿主 4840；`advertiseUrl` 写该宿主上控制面可达的地址（通常与控制面地址同主机，例如 `https://192.168.1.10:4840`，IPv6-only 为 `https://[fd00:80::2]:4840`）。`storagerIp` 写 PXE 网段地址（如 `192.168.80.1`），供设备访问 4421，注册后也可在 WebUI Agents 详情调整；宿主基线用 `kurrent host check --role all`。
 
 身份不在声明里，join 写入 `storager/state/agent.id`。
 
@@ -197,6 +207,8 @@ sudo kurrent join https://192.168.1.10 --token <token> --agent-id 3f2a9c1d8b7e -
 ssh admin@192.168.1.10 'sudo cat /var/lib/kurrent/control-plane/state/certs/server.crt' > /tmp/cp-ca.crt
 sudo kurrent join https://192.168.1.10 --token <token> --agent-id 3f2a9c1d8b7e --storager-ip 192.168.1.20 --cp-ca /tmp/cp-ca.crt
 ```
+
+IPv6 控制面地址使用方括号（如 `kurrent join https://[fd00:80::2] ...`），`--storager-ip` 仍写裸地址。
 
 校验失败不写盘，重跑幂等；流程见[CLI 参考](../reference/cli.md#节点加入)。
 
@@ -318,8 +330,8 @@ DHCP → iPXE → /boot-vars → NVMe/TCP TLS 1.3 → GRUB → 内核 → initra
 
 | 检查项 | 要求 |
 | --- | --- |
-| 网络与交换 | PXE 网段独立，控制面是唯一 DHCP/TFTP 提供者；TFTP 根只挂首跳固件（`snponly.efi` / `ipxe.efi`）与 `boot.ipxe`；交换机启用 DHCP snooping、DAI、RA guard 与端口安全 |
-| 对外端口 | 控制面 22、53/67/69、80/443/4443（4443 仅引导网段）；存储节点 4840/4421 |
+| 网络与交换 | PXE 网段独立，控制面是唯一 DHCP/DHCPv6 与 TFTP/TFTPv6 提供者；TFTP 根只挂首跳固件（`snponly.efi` / `ipxe.efi`）与 `boot.ipxe`；交换机启用 DHCP snooping、DAI、RA guard 与端口安全 |
+| 对外端口 | 控制面 22、53/67/69/547、80/443/4443（4443 仅引导网段）；存储节点 4840/4421 |
 | 宿主基线 | `sudo kurrent host check --strict` 无 FAIL、无 SKIP；CA 密文、`admin.conf`、凭据与审计文件为 600；CA 主密钥位于状态根之外、权限 0400/0600 且长度为 32 字节 |
 | 注册与证明 | 部署注册窗口按需开启并设额度，用后关闭；TPM 证明默认开启；无 TPM 设备不入池 |
 | Secure Boot 与产物 | 目标机 `db` 预置站点签名证书与 Microsoft UEFI CA；产物来自 `build-sb.sh` 签名构建，`/boot-assets` 的 `secureboot.status` 为 `ok` |

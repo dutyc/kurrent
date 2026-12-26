@@ -33,26 +33,33 @@ Kurrent 有两份权威声明：控制面配置与节点配置。二者都使用
 
 ### `spec.networking`（必填）
 
-PXE 部署网络声明，也是 `dnsmasq.conf` 的唯一权威来源。
+PXE 部署网络声明，也是 `dnsmasq.conf` 与 nginx 监听片段（`pki/nginx/listen-{http,https,boot}.conf`）的唯一权威来源。
 
 | 字段 | 类型 | 必填 | 约束 | 说明 |
 | --- | --- | --- | --- | --- |
 | `interface` | string | 是 | 1–15 字符，不含空白 | dnsmasq 绑定的网卡 |
-| `subnet` | string | 是 | IPv4 CIDR | 服务网段 |
-| `dhcpRange` | string | 是 | `start,end`，均在网段内，不含网络/广播地址 | DHCP 地址池 |
-| `gateway` | string | 是 | IPv4，位于网段内 | DHCP option 3 |
-| `dns` | string | 是 | IPv4 | DHCP option 6 |
-| `ipv6` | object | 否 | 见下 | 同一接口的可选 DHCPv6 与 RA 配置 |
+| `ipv4` | object | 否 | 见下 | 同一接口的 DHCPv4 配置 |
+| `ipv6` | object | 否 | 见下 | 同一接口的 DHCPv6 与 RA 配置 |
 
-`ipv6` 块存在时启用 DHCPv6 地址池与 RA；`ipv6` 显式为 `null` 视为非法；不需要时省略该键。未配置时 dnsmasq 只提供 IPv4 服务。默认路由由 dnsmasq 的 RA 通过接口链路本地地址通告，因此该块不提供独立网关字段。
+`ipv4` 与 `ipv6` 至少声明一个；未声明的地址族不生成该地址族的地址池、引导选项或对应 nginx `listen` 行。仅声明 IPv4 时，dnsmasq 保留 `dhcp-range=::,static` 占位以禁用动态 DHCPv6，只提供 IPv4 服务；仅声明 IPv6 时不生成 IPv4 地址池或引导选项，只提供 DHCPv6 与 RA。任一地址族块都可省略，但不能显式写 `null`；旧平铺字段（直接写在 `networking` 下的 `subnet`、`dhcpRange`、`gateway`、`dns`）会被 schema 拒绝。
 
 | 字段 | 类型 | 必填 | 约束 | 说明 |
 | --- | --- | --- | --- | --- |
-| `ipv6.subnet` | string | 是 | IPv6 CIDR，不得带 zone id，不得覆盖 IPv4-mapped 网段 `::ffff:0:0/96` | IPv6 服务网段 |
-| `ipv6.dhcpRange` | string | 是 | `start,end`，均为 IPv6 且在网段内，`start <= end`，不含网段地址、未指定地址、组播地址、zone id 或 IPv4-mapped IPv6 地址 | DHCPv6 地址池 |
-| `ipv6.dns` | string | 是 | IPv6，不得带 zone id 或为 IPv4-mapped IPv6 地址 | DHCPv6 DNS |
+| `ipv4.subnet` | string | 是 | IPv4 CIDR，不得落入或覆盖回环、未指定、链路本地或组播网段 | IPv4 服务网段 |
+| `ipv4.dhcpRange` | string | 是 | `start,end`，均在网段内，`start <= end`，不含网络/广播地址，端点不得为保留地址 | DHCPv4 地址池 |
+| `ipv4.gateway` | string | 是 | IPv4，位于网段内，不得为网络/广播或保留地址 | DHCP option 3 |
+| `ipv4.dns` | string | 是 | IPv4，不得为保留地址 | DHCP option 6 |
 
-当前网络引导首跳与引导脚本使用 IPv4；`ipv6` 块用于为设备提供 IPv6 地址与路由，配合 IPv6 数据面存储节点使用。
+| 字段 | 类型 | 必填 | 约束 | 说明 |
+| --- | --- | --- | --- | --- |
+| `ipv6.subnet` | string | 是 | IPv6 CIDR，不得带 zone id，不得覆盖 IPv4-mapped 网段 `::ffff:0:0/96`，不得与保留前缀重叠 | IPv6 服务网段 |
+| `ipv6.dhcpRange` | string | 是 | `start,end`，均为 IPv6 且在网段内，`start <= end`，不含网段网络地址、保留地址、zone id 或 IPv4-mapped IPv6 地址 | DHCPv6 地址池 |
+| `ipv6.dns` | string | 是 | IPv6，不得带 zone id、为 IPv4-mapped IPv6，或为链路本地、未指定、组播、回环地址 | DHCPv6 DNS |
+| `ipv6.bootServerIp` | string | 是 | 网段内的单个 IPv6 地址，不得为网段网络地址、不得位于 DHCP 地址池内或为保留地址；拒绝 CIDR、zone id 与 IPv4-mapped 地址 | 控制面 IPv6 地址；自动并入服务器证书 SAN |
+
+`ipv6.bootServerIp` 是控制面在 IPv6 网段中的地址，也是 IPv6 引导 HTTPS、`/boot/ipxe` 脚本与 nginx IPv6 监听使用的引导入口。声明存在 `ipv6` 块时，生效证书 SAN 自动追加 `IP:<bootServerIp>`（去重，保留 `spec.serverCert.san` 的其余条目），443 管理证书、4443 引导叶证书与 HTTP→HTTPS 重定向允许列表同步使用该生效值；声明的 `spec.serverCert.san` 本身保持不变，也不需要重复列出该地址。默认路由由 dnsmasq 的 RA 通过接口链路本地地址通告，因此该块不提供独立网关字段。
+
+存在 `ipv6` 块时，dnsmasq 提供 RA、DHCPv6 地址池与 DHCPv6 option 59 引导文件 URL：UEFI PXE 默认得到 `tftp://[<bootServerIp>]/snponly.efi`，`boot_firmware=full` 得到 `tftp://[<bootServerIp>]/ipxe.efi`，iPXE 用户类得到 `https://[<bootServerIp>]:<端口>/boot/ipxe`。
 
 ### `spec.pki`
 
@@ -67,15 +74,17 @@ PXE 部署网络声明，也是 `dnsmasq.conf` 的唯一权威来源。
 
 ### `spec.serverCert`
 
-nginx 443 管理证书；其 SAN 同时用于 4443 引导叶证书。
+nginx 443 管理证书；其生效 SAN 同时用于 4443 引导叶证书与 HTTP→HTTPS 重定向。
+
+生效 SAN 由声明值与 `spec.networking` 的地址族推导：`san` 非空时取声明条目；`san` 为空且声明了 `ipv4` 时默认 `IP:127.0.0.1,DNS:localhost`；声明了 `ipv6` 时追加 `IP:<ipv6.bootServerIp>`（去重）。因此 IPv4-only 默认包含回环与 localhost，IPv6-only 默认只包含 `bootServerIp`，双栈默认三者都有。
 
 | 字段 | 默认值 | 范围 | 说明 |
 | --- | --- | --- | --- |
-| `san` | `IP:127.0.0.1,DNS:localhost` | 至少一项，不可重复 | 逗号分隔的 `IP:` / `DNS:` 条目 |
-| `days` | `3650` | 1–36500 | 证书有效期 |
-| `rotateOnChange` | `false` | — | 声明变化时是否自动重签；重签叶证书，不改变设备信任的 boot CA |
+| `san` | `""`（空） | 非空时至少一项，不可重复 | 逗号分隔的 `IP:` / `DNS:` 条目；IP 项拒绝 zone id 与 IPv4-mapped IPv6 |
+| `days` | `3650` | 1–36500 | 443 管理证书有效期 |
+| `rotateOnChange` | `false` | — | 443 管理证书在声明变化时是否自动重签；不改变设备信任的 boot CA |
 
-SAN 或天数变化默认只报告漂移；`rotateOnChange: true` 才会自动重签。设备信任的是 boot CA，叶证书重签不需要重新入池。
+443 管理证书的 SAN 或天数变化默认只报告漂移，`rotateOnChange: true` 才会自动重签。4443 引导叶证书不使用 `rotateOnChange`：生效 SAN 变化、剩余有效期不足 30 天或 boot CA 更换时，按当前 boot CA 自动重签并重载 nginx。设备信任的是 boot CA，叶证书重签不需要重新入池。
 
 ### `spec.boot`
 
@@ -144,15 +153,17 @@ metadata:
 spec:
   networking:
     interface: enp3s0
-    subnet: 192.168.80.0/24
-    dhcpRange: 192.168.80.50,192.168.80.100
-    gateway: 192.168.80.2
-    dns: 223.5.5.5
-    # 可选：同一接口启用 DHCPv6 与 RA
+    ipv4:
+      subnet: 192.168.80.0/24
+      dhcpRange: 192.168.80.50,192.168.80.100
+      gateway: 192.168.80.2
+      dns: 223.5.5.5
+    # 可选：同一接口再启用 DHCPv6 与 RA；只跑 IPv6 时删去 ipv4 块
     # ipv6:
     #   subnet: fd00:80::/64
     #   dhcpRange: fd00:80::100,fd00:80::200
     #   dns: fd00:80::1
+    #   bootServerIp: fd00:80::2
   pki:
     bootstrapTokenTtlMinutes: 60
     bootstrapTokenMaxTtlMinutes: 1440
@@ -161,7 +172,7 @@ spec:
     renewThreshold: 0.2
     crlRefreshHours: 12
   serverCert:
-    san: "IP:127.0.0.1,DNS:localhost"
+    san: ""
     days: 3650
     rotateOnChange: false
   boot:
@@ -202,8 +213,8 @@ spec:
 | 字段 | 类型 | 必填 | 约束 | 说明 |
 | --- | --- | --- | --- | --- |
 | `backend` | string | 否 | `nvmet` / `stgt` / `lio`，默认 `nvmet` | 数据面后端 |
-| `advertiseUrl` | string | 否 | http(s) URL，可空 | 控制面可达的 Agent 地址；首次 enroll 时写入登记表，之后改地址在控制面经 `PUT /agents/{id}` 操作 |
-| `storagerIp` | string | nvmet 必填；stgt/lio 可空 | IPv4 或 IPv6 字面量，不得带 zone id 或为 IPv4-mapped IPv6 地址 | 数据面地址；地址族决定该节点受保护数据面端口绑定 `0.0.0.0` 或 `::`。`backend` 为 `nvmet` 时必填（`join` 用 `--storager-ip` 写入），否则声明校验失败；自动登记要求可解析为 IP（`advertiseUrl` 为主机名时必须提供，否则 enroll 400） |
+| `advertiseUrl` | string | 否 | 绝对 http(s) URL，可空；不含 userinfo、query 与 fragment，IPv6 主机必须加方括号 | 控制面可达的 Agent 地址（Agent 以宿主网络直接监听 4840）；首次 enroll 时写入登记表，之后改地址在控制面经 `PUT /agents/{id}` 操作 |
+| `storagerIp` | string | nvmet 必填；stgt/lio 可空 | IPv4 或 IPv6 字面量，不得带 zone id、为 IPv4-mapped IPv6，或为回环、未指定、链路本地、组播地址 | 数据面地址；地址族决定该节点受保护数据面端口绑定 `0.0.0.0` 或 `::`。`backend` 为 `nvmet` 时必填（`join` 用 `--storager-ip` 写入），否则声明校验失败；自动登记要求可解析为 IP（`advertiseUrl` 为主机名时必须提供，否则 enroll 400） |
 | `diskDir` | string | 是 | 宿主绝对路径 | 盘镜像目录；join 以 `KURRENT_DISK_DIR` 注入 compose 挂载源 |
 | `nqnBase` | string | 是 | `nqn.<yyyy-mm>.<reverse-domain>` | Host NQN 与盘 NQN 的命名域 |
 
@@ -211,7 +222,7 @@ spec:
 
 | 字段 | 类型 | 必填 | 约束 | 说明 |
 | --- | --- | --- | --- | --- |
-| `url` | string | 是 | http(s) URL | 组件 enroll / renew 的 mTLS 连接目标 |
+| `url` | string | 是 | 绝对 http(s) URL；IPv6 主机必须加方括号，不含 userinfo、query 与 fragment | 组件 enroll / renew 的 mTLS 连接目标 |
 
 ### 完整示例
 
@@ -228,6 +239,8 @@ spec:
   controlPlane:
     url: https://192.168.80.1
 ```
+
+IPv6 地址在 URL 中加方括号（例如 `https://[fd00:80::2]`、`https://[fd00:80::3]:4840`），`storagerIp` 保持裸地址。
 
 ## 应用与核对
 
@@ -264,7 +277,8 @@ sudo kurrent join https://<control-plane> --token <token> --agent-id <agent_id> 
 | 对象 | 来源 | 漂移处理 |
 | --- | --- | --- |
 | `dnsmasq.conf` | `spec.networking` | 启动时重新生成；`config status` 报告差异 |
-| 服务器证书 | `spec.serverCert` | 默认只报告；`rotateOnChange` 开启后重签 |
+| nginx 监听片段 | `spec.networking` | 启动时按声明的地址族与端口重新生成 `listen-{http,https,boot}.conf`，nginx 热加载 |
+| 服务器证书 | `spec.serverCert` | 443 管理证书默认只报告；`rotateOnChange` 开启后重签；4443 引导叶证书按生效 SAN 自动重签 |
 | 组件 PKI | `spec.pki` | 启动时校验；缺失或损坏导致健康检查失败 |
 | TLS 片段 | `spec.crypto` | 启动时重渲染；`GET /config` 报告漂移 |
 

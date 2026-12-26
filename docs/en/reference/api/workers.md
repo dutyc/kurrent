@@ -394,9 +394,9 @@ Returns a **redacted boot-variable diagnostic projection** for the Worker (requi
 |---|---|
 | `available` | Whether boot variables can currently be served for the Worker (`denial_reason` explains when `false`) |
 | `denial_reason` | Denial reason (e.g. `no_credential`, `port_not_ready`, `invalid_storager_ip`, `data_plane_family_mismatch`, `backend_unavailable`, `system_resources_unavailable`); `null` when not denied |
-| `nbft_secret_configured` | Whether the authentication key is injected (boolean) |
-| `nbft_tls_psk_configured` | Whether the TLS-PSK is injected (boolean) |
-| `nbft_tls_port` | Data-plane TLS port (when available) |
+| `nvmeof_secret_configured` | Whether the authentication key is injected (boolean) |
+| `nvmeof_tls_psk_configured` | Whether the TLS-PSK is injected (boolean) |
+| `nvmeof_tls_port` | Data-plane TLS port (when available) |
 | `ipxe` | Redacted iPXE script (secret values rendered as `<redacted>`) |
 
 ### Example

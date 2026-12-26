@@ -167,7 +167,7 @@ iPXE 设备信息上报入口（**不鉴权**，由 `boot.ipxe.cfg` 在请求 `/
 
 | 参数 | 必填 | 说明 |
 |---|---|---|
-| `mac` | 是 | MAC，支持带冒号（`${mac}`）与 hex 无分隔（`${netX/mac}`）格式 |
+| `mac` | 是 | MAC，支持带冒号（`52:54:00:12:34:56`）与无分隔 hex（`525400123456`）格式，后端统一归一化 |
 | `uuid` / `manufacturer` / `product` / `serial` / `cpumodel` / `mem-type` / `chip` / `busid` | 否 | 字符串字段，空值容忍 |
 | `mem-total` / `mem-speed` | 否 | 整数，兼容 `0x` hex 与十进制，归一化十进制存储 |
 | `ak_public` | 否 | AK 公钥 SPKI DER hex（`ecc_p256` 或 `rsa2048`），注册/认领用；缺失或非法 → 无身份 |

@@ -14,7 +14,7 @@ title: "引导与设备准入"
 
 - 检查项：`firmware`、`secureBoot`（可选，无签名产物时不出现）、`service`、`dataPlane`、`workers`、`report`；状态为 `normal` / `degraded` / `blocked` / `unknown`
 - `overall` 按 `blocked` > `degraded` > `unknown` > `normal` 汇总；`unknown` 不计入 `counted` 与 `normal`
-- `service` 的脚本链可达性由控制面对 `stage2[]` 中状态 `ok` 且路径以 `/tftp/` 开头的文件发 `HEAD`（内部控制面 nginx），TLS 以控制面状态目录中的服务器证书做叶子证书精确钉定
+- `service` 的脚本链可达性由控制面对 `stage2[]` 中状态 `ok` 且路径以 `/tftp/` 开头的文件发 `HEAD`（按声明地址族使用 `127.0.0.1` 或 `[bootServerIp]` 访问控制面 nginx），TLS 以控制面状态目录中的服务器证书做叶子证书精确钉定
 - `service.detail` 含 `verified`、`ok`、`unreachable`、`probe_code`（探测全部成功时为 `null`，异常时为 `pin_certificate_missing` / `pin_certificate_invalid` / `pin_certificate_mismatch` / `probe_unavailable` / `probe_target_invalid`）；脚本链探针全部不可验证时 `service.status=unknown`，整体不会误判为 `normal`
 - `report.detail` 返回 `mac`、`worker`、`at`、`last_seen`，相对年龄由展示层计算
 - 单个台账分量加载失败时对应检查项为 `unknown`，原因写入 `errors`，接口仍返回 200
@@ -44,7 +44,7 @@ curl -s --cert client.crt --key client.key -H 'If-None-Match: "<etag>"' https://
 
 ### 说明
 
-引导链状态（需管理面认证：`human` 或 `automation`）。控制面解析 `dnsmasq.conf` 的 `dhcp-boot` 与 `boot.ipxe → boot.ipxe.cfg → menu.ipxe` 脚本链，回答三件事：
+引导链状态（需管理面认证：`human` 或 `automation`）。控制面解析 `dnsmasq.conf` 的 `dhcp-boot`、`option6:bootfile-url` 与 `boot.ipxe → boot.ipxe.cfg → menu.ipxe` 脚本链，回答三件事：
 
 - UEFI 固件是否就位且具备引导脚本依赖的能力
 - 脚本链是否齐全
@@ -56,10 +56,11 @@ curl -s --cert client.crt --key client.key -H 'If-None-Match: "<etag>"' https://
 
 | 字段 | 说明 |
 |---|---|
-| `firmware[]` | `dhcp-boot` 声明的首跳 UEFI 固件（`tag:efi64` → `snponly.efi`，`tag:full` → `ipxe.efi`）：`tag`（`efi64` / `full`）、`mode`（固定 `uefi`）、`label`、`file`、`path`、`host_path`、`status`（ok/incomplete/missing/empty/rejected）、`size`、`mtime`；文件可读时附 `version` 与 `capabilities[]`（`id`/`label`/`present`） |
-| `stage2[]` | 脚本链文件（`boot.ipxe`、`boot.ipxe.cfg`、`menu.ipxe`）：`file`、`path`、`host_path`、`status`、`size`、`mtime` |
+| `firmware[]` | `dhcp-boot` 与 DHCPv6 option 59 声明的首跳 UEFI 固件：IPv4 标签为 `efi64` / `full`；DHCPv6 option 59 的 `snponly.efi` 标为 `default`、`ipxe.efi` 标为 `full`、其余 `.efi` 标为 `ipv6`，同名文件只列一次。字段含 `tag`（`efi64` / `default` / `full` / `ipv6`）、`mode`（固定 `uefi`）、`label`、`file`、`path`、`host_path`、`status`（ok/incomplete/missing/empty/rejected）、`size`、`mtime`；文件可读时附 `version` 与 `capabilities[]`（`id`/`label`/`present`） |
+| `stage2[]` | 脚本链文件（`boot.ipxe`、`boot.ipxe.cfg`、`menu.ipxe`）；声明 `tag:ipxe` 的 `boot.ipxe` 时从其中 chain 目标解析配置，IPv6-only 未声明 `boot.ipxe` 时从 `boot.ipxe.cfg` 起：`file`、`path`、`host_path`、`status`、`size`、`mtime` |
 | `menu` | `status`（ok/unavailable）、`items`（可选项计数，跳过 `--gap` 行）与 `options[]`（后端有序菜单默认项 `{value, label}`，不含由默认盘推导的 `boot-os`） |
-| `secureboot` | 可选 Secure Boot 产物：`present`、`status`（ok/incomplete/missing）、`artifact`、`path`、`artifact_sha256`、`artifact_size`、`manifest_present`、`manifest_matches`、`signer`、`built_at`、`boot_https_port`、`port_matches`、`boot_ca_present`、`boot_ca_sha256`、`boot_ca_matches` |
+| `ipv6` | DHCPv6 引导配置：`bootfile_urls[]` 为 `dnsmasq.conf` 中 `option6:bootfile-url` 声明的 `{tags, url}` 列表（`tags` 按配置行序；未打 tag 时为空数组；未声明时 `bootfile_urls` 为空数组） |
+| `secureboot` | 可选 Secure Boot 产物：`present`、`status`（ok/incomplete/missing）、`manifest_present`、`manifest_matches`、`noshell_matches`、`signer`、`signer_present`、`built_at`、`upstream_commit`、`tofu`、`boot_https_port`、`port_matches`、`boot_ca_present`、`boot_ca_sha256`、`boot_ca_matches`、`controller_source`、`controller`、`controller_url_host`、`controller_matches`、`declared_boot_ips`、`artifacts` 与 `noshell_artifacts`；产物项含 `file`、`path`、`present`、`sha256`、`size`、`sha256_matches`、`size_matches`、`matches` |
 
 固件 `status` 的取值含义：
 
@@ -70,7 +71,7 @@ curl -s --cert client.crt --key client.key -H 'If-None-Match: "<etag>"' https://
 
 `host_path` 是相对部署根的宿主路径（`tftp/...`），用于补文件。`menu.status=ok` 要求脚本中至少有一个 `menu` 段和一条非 `--gap` 的 `item`。
 
-`secureboot.status=ok` 要求同时满足：签名镜像存在、manifest 哈希一致、固件内嵌的引导端口与部署的 `KURRENT_BOOT_HTTPS_PORT` 一致、boot CA 证书就位，且 manifest 记录的 CA 指纹与控制面当前 boot CA 一致。任一项不一致时固件会拒绝本控制面：端口错误导致连接失败，信任锚错误导致握手被拒。没有 `tftp/secureboot/` 产物时 `present=false`，不影响其余检查。
+`secureboot.status=ok` 要求同时满足：manifest 为 v2 形状且包含 `snponly` 与 `ipxe` 两个必需产物；每个必需产物文件存在且 SHA-256 与大小与 manifest 一致；声明了 `noshell_artifacts` 时其条目同样全部匹配；`signer` 非空；manifest 的 `boot_https_port` 等于部署配置 `KURRENT_BOOT_HTTPS_PORT`；boot CA 证书就位且 manifest 的 `boot_ca_sha256` 与控制面当前 boot CA 一致；控制器来源匹配（`controller_source=dynamic` 时 `controller` 与 `controller_url_host` 均为 `null`；`controller_source=fixed` 时 `controller` 为规范裸 IP（拒绝 loopback/unspecified/link-local/multicast 与 IPv4-mapped IPv6）、`controller_url_host` 为对应 URL 主机形式，且地址属于当前声明的引导地址集合 `ipv6.bootServerIp` 与生效服务器证书 IP SAN）。任一项不一致时固件会拒绝本控制面：端口错误导致连接失败，信任锚错误导致握手被拒。没有 `tftp/secureboot/` 产物时 `present=false`，不影响其余检查。
 
 ### curl
 
@@ -80,11 +81,40 @@ curl --cert client.crt --key client.key https://<host>/api/cp/boot-assets
 
 ---
 
+## GET /boot/ipxe
+
+### 说明
+
+IPv6 首跳引导脚本（**不鉴权**）。DHCPv6 option 59（`option6:bootfile-url`）把 iPXE 用户类指向本端点；控制面按声明 `spec.networking.ipv6.bootServerIp` 与环境变量 `KURRENT_HTTPS_PORT`（默认 443）生成 iPXE 脚本，只设置 `controller_ip`（裸 IPv6）、`https-port` 与 `https-url`，随后依次 `chain` 到 `boot.ipxe.cfg` 与 `menu.ipxe`（`${menu-url}`）。不接收请求参数，脚本不含任何密钥或凭据。
+
+未声明 `spec.networking.ipv6`（含 `bootServerIp`）时返回 `404`（`detail=ipv6 boot is not configured`）。
+
+**限速**：作用域 `boot_ipxe`，按来源 IP 滑窗（默认 240 次/分钟，`KURRENT_CP_RATE_LIMIT_BOOT_IPXE` 可覆盖，`<=0` 关闭）；超限返回 `429` + `Retry-After` 并写 `boot_rate_limited` 告警。
+
+### 返回示例（`text/plain`）
+
+```ipxe
+#!ipxe
+set controller_ip fd00:80::2
+set https-port 443
+set https-url https://[fd00:80::2]:443/
+chain --autofree ${https-url}tftp/boot.ipxe.cfg ||
+isset ${menu-url} && chain --replace --autofree ${menu-url} ||
+```
+
+### curl
+
+```bash
+curl -s https://[fd00:80::2]/boot/ipxe
+```
+
+---
+
 ## GET /boot-vars
 
 ### 说明
 
-给 iPXE 启动脚本读取 per-worker 启动变量。该接口不鉴权，只暴露受控内网启动所需变量。NVMe-oF 凭据（`nbft_secret` / `nbft_tls_psk`）**只在 TPM 证明通过后注入**（`mac` + 一次性 `nonce` + 对该 nonce 的 PCR quote，见本节）。
+给 iPXE 启动脚本读取 per-worker 启动变量。该接口不鉴权，只暴露受控内网启动所需变量。NVMe-oF 凭据（`nvmeof_secret` / `nvmeof_tls_psk`）**只在 TPM 证明通过后注入**（`mac` + 一次性 `nonce` + 对该 nonce 的 PCR quote，见本节）。
 
 证明请求有两种编码：v1 用 `quote` 与 `quote_sig` 两个查询参数；v2 用单个 `attestation` 查询参数承载 URL 编码 JSON（`version` / `ak` / `signature.alg` / `quote` / `pcr`）。两者不得同时出现。未知版本或结构错误按 `quote_invalid` 拒绝，算法标识与 AK 类型不符按 `algorithm_unsupported` 拒绝，均不消耗 nonce。字段定义见[固件契约](../firmware-contract.md#挑战-证明)。
 
@@ -115,9 +145,9 @@ curl --cert client.crt --key client.key https://<host>/api/cp/boot-assets
 | `data_plane_adrfam` | 数据面地址族：`ipv4` 或 `ipv6`，由 `storager_ip` 家族派生；nvmet 后端要求与 Agent 上报的数据面端口 `adrfam` 一致；地址为字面 IP 时返回 |
 | `storager_uri_host` | URI 主机表示：IPv4 原样，IPv6 为 `[addr]`；供 `nvme://` URI 使用，不写入 NVMe 连接目标的裸地址字段；随 `data_plane_adrfam` 同条件下发 |
 | `iscsi_sep` | iSCSI root **连接符**（`${storager-ip}` 与 `${base-iqn}` 之间的分隔字段）。**仅 stgt / LIO 后端返回**：stgt 后端为 `:::1:`（lun 占位 1），LIO 后端为 `::::`（空占位）；后端类型**实时查询 Agent `/capabilities` 的 `backend` 字段**（节点自报，能力即真相），未登记 / 查询失败 / 取值非法时后端视为未知并记录 warning，整个引导变量不下发（fail-closed，不按 stgt 回退）；**不由 `kurrent.db 的 agents 表` 的 `tags` 推导**（tags 只作人工标签，否则标签与实况漂移时会按过期值拼出错连接符）；**nvmet 后端不下发**；无系统盘时不返回。当前引导脚本不消费该字段，保留给 iSCSI 兼容后端的 API 客户端 |
-| `nbft_secret` | 该 Worker 的 NVMe-oF 认证密钥（DHHC-1，`state/kurrent.db 的 credentials 表` 按 worker_id 索引，见[系统盘](./disks.md)）；**已绑定 Worker、密钥库有条目且 TPM 证明通过时注入**，无密钥 / 未绑定 / 未证明 / 请求被拒时不返回。固件侧消费：menu 拼 `nvme://...?secret=${nbft-secret}`（nvmet 后端下无密钥即 `/boot-vars` 整体不下发，menu 因缺变量而拒绝引导） |
-| `nbft_tls_psk` | NVMe/TCP TLS 的预共享密钥：**认证密钥的纯函数**（`HMAC-SHA256(raw_key, b"kurrent-nvme-tls-psk-v1")` → 64 hex，见[系统盘](./disks.md)，无独立存储字段——轮换/吊销认证密钥即原子轮换/吊销 PSK）。**须同时满足「已绑定且有密钥」「TPM 证明通过」「后端为 nvmet」「该 Agent 上报的数据面端口就绪」才下发**，任一不满足即整个引导变量不下发（拒绝引导并记审计）——加密是默认行为，无明文回退。固件用它在该端口完成自身握手，并随 NBCT 表交给 initramfs，由其在同一端口以 `--tls` 重连 |
-| `nbft_tls_port` | 数据面端口（固件段与内核段共用；实时取 Agent `/capabilities.port.trsvcid`——能力即真相，同 `iscsi_sep`/`backend` 的实时判定口径）；与 `nbft_tls_psk` 同条件下发。menu 在 sanboot URI 上拼 `&tls_psk=${nbft-tls-psk}&tls_trsvcid=${nbft-tls-port}` |
+| `nvmeof_secret` | 该 Worker 的 NVMe-oF 认证密钥（DHHC-1，`state/kurrent.db 的 credentials 表` 按 worker_id 索引，见[系统盘](./disks.md)）；**已绑定 Worker、密钥库有条目且 TPM 证明通过时注入**，无密钥 / 未绑定 / 未证明 / 请求被拒时不返回。固件侧消费：menu 拼 `nvme://...?secret=${nvmeof-secret}`（nvmet 后端下无密钥即 `/boot-vars` 整体不下发，menu 因缺变量而拒绝引导） |
+| `nvmeof_tls_psk` | NVMe/TCP TLS 的预共享密钥：**认证密钥的纯函数**（`HMAC-SHA256(raw_key, b"kurrent-nvme-tls-psk-v1")` → 64 hex，见[系统盘](./disks.md)，无独立存储字段——轮换/吊销认证密钥即原子轮换/吊销 PSK）。**须同时满足「已绑定且有密钥」「TPM 证明通过」「后端为 nvmet」「该 Agent 上报的数据面端口就绪」才下发**，任一不满足即整个引导变量不下发（拒绝引导并记审计）——加密是默认行为，无明文回退。固件用它在该端口完成自身握手，并随 NBCT 表交给 initramfs，由其在同一端口以 `--tls` 重连 |
+| `nvmeof_tls_port` | 数据面端口（固件段与内核段共用；实时取 Agent `/capabilities.port.trsvcid`——能力即真相，同 `iscsi_sep`/`backend` 的实时判定口径）；与 `nvmeof_tls_psk` 同条件下发。menu 在 sanboot URI 上拼 `&tls_psk=${nvmeof-tls-psk}&tls_trsvcid=${nvmeof-tls-port}` |
 | `hostnqn` | 该 Worker 的发起端 Host NQN（盘 NQN 前缀 + `:host.<worker_id>`，与盘 NQN 同域、与 nvmet-host 登记的 host 条目一致）；**默认盘带 NQN 时注入**。固件侧消费：iPXE nvmetcp 默认 hostnqn 为 `nqn.2014-08.org.ipxe:<uuid>`（无 UUID 回退 `:ipxe`），与登记值不匹配时严格模式认证必败，须以本字段覆盖（固件补丁 `0005` 支持 `hostnqn` 设置） |
 | `os` | 默认启动盘（`default_disk` 对应的盘，未设时取第一块）的 os 名（盘记录权威）——菜单只保留一个通用 OS 项（`boot-os`），本变量仅用于菜单标签展示；数据面路径由 `disk_nqn` 决定。Worker 无系统盘时不返回（reboot 循环等待建盘） |
 | `os_version` | 默认启动盘的版本备注（盘记录 `os_version`，`''` = 无版本）——空值不下发，menu.ipxe 的 `os-label` 拼接自适应（有版本显示 `os version`）。Worker 无系统盘时不返回 |
@@ -188,7 +218,7 @@ disk=<os_tag> -> menu_default=boot-os, os=<该盘 os>, os-version=<该盘 os_ver
 
 不带 `mac`（仅 hostname）的请求无法校验身份：**证明强制（默认开启）下直接拒绝**（`missing_mac`）；显式关闭时只下发菜单/导航变量，绝不注入凭据。
 
-这使设备↔Worker 绑定与 TPM 证明共同成为开机时的认证边界：只有绑定的设备、并在证明通过后，才能拿到该 Worker 的启动配置与数据面凭据（如 `disk_nqn` / `nbft_secret` / `nbft_tls_psk`）。
+这使设备↔Worker 绑定与 TPM 证明共同成为开机时的认证边界：只有绑定的设备、并在证明通过后，才能拿到该 Worker 的启动配置与数据面凭据（如 `disk_nqn` / `nvmeof_secret` / `nvmeof_tls_psk`）。
 
 ### Query 参数
 
@@ -205,14 +235,14 @@ disk=<os_tag> -> menu_default=boot-os, os=<该盘 os>, os-version=<该盘 os_ver
 `mac` 和 `hostname` 至少建议传一个。iPXE 端推荐两个都传：
 
 ```ipxe
-set q-mac ${mac}
-set q-hostname ${hostname}
+set q-mac ${netX/mac}
+isset ${hostname} && set q-hostname ${hostname} || set q-hostname
 /boot-vars?mac=${q-mac:uristring}&hostname=${q-hostname:uristring}
 ```
 
 查询参数值须经 URL 编码。iPXE 的 `:uristring` 会覆盖设置的原生类型，`mac`、`uuid` 等非字符串设置须先 `set` 为字符串变量再编码。
 
-> **说明：** 规范上 `${mac:hexraw}` 与 `${mac}` 等价（后端统一归一化），但部分真实 iPXE 固件对 `hexraw` 修饰符展开异常（可能为空）。实测必须使用带冒号的 `${mac}`。
+> **说明：** 设备身份 MAC 统一取网卡设置 `${netX/mac}`；`${mac}` 只由 DHCPv4 提供，IPv6-only 下为空。规范上 `${mac:hexraw}` 与 `${mac}` 等价（后端统一归一化），但部分真实 iPXE 固件对 `hexraw` 修饰符展开异常（可能为空），因此也不使用 `hexraw`。
 
 ### iPXE 格式 curl
 
@@ -230,9 +260,9 @@ set base-iqn iqn.2026-07.com.kurrent
 set storager-ip 192.168.80.3
 set data-plane-adrfam ipv4
 set storager-uri-host 192.168.80.3
-set nbft-secret DHHC-1:01:<base64>   # 仅 NVMe-oF 认证启用时返回（见「系统盘与凭据」）
-set nbft-tls-psk <64 hex>            # 认证密钥派生，TLS 1.3 预共享密钥
-set nbft-tls-port 4421
+set nvmeof-secret DHHC-1:01:<base64>   # 仅 NVMe-oF 认证启用时返回（见「系统盘与凭据」）
+set nvmeof-tls-psk <64 hex>            # 认证密钥派生，TLS 1.3 预共享密钥
+set nvmeof-tls-port 4421
 set hostnqn nqn.2026-07.com.kurrent:host.0a1b2c3d4e5f
 set os ubuntu
 set menu-default boot-os
@@ -271,9 +301,9 @@ curl -s "$BASE_URL/boot-vars?mac=000c29b98b2d&hostname=worker-01&format=json"
   "storager_ip": "192.168.80.3",
   "data_plane_adrfam": "ipv4",
   "storager_uri_host": "192.168.80.3",
-  "nbft_secret": "DHHC-1:01:<base64>",
-  "nbft_tls_psk": "<64 hex>",
-  "nbft_tls_port": "4421",
+  "nvmeof_secret": "DHHC-1:01:<base64>",
+  "nvmeof_tls_psk": "<64 hex>",
+  "nvmeof_tls_port": "4421",
   "hostnqn": "nqn.2026-07.com.kurrent:host.0a1b2c3d4e5f",
   "os": "ubuntu",
   "menu_default": "boot-os",
@@ -315,8 +345,8 @@ IPv6 数据面节点返回裸 `storager_ip`（如 `fd00:80::3`）、`data_plane_
 ```ipxe
 # 阶段 3：挑战-证明——非秘密 nonce 绑定本次引导
 # 原生设置先 set 为字符串变量，再使用 :uristring 编码查询参数
-set q-mac ${mac}
-set q-hostname ${hostname}
+set q-mac ${netX/mac}
+isset ${hostname} && set q-hostname ${hostname} || set q-hostname
 :challenge
 chain --autofree ${https-url}devices/challenge?mac=${q-mac:uristring} && goto quoted || goto bootvars
 
@@ -336,12 +366,12 @@ chain --autofree ${https-url}boot-vars?mac=${q-mac:uristring}&hostname=${q-hostn
 
 :vars-done
 isset ${iscsi-sep} || set iscsi-sep :::1:
-isset ${hostname} && set initiator-iqn ${base-iqn}:${hostname} || set initiator-iqn ${base-iqn}:${mac}
+isset ${hostname} && set initiator-iqn ${base-iqn}:${hostname} || set initiator-iqn ${base-iqn}:${netX/mac}
 ```
 
 `${quote}` / `${quote-sig}` 是固件写入的 iPXE 变量（变量名用连字符），对应请求参数 `quote` / `quote_sig`。成功后返回的 `disk-nqn` / `storager-ip` 可能覆盖静态默认值，派生变量在 `:vars-done` 重建。`base-iqn` 用于派生 `initiator-iqn`，`iscsi-sep` 的默认值当前不参与菜单拼装。
 
-`menu.ipxe` 主引导项用 NVMe-oF 拼装：`set root-path nvme://${storager-uri-host}:${nbft-tls-port}/${disk-nqn}`，已注入 `nbft-secret` 时附加 `?secret=`，再附上 `&tls_psk=…&tls_trsvcid=…`。`nbft-tls-port` / `nbft-tls-psk` 为必需项；缺失表示目标端加密未就绪，该项直接 `goto failed`，不再拼明文 URI。IPv4 分支仅设置 `netX/gateway ${storager-ip}`；IPv6 分支使用 RA/DHCPv6 提供的路由，不把数据面目标写入 IPv4 gateway。
+`menu.ipxe` 主引导项用 NVMe-oF 拼装：`set root-path nvme://${storager-uri-host}:${nvmeof-tls-port}/${disk-nqn}`，已注入 `nvmeof-secret` 时附加 `?secret=`，再附上 `&tls_psk=…&tls_trsvcid=…`。`nvmeof-tls-port` / `nvmeof-tls-psk` 为必需项；缺失表示目标端加密未就绪，该项直接 `goto failed`，不再拼明文 URI。IPv4 分支仅设置 `netX/gateway ${storager-ip}`；IPv6 分支使用 RA/DHCPv6 提供的路由，不把数据面目标写入 IPv4 gateway。
 
 ### Agent 数据面地址
 
@@ -350,11 +380,11 @@ isset ${hostname} && set initiator-iqn ${base-iqn}:${hostname} || set initiator-
 ```yaml
 agents:
   a1b2c3d4e5f6:
-    base_url: http://host.docker.internal:4840
+    base_url: https://192.168.80.3:4840
     storager_ip: 192.168.80.3
 ```
 
-对 nvmet 后端，`/boot-vars` 要求数据面地址是 IP 字面量并与 Agent 上报端口的 `adrfam` 一致；缺省回退到 `base_url` 主机名只保留给 iSCSI 后端。当 `base_url` 是 `host.docker.internal` 时，这个值即使回退也不适合给物理 Worker 使用。
+Agent 使用宿主网络直接监听 4840。对 nvmet 后端，`/boot-vars` 要求数据面地址是 IP 字面量并与 Agent 上报端口的 `adrfam` 一致；缺省回退到 `base_url` 主机名只保留给 iSCSI 后端。IPv6 地址在 `base_url` 中加方括号（如 `https://[fd00:80::3]:4840`），`storager_ip` 保持裸地址。
 
 ### 部署注册窗口与证明强制（/settings/enrollment-window、/settings/enforcement）
 

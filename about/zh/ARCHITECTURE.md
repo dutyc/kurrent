@@ -13,10 +13,12 @@
 集群大脑。容器化节点，运行：
 
 - **控制面 HTTP 服务**（容器内经 unix socket `/run/kurrent/cp.sock` 供 nginx 访问，不监听 TCP）——设备台账与设备池、设备↔Worker 绑定、Worker 生命周期编排、存储调度（系统盘创建 / 删除）、启动变量投影、审计日志
-- **nginx**（`:443`，唯一对外入口）——WebUI SPA、管理面 API（`/api/cp/`）、引导链裸路径（`/devices/…`、`/boot-vars`）与 iPXE 菜单（`/tftp/`）；`:80` 仅 301 升级
-- **dnsmasq**（host 网络）——DHCP / TFTP 与引导文件分发
+- **nginx**（host 网络，`:443` 管理入口、`:4443` 引导 HTTPS、`:80` 仅 301 升级）——WebUI SPA、管理面 API（`/api/cp/`）、引导链裸路径（`/devices/…`、`/boot-vars`）与 iPXE 菜单（`/tftp/`）；监听地址族由 `spec.networking` 声明决定
+- **dnsmasq**（host 网络）——DHCP/DHCPv6、RA、TFTP/TFTPv6 与引导文件分发
 - **Web UI**——REST API 的一个客户端，不是独立系统；鉴权走会话 Cookie
 - **CLI**（`kurrent`）——`config print` 生成声明 → `init` 收敛控制面 → `token create` 签发引导凭据 → `join` 节点接入
+
+运行时容器统一使用宿主网络并直接监听宿主端口。
 
 控制面台账、会话、用户目录与两类审计持久化在仓库外状态根下的 `control-plane/state/kurrent.db`（SQLite，WAL、0600），密钥材料与派生文件仍在磁盘；系统状态根为 `/var/lib/kurrent`（root 0700），部署记录为 `<state>/deployment.yaml`。声明式配置以仓库内 `control_plane/kurrent.yaml` 为源，系统部署由 `kurrent init --system` 安装到 `/etc/kurrent/kurrent.yaml` 并以只读方式挂载，派生物（如 `dnsmasq.conf`）由控制面启动时按它渲染。状态位置与仓库解耦，移动或改名 checkout 不改变部署。全部能力经 REST 开放——Web UI 与 CLI 都只是它的客户端。
 
@@ -24,7 +26,7 @@
 
 块存储。每节点运行两个组件：
 
-- **API Agent**（`:4840`，mTLS）——盘文件生命周期（母盘扫描、reflink 克隆、删盘）与存储调度客户端，经 HTTP 驱动本机后端
+- **API Agent**（host 网络 `:4840`，mTLS）——盘文件生命周期（母盘扫描、reflink 克隆、删盘）与存储调度客户端，经 HTTP 驱动本机后端
 - **nvmet-host**（共享卷 UDS，host 网络宿主服务，mTLS）——把控制面指令翻译为内核 configfs 操作（subsystem / namespace / port / `allowed_hosts` 与 `dhchap_key`），并把 TLS 预共享密钥注入内核全局 `.nvme` keyring；数据面端口为 **`4421`（TLS 1.3），固件段与内核段共用**
 
 后端以 **nvmet 为首选**；iSCSI 后端（stgt / lio）代码保留，但主分支已无存活的引导路径（历史实现见 `iscsi-classic` 分支）。后端差异封装在 Agent 内部：控制面只发 HTTP，数据面地址与 Host NQN 经启动变量下发给设备。
@@ -60,7 +62,7 @@
 4. **`/boot-vars` 准入**：识别命中（MAC 经设备台账反查；未传 MAC 或台账未命中时用 hostname 回退）→ **绑定即认证**（请求 MAC 必须属于命中 Worker 的绑定设备）→ TPM 证明（强制默认开启，无 AK / quote 无效 / nonce 重放 / PCR 与基线不符一律拒绝）→ 密钥库有条目才注入凭据（**nvmet 节点上，建系统盘时即自动签发**）；全部通过才投影 root-path、NQN 与密钥
 5. 池中未绑定设备：reboot 循环等待绑定
 6. **连接数据面**：root-path 为 `nvme://<storager>:4421/<盘 NQN>?secret=…&tls_psk=…&tls_trsvcid=4421`，以 **DH-HMAC-CHAP** 完成连接控制、以 **TLS 1.3** 完成传输加密；密钥按 Worker 跟盘、仅随本次引导会话存活，不落盘
-7. **交接给 OS**：固件在 sanboot 时安装 **NBCT** 凭据表（自定义 ACPI 表，iBFT 式注册，每条记录含 traddr / trsvcid / nqn / hostnqn / secret，控制面已下发时还带 TLS PSK 与 TLS 端口）；initramfs 的 `nbft-connect` 消费 **NBFT**（网络与子系统发现）与 **NBCT**（凭据与 hostnqn 身份中继），带 PSK 时以 `--tls` 连 TLS 端口重连，并挂载根文件系统
+7. **交接给 OS**：固件在 sanboot 时安装 **NBCT** 凭据表（自定义 ACPI 表，iBFT 式注册，每条记录含 traddr / trsvcid / nqn / hostnqn / secret，控制面已下发时还带 TLS PSK 与 TLS 端口）；initramfs 的 `nvmeof-connect` 消费 **NBFT**（网络与子系统发现）与 **NBCT**（凭据与 hostnqn 身份中继），带 PSK 时以 `--tls` 连 TLS 端口重连，并挂载根文件系统
 8. 系统启动到登录提示符——**盘内不固定任何一个字节的机器身份**
 
 > 完成度：NBCT 由固件生成（固件补丁 `0009`）；**iPXE 侧生成 NBFT 仍是待实现项**——已验证的整机链路（QEMU + nvmet 六环，含认证）用注入的 NBFT 表模拟"固件预生成"阶段。
@@ -97,6 +99,6 @@
 
 ## 协议演进
 
-数据面已从 iSCSI 迁移到 **NVMe-oF（NVMe/TCP）**：固件主分支含完整补丁集（`0001`–`0010`，含 nvmetcp 驱动、TOFU 指纹、设备密钥命令、NBCT 与固件侧 TLS 1.3 PSK 客户端），整机冷启动已在多个发行版通过验收。
+数据面已从 iSCSI 迁移到 **NVMe-oF（NVMe/TCP）**：固件主分支含完整补丁集（`0001`–`0014`，含 nvmetcp 驱动、TOFU 指纹、设备密钥命令、NBCT、固件侧 TLS 1.3 PSK 客户端、`sbenroll`、DHCPv6 option 59 引导主机解析与 `ifconf --any` 地址族并发初始化），整机冷启动已在多个发行版通过验收。
 
 语义——无状态计算、盘机解耦、从 MAC 到引导的一条身份链——并不依赖具体协议：Storager 后端已由 Agent 抽象，更换传输层不触碰架构。iSCSI 在主分支已无存活的引导路径，其历史实现保留在 `iscsi-classic` 分支；NVMe/TCP TLS 的冷启动——固件段（iPXE `sanboot` 自带 TLS 1.3 PSK 握手）与内核段（`nvme connect --tls`）——均已端到端验收，尚待推进的是 NBCT 表向发行版/上游生态的对齐。

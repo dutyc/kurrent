@@ -2,9 +2,33 @@
 
 固件平台侧的参考包括补丁集、设备信息字段、网卡支持矩阵、Target 配置与服务端错误。固件与主仓库之间的接口（命令、NV、未签名调试的 TOFU、挑战-证明与启动变量）见[固件契约](./firmware-contract.md)；构建与产物选择见[构建签名固件](../tasks/build-firmware.md)，部署见[交付签名固件](../tasks/deploy-firmware.md)。
 
+## 能力概览
+
+| 能力 | 内容 | 参考 |
+| --- | --- | --- |
+| NVMe/TCP SAN 引导 | 固件内置 `nvmetcp` 驱动，经 TLS 1.3 PSK 连接数据面，完成 DH-HMAC-CHAP 认证后引导系统盘 | [引导链](../concepts/boot-chain.md)、[固件引导流程](#固件引导流程) |
+| 凭据接力 | 安装 NBCT 凭据表，initramfs 读取 NBFT/NBCT 并以同一凭据重连 rootfs | [交接给内核](../concepts/boot-chain/handover.md) |
+| 网卡支持 | 原生驱动、协议层路径与不支持范围 | [网卡支持](#网卡支持) |
+| 发行版矩阵 | 8 个发行版的母盘定制与完整冷启动验收 | [发行版矩阵](./distributions.md) |
+| Secure Boot | 签名首跳、内嵌 boot CA 与平台密钥注册 | [构建签名固件](../tasks/build-firmware.md)、[交付签名固件](../tasks/deploy-firmware.md)、[预置目标机信任库](../tasks/enroll-platform-keys.md) |
+| 无控制台 shell | `--no-console-shell` 构建移除 shell 与 Ctrl-B、失败重启的产物 | [构建签名固件](../tasks/build-firmware.md#产物) |
+
+## 固件引导流程
+
+固件侧从首跳到交接的顺序如下；控制面准入、变量投影与信任边界见[引导链](../concepts/boot-chain.md)。
+
+1. **首跳与脚本入口**：UEFI 加载经 `db` 验证的签名产物 `snponly.efi` 或 `ipxe.efi`。镜像内嵌引导脚本、boot CA 与引导 HTTPS 端口；`embed/auto.ipxe` 用 `ifconf --any` 并发初始化 IPv6 与 DHCPv4，`${next-server}` 存在时链 `tftp://${next-server}/boot.ipxe`，否则链 DHCPv6 option 59 下发的 `${netX.dhcpv6/filename}`（`/boot/ipxe` 的 HTTPS 地址），由此取得经 boot CA 锚定的菜单、变量与挑战端点。
+2. **身份与投影**：固件从 `${netX/mac}` 取 MAC，`akgen`/`akpub` 导出 TPM AK，`quote` 对 PCR 0/2/4/7 生成证明；`/devices/challenge` 与 `/boot-vars` 验证后下发 `disk-nqn`、`storager-uri-host`、`nvmeof-secret`、`nvmeof-tls-psk`、`nvmeof-tls-port` 等变量。命令与变量字段见[固件契约](./firmware-contract.md)。
+3. **NVMe/TCP 会话**：`sanboot nvme://<storager-uri-host>:<trsvcid>/<disk_nqn>?...` 由 `nvmetcp` 驱动处理。IPv6 URI 主机带方括号，固件在建立连接与写入 NBCT 前归一化为裸地址。URI 端口等于 `tls_trsvcid` 时，连接先完成 TLS 1.3 PSK 握手（PSK identity 为 `NVMe0R01 <hostnqn> <subsysnqn>`），再进入 NVMe/TCP 协议阶段；否则为明文连接，仅用于本地测试目标，生产路径没有明文回退。
+   - 管理连接：建立 TCP/TLS 连接后发送 ICReq/ICResp，再以 Connect 建立管理队列（qid 0）；target 要求认证时执行 DH-HMAC-CHAP（Negotiate → Challenge → Reply → Success1），随后依次 Property Set（`CC.EN=1`）、Identify Controller、Identify Namespace。
+   - I/O 连接：Identify Namespace 成功后打开第二条连接，重复 TCP/TLS 与 ICReq/ICResp，再以 Connect 建立 I/O 队列（qid 1）；完成后进入就绪状态提供块读写。
+4. **暴露与交接**：`sanboot` 将目标盘作为 EFI Block I/O 设备暴露给盘内 GRUB 与内核；固件安装 NBCT ACPI 表，写入 target、端口、子系统 NQN、Host NQN、DHHC-1 密钥与 TLS 参数。内核启动后 initramfs 的 `nvmeof-connect` 读取 NBFT/NBCT，并以 `--tls` 在同一端口重连 rootfs。
+
+排查连接阶段问题时以 `DEBUG=nvmetcp:3` 或 `DEBUG=nvmetcp,nvmetcp_auth:3` 重建固件；成功会话应出现 `sending Property Set (CC)`、`namespace 1: N blocks of 4096 bytes` 与 `I/O queue established`。
+
 ## 补丁集
 
-补丁按文件名顺序应用，任一补丁无法应用到固定基线即构建失败。当前补丁链为 11 个：
+补丁按文件名顺序应用，任一补丁无法应用到固定基线即构建失败。当前补丁链为 14 个：
 
 | 编号 | 名称 | 内容 |
 | --- | --- | --- |
@@ -19,8 +43,11 @@
 | 0009 | `nvmetcp-nbct-acpi-table` | NBCT ACPI 表与内核凭据交接 |
 | 0010 | `tls13-psk` | TLS 1.3 PSK 客户端与记录层 |
 | 0011 | `tpm-attestation` | TPM 2.0 AK 创建与持久化、PCR quote，导出 `akgen` / `akpub` / `quote` |
+| 0012 | `sbenroll` | Secure Boot 平台密钥注册命令 `sbenroll`（按 PK → KEK → db 写入，幂等，结果写入 `sbenroll-result`） |
+| 0013 | `dhcpv6-bootfile-host` | 从 DHCPv6 option 59 派生 `bootfile-host` / `bootfile-uri-host`（接受 https URL 中的 IPv4 或方括号 IPv6 字面量主机） |
+| 0014 | `ifconf-any-family` | `ifconf --any` 并发初始化地址族，任一成功即取消其余配置器 |
 
-除补丁外，`embed/auto.ipxe` 是构建级 EMBED 资产，经 `EMBED=` 编译进 `direct-uefi` 产物，不参与补丁序列。补丁的许可边界不完全一致：RTL8125/8126 适配部分仅按 GPL-2.0 授权，不得以 UBDL 再分发；其余自研补丁按其文件头声明授权。再分发前应阅读 `patches/README`。
+除补丁外，`embed/auto.ipxe` 是构建级 EMBED 资产，经 `EMBED=` 编译进所有 `pxe-uefi` 与 `direct-uefi` 产物，不参与补丁序列。补丁的许可边界不完全一致：RTL8125/8126 适配部分仅按 GPL-2.0 授权，不得以 UBDL 再分发；其余自研补丁按其文件头声明授权。再分发前应阅读 `patches/README`。
 
 ## 设备信息字段
 
@@ -35,7 +62,7 @@
 
 数值设置按 iPXE 约定以十六进制展开，服务端需同时兼容十六进制与十进制解析。字符串可能包含空格与特殊字符，上报前应确认 URL 编码行为。
 
-无 SMBIOS type 17 的环境取不到内存字段；SNP 引导时 `${netX/chip}` 显示 `snpnet`，只有原生驱动才显示芯片型号。字段级契约见[固件契约](./firmware-contract.md#设备上报)。
+无 SMBIOS type 17 的环境取不到内存字段；SNP 引导时 `${netX/chip}` 显示 `snpnet`，只有原生驱动才显示芯片型号。字段级契约见[固件契约](./firmware-contract.md#设备上报)。引导脚本的设备身份 MAC 取 `${netX/mac}`，不使用仅由 DHCPv4 提供的 `${mac}`。
 
 ## 网卡支持
 
@@ -99,6 +126,18 @@
 3. RTL8126 在生产部署前应在目标主板验证。
 
 USB 网卡与 WiFi 不作为无盘引导路径。
+
+## IPv6 首跳
+
+首跳支持 IPv4 与 IPv6 双栈。IPv4 使用 DHCPv4 `next-server` 与 TFTP；IPv6 使用 RA/DHCPv6 地址、TFTPv6（UDP 69）首跳固件与 DHCPv6 option 59：
+
+- dnsmasq 通过 DHCPv6 option 59（`option6:bootfile-url`）向 UEFI PXE 下发 `tftp://[<控制面地址>]/snponly.efi`，向 iPXE 用户类下发 `https://[<控制面地址>]:<端口>/boot/ipxe`；
+- 固件 `embed/auto.ipxe` 通过 `ifconf --any` 并发初始化 IPv6 与 DHCPv4（有界超时，任一成功即取消另一族，仅在 IPv6 已拿到地址但没有引导信息时回落 DHCPv4）；`${next-server}` 存在时链 `tftp://${next-server}/boot.ipxe`，缺失时（IPv6-only）链 DHCPv6 option 59 下发的 `${netX.dhcpv6/filename}`；
+- 控制面 `/boot/ipxe` 预置 `controller_ip`、`https-port`、`https-url` 后链入 `boot.ipxe.cfg`，后者只在变量未预置时按 IPv4 `next-server` 与默认端口派生；
+- 设备身份取 `${netX/mac}`；IPv6-only 下主机名可以为空，`/boot-vars` 以 MAC 识别设备。系统不维护 DUID 模型，不提供 DHCPv6 静态主机名或地址绑定；
+- Secure Boot 构建默认在运行时发现控制面地址：构建期 `CONTROLLER_IP` 仅作显式覆盖，否则依次使用 DHCPv4 `next-server` 与 DHCPv6 option 59 HTTPS URL 的主机地址；IPv6 字面量在 HTTPS URL 中用方括号表示，证书 SAN 须覆盖该地址。
+
+IPv4 与 IPv6 首跳脚本、配置渲染、`/boot/ipxe` 端点，以及 IPv6-only、双栈与 Secure Boot 动态 IPv6 控制面已在本地 QEMU/OVMF 环境验证；8 个发行版均已通过真实控制面完成完整冷启动验收（7 个 Secure Boot + TPM，Arch Linux 为非 Secure Boot），双栈部署下的 IPv6 引导已在 7 个 Secure Boot + TPM 发行版验证到登录提示符与 TPM `proven`。不声明 IPv4 的 IPv6-only 控制面部署、Arch Linux 的 IPv6 部署矩阵与真机硬件尚未验证。
 
 ## Target 配置
 
@@ -208,12 +247,12 @@ iseq ${ak-type} rsa2048 && set sigalg rsassa-pkcs1v15-sha256-2048 ||
 set attestation {"version":2,"ak":{"type":"${ak-type}","public":"${ak-public}"},"signature":{"alg":"${sigalg}","value":"${quote-sig}"},"quote":"${quote}","pcr":{"bank":"sha256","selection":[0,2,4,7]}}
 chain --autofree https://<control-plane>/boot-vars?mac=${q-mac:uristring}&hostname=${q-hostname:uristring}&nonce=${q-nonce:uristring}&attestation=${attestation:uristring} \
   || goto failed
-sanboot nvme://<traddr>:<trsvcid>/<nqn>?secret=${nbft-secret}
+sanboot nvme://<traddr>:<trsvcid>/<nqn>?secret=${nvmeof-secret}
 :failed
 shell
 ```
 
-启用数据面 TLS 时，控制面同时下发 `nbft-tls-psk` 与 `nbft-tls-port`，脚本在 URI 追加 `&tls_psk=${nbft-tls-psk}&tls_trsvcid=${nbft-tls-port}`。端口或密钥缺失时，引导脚本应进入失败分支，不回落明文端口。
+启用数据面 TLS 时，控制面同时下发 `nvmeof-tls-psk` 与 `nvmeof-tls-port`，脚本在 URI 追加 `&tls_psk=${nvmeof-tls-psk}&tls_trsvcid=${nvmeof-tls-port}`。端口或密钥缺失时，引导脚本应进入失败分支，不回落明文端口。
 
 `/boot-vars` 不要求登录会话，凭据只在一次性 nonce 与设备 quote 证明（AK 签名有效、`extraData` 等于 nonce、PCR 与基线一致）通过后注入；未证明的请求只能取得非凭据变量。
 

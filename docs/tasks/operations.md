@@ -22,8 +22,9 @@ sudo kurrent config status       # 生效声明、configHash、dnsmasq.conf 一�
 | `spec.networking` | `kurrent init` | 重新生成 `dnsmasq.conf` 并重启 dnsmasq |
 | `spec.auth` / `spec.registration` / `spec.credentials` | `kurrent init` | 下次请求或后台周期任务读取新值 |
 | `spec.pki` | `kurrent init` | CRL 重签周期与 token 上限随之变化 |
-| `spec.serverCert.san` / `days` | `kurrent init` | 默认只报告漂移；影响 443 管理证书与 4443 引导叶证书 |
-| `spec.serverCert.rotateOnChange: true` | `kurrent init` | 按现有 CA 重签叶证书；设备只信任 boot CA，不需要重新预置 |
+| `spec.serverCert.san` | `kurrent init` | 443 管理证书默认只报告漂移；4443 引导叶证书按生效 SAN（含 `ipv6.bootServerIp`）自动重签 |
+| `spec.serverCert.days` | `kurrent init` | 仅作用于 443 管理证书；漂移默认只报告 |
+| `spec.serverCert.rotateOnChange: true` | `kurrent init` | 443 管理证书按现有 CA 重签；TOFU 证书指纹变化需重新建立信任 |
 | `spec.boot` | `kurrent init` | 影响菜单超时与 `/boot-vars` 默认行为 |
 
 `$STATE/control-plane/dnsmasq/dnsmasq.conf` 不得手工编辑：它是 `spec.networking` 的派生物，控制面启动时会重新生成。`$STATE` 指部署记录中的状态根（系统部署为 `/var/lib/kurrent`），可用 `kurrent deployment show` 查看。
@@ -54,11 +55,13 @@ kurrent join https://<控制面地址>    # 已有 bootstrap/agent.token 时可�
 
 ### 服务器证书漂移
 
-`config status` 的 `derived.serverCert.drift` 列出与声明不一致的 SAN 或天数。默认行为是**只报告**，不重签。需要轮换时：
+`config status` 的 `derived.serverCert.drift` 列出 443 管理证书与声明不一致的 SAN 或天数。443 管理证书默认行为是**只报告**，不重签。需要轮换 443 管理证书时：
 
 1. 设置 `spec.serverCert.rotateOnChange: true`，执行 `kurrent init`。
-2. 控制面按现有 CA 重签 443 管理证书与 4443 引导叶证书。设备只信任构建时嵌入的 boot CA，叶证书更换不影响准入，也不需要改动任何 NVRAM 状态。
+2. 控制面按现有 CA 重签 443 管理证书；使用 TOFU 的未签名调试产物需要重新固定指纹。
 3. 完成后可以恢复为 `false`。
+
+4443 引导叶证书不使用 `rotateOnChange`：生效 SAN 变化、剩余有效期不足 30 天或 boot CA 更换时，控制面按当前 boot CA 自动重签并重载 nginx。签名设备只信任构建时内嵌的 boot CA，叶证书更换不影响准入，也不需要改动 NVRAM 状态。
 
 boot CA 本身轮换是另一件事：需要重新构建签名固件；平台密钥（PK / KEK / db）不随 boot CA 变化，无需重新注册。
 
@@ -131,7 +134,7 @@ kurrent cert revoke-component <agent_id>           # 写 nodes CRL + 删除该�
 1. 控制面：WebUI「身份与访问」→「存储节点」→「恢复」，或
    `kurrent token create --agent-id <id> --cp-url https://<cp-host>`。WebUI 预填控制面
    地址，签发后显示一次性 token 与 join 命令（明文仅本次可见）。
-2. 节点：执行输出的 `kurrent join <cp-url> --token <token> --agent-id <id>`。
+2. 节点：执行输出的 `kurrent join <cp-url> --token <token> --agent-id <id> --storager-ip <data-plane-ip>`（节点声明已有 `storagerIp` 时可省略 `--storager-ip`）。
 3. 启动自检：agent 发现本地 client / serving 序列号命中 nodes CRL，用新 token 重新
    enroll 并覆盖本地证书；随后 join 等待派生凭据写出并自动重启 nvmet-host。
 
@@ -261,10 +264,10 @@ PY
 sudo kurrent host check --role all    # 同机部署；分机时分别用 control / storage
 ```
 
-- 控制面宿主只暴露 22、53/67/69、80/443；存储节点另有 4840/4421。
+- 控制面宿主只暴露 22、53/67/69/547、80/443/4443（547 与 ICMPv6 RA 仅在启用 IPv6 网络声明时）；存储节点另有 4840/4421。
 - 输出为 `ok` / `warn` / `fail` / `skip`；exit 0 通过、1 有 FAIL、2 用法错误。非 root 时防火墙类检查为 `skip`，`--strict` 将 `skip` 也计为失败。
 - nvmet-host 管理面走共享卷 UDS，不产生 TCP 监听。
 - 控制面容器不挂载 `docker.sock`。
 - CA 私钥密文、`kurrent.db 的 users 表`、`kurrent.db 的 sessions 表`、`admin.conf`、`audit.db 的 auth_audit 表` 应为 600；CA 主密钥应为 32 字节、权限 0400/0600，位于状态根之外。`kurrent host check` 会校验主密钥存在性、长度、权限与位置，并拒绝明文 CA 私钥。
-- Docker 发布端口不受 ufw 过滤；需要入站限制时在 `DOCKER-USER` 链集中配置。
+- 运行时容器统一使用宿主网络并直接监听宿主端口，`ufw`/`nft`（或 `iptables`/`ip6tables`）入站规则直接生效；按[部署](../setup/deployment.md)页的端口清单放通。
 - PXE 网段按[部署](../setup/deployment.md)页所述的边界隔离，并启用 DHCP snooping、动态 ARP 检测与端口安全。
