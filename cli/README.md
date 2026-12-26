@@ -86,7 +86,7 @@ kurrent [--credentials PATH] [--server URL] [--token T] <group> <verb> [args]
   agents remove <id>                          删除 Agent 台账（含母盘标签）
   agents probe --base-url URL [--agent-id ID] 探测 Agent 能力（不落盘）
   token create [--usage bootstrap|admin] [--agent-id ID] [--cp-url URL]
-               [--uses N] [--scope admin,readonly,enroll] [--ttl 24h]
+               [--storager-ip IP] [--uses N] [--scope admin,readonly,enroll] [--ttl 24h]
                                               签发凭据：
                                               bootstrap（默认）引导 token——绑定节点
                                               身份（--agent-id 为 12 位小写 hex；省略时
@@ -95,8 +95,9 @@ kurrent [--credentials PATH] [--server URL] [--token T] <group> <verb> [args]
                                               enroll 只接受该节点、默认一次性、
                                               60 分钟；--uses N 放开次数（1..1000，
                                               且不超过控制面 bootstrapTokenMaxUses，
-                                              默认 100）；输出带地址与节点 id 的 join
-                                              命令；admin 管理 token（认证器链 Bearer，
+                                              默认 100）；输出带地址、节点 id 与数据面地址
+                                              的 join 命令（--storager-ip 省略时输出占位符）；
+                                              admin 管理 token（认证器链 Bearer，
                                               供脚本与 WebUI 登录；--scope 收窄权限，
                                               --ttl 默认 24h，上限由控制面
                                               tokenMaxTtlHours 决定，默认 720h）
@@ -199,7 +200,7 @@ kurrent [--credentials PATH] [--server URL] [--token T] <group> <verb> [args]
 声明文件 `control_plane/kurrent.yaml` 即用户维护的权威配置（yml 是唯一输入）：
 
 ```bash
-# 1) 生成带注释模板（与 kurrent.yaml.example 同源），编辑 spec.networking 的 IPv4 必填字段（可选 ipv6 块）
+# 1) 生成带注释模板（与 kurrent.yaml.example 同源），编辑 spec.networking 的 interface 与至少一个地址族块（ipv4/ipv6；IPv6 启用时须填写 bootServerIp，自动并入服务器证书 SAN）
 ./kurrent config print init-defaults > control_plane/kurrent.yaml
 $EDITOR control_plane/kurrent.yaml
 
@@ -228,13 +229,13 @@ sudo ./kurrent init --system
 ## 一键加入流程
 
 ```bash
-# 1) 控制面：签发绑定节点身份的 bootstrap token；输出带地址与节点 id 的 join 命令
-./kurrent token create --agent-id 3f2a9c1d8b7e --cp-url https://192.168.1.10
-#    → kurrent join https://192.168.1.10 --token a1b2c3.0123456789abcdef --agent-id 3f2a9c1d8b7e
+# 1) 控制面：签发绑定节点身份的 bootstrap token；输出带地址、节点 id 与数据面地址的 join 命令
+./kurrent token create --agent-id 3f2a9c1d8b7e --cp-url https://192.168.1.10 --storager-ip 192.168.1.11
+#    → kurrent join https://192.168.1.10 --token a1b2c3.0123456789abcdef --agent-id 3f2a9c1d8b7e --storager-ip 192.168.1.11
 #    （省略 --agent-id 时由控制面分配 12 位小写 hex 新身份，join 命令携带返回的身份；
-#      昵称归控制面台账，join 后用 agents edit 设置）
+#      --storager-ip 省略时命令保留 DATA_PLANE_IP 占位；昵称归控制面台账，join 后用 agents edit 设置）
 
-# 2) 节点（存储服务器上，仓库根目录执行——补上本机数据面 IP 后执行）：
+# 2) 节点（存储服务器上，仓库根目录执行）：
 ./kurrent join https://192.168.1.10 --token a1b2c3.0123456789abcdef --agent-id 3f2a9c1d8b7e --storager-ip 192.168.1.11
 #    → storager/kurrent.yaml 缺失时按模板自动生成（url=命令地址、backend nvmet、
 #      storagerIp=--storager-ip、advertiseUrl 推导、diskDir/nqnBase 默认），已存在则读入合并并同步地址
@@ -273,7 +274,7 @@ kurrent host check --role storage          # 只查内核 nvmet 前置 / configf
 sudo kurrent host check --role control -o json --strict
 ```
 
-- 公共 TCP 监听、Docker 守护进程 TCP 暴露与 `DOCKER-USER`/ufw 对两种角色都检查，端口白名单按角色区分（control：22/53/67/69/80/443；storage：22/4840/4421）。`control` 另查控制面容器暴露面、凭据权限与状态根（须在仓库外、0700、属主正确并与部署记录一致；`--state-dir` 可指定待检状态根）；`storage` 另查 nvmet / nvmet-tcp 模块、configfs 挂载、tlshd 版本与服务状态；`all` 取并集。
+- 公共 TCP/UDP 监听、Docker 守护进程 TCP 暴露与防火墙规则（ufw、nft、iptables、ip6tables，按声明的地址族判定）对两种角色都检查，端口白名单按角色区分（control：TCP 22/53/80/443/4443、UDP 53/67/69/547；storage：TCP 22/4840/4421），监听表同时识别 IPv4 与 IPv6（`[::]`、宿主 IPv6 绑定），回环监听不参与判定。`control` 另查控制面容器暴露面、凭据权限、状态根（须在仓库外、0700、属主正确并与部署记录一致；`--state-dir` 可指定待检状态根）；声明 IPv6 时另查 `bootServerIp` 在接口上的分配、全局或接口级 IPv6 forwarding（按需告警，不强制全局）与渲染后 `dnsmasq.conf` 的 RA/DHCPv6/option6/TFTP 配置（未渲染时 SKIP）。`storage` 另查 nvmet / nvmet-tcp 模块、configfs 挂载、tlshd 版本与服务状态；`all` 取并集。
 - 容器按 compose 服务标签识别（`kurrent-control-plane`、`kurrent-nginx`、`storager-agent`、`nvmet-host` 等），不依赖固定容器名或 compose project name。
 - 状态为 `ok` / `warn` / `fail` / `skip`：`warn` 不阻断但出现在摘要；非 root 时防火墙检查为 `skip`，`--strict` 把 `skip` 计为失败。
 - 退出码沿用 CLI 约定：`0` 通过，`1` 有 FAIL（或 `--strict` 下有 SKIP），`2` 用法错误。
@@ -306,8 +307,8 @@ kurrent workers credential revoke 0a1b2c3d4e5f     # 吊销（轮换 = 再 set �
   存储节点 configfs `dhchap_key`、存储节点内核 `.nvme` keyring）不引入应用层加密，边界责任在部署方
   （磁盘/宿主持久化加密、root 访问边界）
 - 数据面加密默认开启（NVMe/TCP TLS 1.3，存储节点单口 `4421`）：PSK 由认证密钥派生、随 `/boot-vars`
-  下发（`nbft_tls_psk`/`nbft_tls_port`），iPXE 固件引导段与内核段共用本口、全程加密；
-  `nbft-tls-*` 不满足条件（未绑定 / 无密钥 / 非 nvmet / 数据面端口未就绪）时整个引导变量不下发，
+  下发（`nvmeof_tls_psk`/`nvmeof_tls_port`），iPXE 固件引导段与内核段共用本口、全程加密；
+  `nvmeof-tls-*` 不满足条件（未绑定 / 无密钥 / 非 nvmet / 数据面端口未就绪）时整个引导变量不下发，
   控制面拒绝引导并记审计——无明文回退
 
 ## 输出

@@ -161,29 +161,50 @@ func TestAgentsNvmeofHelpLeavesResolve(t *testing.T) {
 }
 
 func TestAgentsNvmeofPortAddressFamilyMatchesBackend(t *testing.T) {
-	isolateCLI(t)
-	stub := newAPIStub(t, 201, `{"status":"ok","operation_id":"op-port"}`)
-	code, _, stderr := captureCLI(t, func() {
-		cmdAgentsNvmeof([]string{"ports", "create", "a1b2c3d4e5f6",
-			"--port-id", "3", "--trsvcid", "4431", "--adrfam", "ipv6", "--traddr", "::ffff:192.0.2.1"})
-	})
-	if code != 0 {
-		t.Fatalf("IPv4-mapped IPv6 should be accepted as ipv6: code=%d stderr=%s", code, stderr)
+	// 正向：IPv6 字面量与端口通配地址在同一地址族下接受。
+	for _, tc := range []struct{ adrfam, traddr string }{
+		{"ipv6", "fd00:80::10"},
+		{"ipv6", "::"},
+		{"ipv4", "192.168.1.10"},
+		{"ipv4", "0.0.0.0"},
+	} {
+		isolateCLI(t)
+		stub := newAPIStub(t, 201, `{"status":"ok","operation_id":"op-port"}`)
+		code, _, stderr := captureCLI(t, func() {
+			cmdAgentsNvmeof([]string{"ports", "create", "a1b2c3d4e5f6",
+				"--port-id", "3", "--trsvcid", "4431", "--adrfam", tc.adrfam, "--traddr", tc.traddr})
+		})
+		if code != 0 {
+			t.Fatalf("%s traddr %q should be accepted: code=%d stderr=%s", tc.adrfam, tc.traddr, code, stderr)
+		}
+		if stub.HitCount() != 1 {
+			t.Fatalf("API calls = %+v", stub.Calls())
+		}
 	}
-	if stub.HitCount() != 1 {
-		t.Fatalf("API calls = %+v", stub.Calls())
-	}
-	isolateCLI(t)
-	stub = newAPIStub(t, 201, `{"status":"ok","operation_id":"op-port"}`)
-	code, _, stderr = captureCLI(t, func() {
-		cmdAgentsNvmeof([]string{"ports", "create", "a1b2c3d4e5f6",
-			"--port-id", "3", "--trsvcid", "4431", "--adrfam", "ipv4", "--traddr", "::ffff:192.0.2.1"})
-	})
-	if code != 2 || !strings.Contains(stderr, "not a valid ipv4 address") {
-		t.Fatalf("mapped IPv6 must not be accepted as ipv4: code=%d stderr=%s", code, stderr)
-	}
-	if stub.HitCount() != 0 {
-		t.Fatalf("invalid request reached API: %+v", stub.Calls())
+
+	// 负面：IPv4-mapped IPv6、zone id 与地址族不匹配都必须在 CLI 侧拒绝。
+	for _, tc := range []struct {
+		adrfam, traddr, want string
+	}{
+		{"ipv6", "::ffff:192.0.2.1", "IPv4-mapped"},
+		{"ipv4", "::ffff:192.0.2.1", "IPv4-mapped"},
+		{"ipv6", "fe80::1%eth0", "zone id"},
+		{"ipv4", "fe80::1%eth0", "zone id"},
+		{"ipv4", "::1", "not a valid ipv4 address"},
+		{"ipv6", "192.168.1.10", "not a valid ipv6 address"},
+	} {
+		isolateCLI(t)
+		stub := newAPIStub(t, 201, `{"status":"ok","operation_id":"op-port"}`)
+		code, _, stderr := captureCLI(t, func() {
+			cmdAgentsNvmeof([]string{"ports", "create", "a1b2c3d4e5f6",
+				"--port-id", "3", "--trsvcid", "4431", "--adrfam", tc.adrfam, "--traddr", tc.traddr})
+		})
+		if code != 2 || !strings.Contains(stderr, tc.want) {
+			t.Fatalf("%s traddr %q: code=%d stderr=%s, want code=2 containing %q", tc.adrfam, tc.traddr, code, stderr, tc.want)
+		}
+		if stub.HitCount() != 0 {
+			t.Fatalf("invalid request reached API: %+v", stub.Calls())
+		}
 	}
 }
 

@@ -178,6 +178,26 @@ func nvmeofBase(agentID string) string {
 	return "/agents/" + url.PathEscape(agentID) + "/nvmeof"
 }
 
+// validateTraddr 与控制面/storager-agent 的端口校验一致：只接受与 --adrfam 同族的
+// IP 字面量，拒绝 zone id 与 IPv4-mapped IPv6；通配地址（0.0.0.0 / ::）允许作为端口绑定。
+func validateTraddr(adrfam, traddr string) error {
+	if strings.Contains(traddr, "%") {
+		return fmt.Errorf("--traddr must not include a zone id")
+	}
+	ip := net.ParseIP(traddr)
+	if ip == nil {
+		return fmt.Errorf("--traddr is not a valid %s address", adrfam)
+	}
+	isIPv6 := strings.Contains(traddr, ":")
+	if isIPv6 && ip.To4() != nil {
+		return fmt.Errorf("--traddr must not be an IPv4-mapped IPv6 address")
+	}
+	if (adrfam == "ipv4" && isIPv6) || (adrfam == "ipv6" && !isIPv6) {
+		return fmt.Errorf("--traddr is not a valid %s address", adrfam)
+	}
+	return nil
+}
+
 func nvmeofAgentID(raw string) string {
 	id, err := validate.ValidateAgentID(strings.TrimSpace(raw))
 	if err != nil {
@@ -350,10 +370,8 @@ func nvmeofPorts(args []string) {
 		}
 		traddr := strings.TrimSpace(p.opt("traddr", ""))
 		if traddr != "" {
-			ip := net.ParseIP(traddr)
-			isIPv6 := strings.Contains(traddr, ":")
-			if ip == nil || (adrfam == "ipv4" && isIPv6) || (adrfam == "ipv6" && !isIPv6) {
-				cli.UsageError(nvmeofGroupUsage, fmt.Errorf("--traddr is not a valid %s address", adrfam))
+			if err := validateTraddr(adrfam, traddr); err != nil {
+				cli.UsageError(nvmeofGroupUsage, err)
 			}
 		}
 		body := map[string]string{

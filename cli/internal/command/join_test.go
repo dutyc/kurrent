@@ -1124,7 +1124,7 @@ func TestJoinIscsiBackendAllowsMissingStoragerIP(t *testing.T) {
 }
 
 func TestJoinRejectsInvalidStoragerIP(t *testing.T) {
-	for _, bad := range []string{"fe80::1%eth0", "::ffff:192.168.1.10", "host"} {
+	for _, bad := range []string{"fe80::1%eth0", "::ffff:192.168.1.10", "host", "::", "::1", "fe80::1", "ff02::1"} {
 		_, _, storager, _ := newFakeRepo(t)
 		writeStateID(t, storager, nodeAgentID)
 		if err := os.WriteFile(filepath.Join(storager, "kurrent.yaml"), []byte(nodeYAML), 0o644); err != nil {
@@ -1155,5 +1155,58 @@ func TestJoinStoragerIPFlagOverridesDeclaration(t *testing.T) {
 	}
 	if got := yamlValue(t, configFile, "spec", "agent", "storagerIp"); got != "fd00:80::10" {
 		t.Errorf("storagerIp = %q, want fd00:80::10", got)
+	}
+}
+
+func TestJoinIPv6ControlPlanePreservesBrackets(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		cpURL      string
+		wantURL    string
+		wantAdvert string
+	}{
+		{
+			name:       "default port derived from IPv6 host",
+			cpURL:      "https://[fd00:80::2]",
+			wantURL:    "https://[fd00:80::2]",
+			wantAdvert: "https://[fd00:80::2]:4840",
+		},
+		{
+			name:       "custom management port kept on controlPlane.url",
+			cpURL:      "https://[fd00:80::2]:8443",
+			wantURL:    "https://[fd00:80::2]:8443",
+			wantAdvert: "https://[fd00:80::2]:4840",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, storager, _ := newFakeRepo(t)
+			if err := joinRun(joinOpts{
+				dir: storager, configFile: filepath.Join(storager, "kurrent.yaml"),
+				cpURL: tc.cpURL, token: "tok", agentID: nodeAgentID, storagerIP: "fd00:80::10",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			configFile := filepath.Join(storager, "kurrent.yaml")
+			for path, want := range map[string]string{
+				"spec/controlPlane/url":   tc.wantURL,
+				"spec/agent/advertiseUrl": tc.wantAdvert,
+				"spec/agent/storagerIp":   "fd00:80::10",
+			} {
+				if got := yamlValue(t, configFile, strings.Split(path, "/")...); got != want {
+					t.Errorf("%s = %q, want %q", path, got, want)
+				}
+			}
+		})
+	}
+}
+
+func TestJoinRejectsUnbracketedIPv6ControlPlaneURL(t *testing.T) {
+	_, _, storager, _ := newFakeRepo(t)
+	err := joinRun(joinOpts{
+		dir: storager, configFile: filepath.Join(storager, "kurrent.yaml"),
+		cpURL: "https://fd00:80::2", token: "tok", agentID: nodeAgentID, storagerIP: "fd00:80::10",
+	})
+	if err == nil || !strings.Contains(err.Error(), "bracket") {
+		t.Fatalf("err = %v, want bracket guidance for unbracketed IPv6 cp-url", err)
 	}
 }

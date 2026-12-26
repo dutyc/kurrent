@@ -210,6 +210,9 @@ const tokenCreateUsage = `Usage: kurrent token create [--usage bootstrap|admin] 
                        the response returns the id used in the join command
     --cp-url URL       Control-plane entry written into the join command
                        (http(s)://; a mistakenly pasted /api/cp suffix is removed)
+    --storager-ip IP   Storage-node data-plane address (bare IPv4/IPv6) included
+                       in the printed join command; required by join when it
+                       generates a new nvmet declaration
     --uses N           Maximum uses, 1..1000 and not above the control-plane
                        bootstrapTokenMaxUses setting (default 100; single use by
                        default)

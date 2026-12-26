@@ -171,7 +171,12 @@ func TestInvalidArgsNeverCallAPI(t *testing.T) {
 	}{
 		{"token flag typo", func() { tokenCreate([]string{"--agnet-id", "0123456789ab"}) }, "unknown flag"},
 		{"admin rejects bootstrap flag", func() { tokenCreate([]string{"--usage", "admin", "--agent-id", "0123456789ab"}) }, "applies only to bootstrap"},
+		{"admin rejects storager-ip", func() { tokenCreate([]string{"--usage", "admin", "--storager-ip", "192.168.80.10"}) }, "applies only to bootstrap"},
 		{"bootstrap rejects admin flag", func() { tokenCreate([]string{"--scope", "admin"}) }, "applies only to admin"},
+		{"bootstrap rejects empty storager-ip", func() { tokenCreate([]string{"--cp-url", "https://cp.example.com", "--storager-ip="}) }, "must not be empty"},
+		{"bootstrap rejects invalid storager-ip", func() {
+			tokenCreate([]string{"--cp-url", "https://cp.example.com", "--storager-ip", "fd00:80::10%eth0"})
+		}, "zone id"},
 		{"uses above schema cap", func() { tokenCreate([]string{"--agent-id", "0123456789ab", "--uses", "1001"}) }, "1..1000"},
 		{"ttl above schema cap", func() { tokenCreate([]string{"--usage", "admin", "--ttl", "9000h"}) }, "8760h"},
 		{"ttl duration overflow", func() { tokenCreate([]string{"--usage", "admin", "--ttl", "2562047h"}) }, "8760h"},
@@ -233,6 +238,7 @@ func TestTokenCreateBootstrap(t *testing.T) {
 		tokenCreate([]string{
 			"--agent-id", "0123456789ab", "--uses", "500",
 			"--cp-url", "https://cp.example.com/api/cp",
+			"--storager-ip", "fd00:80::10",
 		})
 	})
 	if code != 0 {
@@ -252,6 +258,12 @@ func TestTokenCreateBootstrap(t *testing.T) {
 	if strings.Contains(stdout, "/api/cp") {
 		t.Fatalf("join must not keep /api/cp:\n%s", stdout)
 	}
+	if !strings.Contains(stdout, "--storager-ip fd00:80::10") {
+		t.Fatalf("join must include the requested data-plane address:\n%s", stdout)
+	}
+	if _, ok := body["storager_ip"]; ok {
+		t.Fatalf("storager-ip must not be sent to the API: %v", body)
+	}
 }
 
 func TestTokenCreateBootstrapOmitsAgentID(t *testing.T) {
@@ -269,6 +281,9 @@ func TestTokenCreateBootstrapOmitsAgentID(t *testing.T) {
 	}
 	if !strings.Contains(stdout, "--agent-id 0a1b2c3d4e5f") {
 		t.Fatalf("join must use the identity returned by the control plane:\n%s", stdout)
+	}
+	if !strings.Contains(stdout, "--storager-ip DATA_PLANE_IP") {
+		t.Fatalf("join must leave a data-plane address placeholder when none was requested:\n%s", stdout)
 	}
 }
 

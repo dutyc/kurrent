@@ -57,6 +57,7 @@ var (
 			{name: "usage", kind: flagString},
 			{name: "agent-id", kind: flagString},
 			{name: "cp-url", kind: flagString},
+			{name: "storager-ip", kind: flagString},
 			{name: "uses", kind: flagString},
 			{name: "scope", kind: flagString},
 			{name: "ttl", kind: flagString},
@@ -97,8 +98,9 @@ func tokenCreate(args []string) {
 	cpURL := ""
 	joinURL := ""
 	agentID := ""
+	storagerIP := ""
 	if usage == "admin" {
-		for _, flag := range []string{"agent-id", "cp-url", "uses"} {
+		for _, flag := range []string{"agent-id", "cp-url", "storager-ip", "uses"} {
 			if p.has(flag) {
 				cli.UsageError(tokenCreateUsage, fmt.Errorf("--%s applies only to bootstrap tokens", flag))
 			}
@@ -145,6 +147,16 @@ func tokenCreate(args []string) {
 		if p.has("cp-url") {
 			var err error
 			if cpURL, err = validate.NormalizeCPURL("--cp-url", p.opt("cp-url", "")); err != nil {
+				cli.UsageError(tokenCreateUsage, err)
+			}
+		}
+		if p.has("storager-ip") {
+			raw := strings.TrimSpace(p.opt("storager-ip", ""))
+			if raw == "" {
+				cli.UsageError(tokenCreateUsage, fmt.Errorf("--storager-ip must not be empty"))
+			}
+			var err error
+			if storagerIP, err = validate.ValidateIP("--storager-ip", raw); err != nil {
 				cli.UsageError(tokenCreateUsage, err)
 			}
 		}
@@ -197,9 +209,16 @@ func tokenCreate(args []string) {
 	}
 	fmt.Printf("bootstrap token: %s (expires %s, bound node %s, %s)\n",
 		out.Token, out.ExpiresAt, out.AgentID, tokenUseLimit(out.Uses, out.MaxUses))
+	storagerArg := storagerIP
+	if storagerArg == "" {
+		storagerArg = "DATA_PLANE_IP"
+	}
 	fmt.Printf("\n# Run on the bound node (--agent-id is written to <state>/storager/state/agent.id):\n")
-	fmt.Printf("kurrent join %s --token %s --agent-id %s\n",
-		joinURL, out.Token, out.AgentID)
+	fmt.Printf("kurrent join %s --token %s --agent-id %s --storager-ip %s\n",
+		joinURL, out.Token, out.AgentID, storagerArg)
+	if storagerIP == "" {
+		fmt.Printf("# Replace DATA_PLANE_IP with the storage node data-plane address (required for a new nvmet declaration).\n")
+	}
 	fmt.Printf("# After joining, verify with: kurrent agents list (or the WebUI Agents page, health=ok)\n")
 }
 
