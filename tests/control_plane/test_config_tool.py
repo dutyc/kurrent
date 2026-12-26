@@ -14,10 +14,11 @@ metadata:
 spec:
   networking:
     interface: enp3s0
-    subnet: 192.168.80.0/24
-    dhcpRange: 192.168.80.50,192.168.80.100
-    gateway: 192.168.80.2
-    dns: 223.5.5.5
+    ipv4:
+      subnet: 192.168.80.0/24
+      dhcpRange: 192.168.80.50,192.168.80.100
+      gateway: 192.168.80.2
+      dns: 223.5.5.5
 """
 
 
@@ -82,10 +83,10 @@ def test_config_status_matches_dnsmasq_conf_with_ipv6(client, auth_headers, monk
         "subnet": "fd00:80::/64",
         "dhcpRange": "fd00:80::100,fd00:80::200",
         "dns": "fd00:80::1",
+        "bootServerIp": "fd00:80::2",
     }))
     settings.dnsmasq_conf.write_text(render_dnsmasq_conf(
-        net.interface, net.subnet, net.dhcp_range, net.gateway, net.dns, ipv6=net.ipv6),
-        encoding="utf-8")
+        net.interface, ipv4=net.ipv4, ipv6=net.ipv6), encoding="utf-8")
     res = client.get("/config", headers=auth_headers)
     assert res.status_code == 200, res.text
     body = res.json()
@@ -94,6 +95,7 @@ def test_config_status_matches_dnsmasq_conf_with_ipv6(client, auth_headers, monk
         "subnet": "fd00:80::/64",
         "dhcpRange": "fd00:80::100,fd00:80::200",
         "dns": "fd00:80::1",
+        "bootServerIp": "fd00:80::2",
     }
 
 

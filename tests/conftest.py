@@ -26,10 +26,11 @@ metadata:
 spec:
   networking:
     interface: eth-test0
-    subnet: 192.168.80.0/24
-    dhcpRange: 192.168.80.50,192.168.80.100
-    gateway: 192.168.80.2
-    dns: 223.5.5.5
+    ipv4:
+      subnet: 192.168.80.0/24
+      dhcpRange: 192.168.80.50,192.168.80.100
+      gateway: 192.168.80.2
+      dns: 223.5.5.5
 """,
     encoding="utf-8",
 )

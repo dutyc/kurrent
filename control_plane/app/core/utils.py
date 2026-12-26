@@ -14,6 +14,7 @@ from typing import Any
 from fastapi import HTTPException, Request
 
 from ..boot.dnsmasq import normalize_mac
+from .netaddr import reserved_reason
 
 # Worker 身份：12 位小写 hex，由控制面分配；人类可读信息只进 hostname。
 WORKER_ID_RE = re.compile(r"^[0-9a-f]{12}$")
@@ -105,7 +106,8 @@ def canonical_storager_ip(value: str | None) -> str | None:
         except ValueError:
             pass
         else:
-            if addr.version == 6 and addr.ipv4_mapped is not None:
+            if (addr.version == 6 and addr.ipv4_mapped is not None) \
+                    or reserved_reason(addr) is not None:
                 raise HTTPException(400, f"invalid storager_ip: {value}")
             return str(addr)
     host = cleaned.lower()
