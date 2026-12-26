@@ -98,7 +98,8 @@ AGENTS = [{
     "id": "3f2a9c1d8b7e",
     "enabled": True,
     "health": "ok",
-    "capabilities": {"backend": "nvmet", "port": {"trsvcid": "4421", "tsas": "tls1.3", "ready": True}},
+    "capabilities": {"backend": "nvmet", "port": {
+        "adrfam": "ipv6", "trsvcid": "4421", "tsas": "tls1.3", "ready": True}},
 }]
 WORKERS = [{"worker_id": "0123456789ab", "readiness": "ready"}]
 DEVICES = [{
@@ -138,6 +139,7 @@ def test_all_checks_normal_and_report_has_timestamps_without_age():
     assert by_id["service"]["detail"]["ok"] == 3
     assert by_id["service"]["detail"]["probe_code"] is None
     assert by_id["dataPlane"]["detail"]["port"]["tsas"] == "tls1.3"
+    assert by_id["dataPlane"]["detail"]["port"]["adrfam"] == "ipv6"
     assert by_id["report"]["detail"]["mac"] == "52:54:00:50:00:04"
     assert by_id["report"]["detail"]["at"] == "2026-10-23T21:07:50+08:00"
     assert by_id["report"]["detail"]["last_seen"] == "2026-10-23T21:07:50+08:00"
@@ -177,6 +179,13 @@ def test_service_chain_menu_and_probe_states():
     assert check["status"] == "blocked"
     assert check["detail"]["unreachable"] == ["/tftp/menu.ipxe"]
 
+    unreachable_assets = {**ASSETS, "menu": {"status": "unavailable", "items": 0}}
+    check = _by_id(_healthy(assets=unreachable_assets, probes=failed))["service"]
+    assert check["status"] == "blocked"
+    assert check["detail"]["unreachable"] == ["/tftp/menu.ipxe"]
+    assert check["detail"]["menuStatus"] == "unavailable"
+    assert check["detail"]["probe_code"] is None
+
 
 def test_service_unverifiable_probes_never_normal():
     pending = _by_id(_healthy(probes=None))["service"]
@@ -202,12 +211,14 @@ def test_data_plane_workers_report_and_overall_priority():
     assert _by_id(_healthy(agents=[{**AGENTS[0], "enabled": False}]))["dataPlane"]["status"] == "blocked"
     down = [AGENTS[0], {
         "id": "storage-nvmet-02", "enabled": True, "health": "ok",
-        "capabilities": {"backend": "nvmet", "port": {"trsvcid": "4421", "tsas": "tls1.3", "ready": False}},
+        "capabilities": {"backend": "nvmet", "port": {
+            "adrfam": "ipv4", "trsvcid": "4421", "tsas": "tls1.3", "ready": False}},
     }]
     detail = _by_id(_healthy(agents=down))["dataPlane"]
     assert detail["status"] == "degraded"
     assert detail["detail"]["ready"] == 1
     assert detail["detail"]["down"][0]["id"] == "storage-nvmet-02"
+    assert detail["detail"]["down"][0]["adrfam"] == "ipv4"
 
     empty = _by_id(_healthy(workers=[]))["workers"]
     assert empty["status"] == "unknown"
@@ -237,29 +248,50 @@ def test_secure_boot_optional_and_degraded():
     secureboot = {
         "present": True,
         "status": "ok",
-        "artifact": "snponly-sb.efi",
         "manifest_matches": True,
+        "noshell_matches": True,
         "port_matches": True,
         "boot_ca_present": True,
         "boot_ca_matches": True,
         "boot_https_port": 4443,
+        "boot_ca_sha256": "a" * 64,
         "signer": "CN=kurrent-firmware signing",
+        "signer_present": True,
+        "controller_source": "dynamic",
+        "controller": None,
+        "controller_url_host": None,
+        "controller_matches": True,
+        "artifacts": {
+            "snponly": {"file": "snponly-sb.efi", "present": True, "matches": True},
+            "ipxe": {"file": "ipxe-sb.efi", "present": True, "matches": True},
+        },
     }
     healthy = _healthy(assets={**ASSETS, "secureboot": secureboot})
     check = _by_id(healthy)["secureBoot"]
     assert check["status"] == "normal"
     assert check["detail"]["port"] == 4443
+    assert check["detail"]["file"] == "snponly-sb.efi, ipxe-sb.efi"
+    assert check["detail"]["files"] == ["snponly-sb.efi", "ipxe-sb.efi"]
+    assert check["detail"]["signerPresent"] is True
+    assert check["detail"]["controllerSource"] == "dynamic"
+    assert check["detail"]["controllerMatches"] is True
     assert healthy["counted"] == 6
 
     degraded = _healthy(assets={**ASSETS, "secureboot": {
         **secureboot, "status": "incomplete", "manifest_matches": False,
         "boot_ca_matches": False, "port_matches": False,
+        "controller_source": "fixed", "controller": "fd00:80::9",
+        "controller_url_host": "[fd00:80::9]", "controller_matches": False,
     }})
     check = _by_id(degraded)["secureBoot"]
     assert check["status"] == "degraded"
     assert check["detail"]["manifestMatches"] is False
     assert check["detail"]["caMatches"] is False
     assert check["detail"]["portMatches"] is False
+    assert check["detail"]["controllerSource"] == "fixed"
+    assert check["detail"]["controller"] == "fd00:80::9"
+    assert check["detail"]["controllerUrlHost"] == "[fd00:80::9]"
+    assert check["detail"]["controllerMatches"] is False
     assert degraded["overall"] == "degraded"
 
 
@@ -284,6 +316,15 @@ def test_probe_paths_real_tls_pin_success_404_timeout_and_missing(tmp_path):
     results, code = probes.probe_paths(["/tftp/boot.ipxe"], base_url=server.url, cert_dir=tmp_path / "missing")
     assert results == {"/tftp/boot.ipxe": None}
     assert code == "pin_certificate_missing"
+
+    invalid_dir = tmp_path / "invalid"
+    invalid_dir.mkdir()
+    (invalid_dir / "server.crt").write_bytes(b"not a pem")
+    results, code = probes.probe_paths(
+        ["/tftp/boot.ipxe"], base_url=server.url, cert_dir=invalid_dir, timeout=1.0,
+    )
+    assert results == {"/tftp/boot.ipxe": None}
+    assert code == "pin_certificate_invalid"
 
     other_dir = tmp_path / "other"
     _write_self_signed(other_dir)
@@ -361,3 +402,27 @@ def test_boot_checks_endpoint_assets_failure_is_unknown(client, auth_headers, mo
     assert _by_id(body)["firmware"]["status"] == "unknown"
     assert _by_id(body)["service"]["status"] == "unknown"
     assert body["overall"] == "unknown"
+
+
+def test_ipv6_only_assets_without_ipv4_boot_ipxe_are_normal():
+    assets = {
+        "firmware": [
+            {"file": "snponly.efi", "tag": "default", "label": "UEFI", "status": "ok",
+             "capabilities": [{"id": "https", "label": "HTTPS", "present": True}]},
+            {"file": "ipxe.efi", "tag": "full", "label": "UEFI (all drivers)",
+             "status": "ok",
+             "capabilities": [{"id": "https", "label": "HTTPS", "present": True}]},
+        ],
+        "stage2": [
+            {"file": "boot.ipxe.cfg", "path": "/tftp/boot.ipxe.cfg", "status": "ok"},
+            {"file": "menu.ipxe", "path": "/tftp/menu.ipxe", "status": "ok"},
+        ],
+        "menu": {"status": "ok", "items": 2},
+    }
+    probes = {"/tftp/boot.ipxe.cfg": True, "/tftp/menu.ipxe": True}
+    result = _healthy(assets=assets, probes=probes)
+    by_id = _by_id(result)
+    assert by_id["firmware"]["status"] == "normal"
+    assert by_id["service"]["status"] == "normal"
+    assert by_id["service"]["detail"]["total"] == 2
+    assert result["overall"] == "normal"

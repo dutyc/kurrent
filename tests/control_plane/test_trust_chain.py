@@ -351,6 +351,9 @@ class TestBootVarsProjection:
         res = _boot_vars(client, mac=MAC_A)
         assert res.status_code == 200
         assert "set menu-default reboot" in res.text  # 池中未绑定：reboot 循环等待绑定
+        body = _boot_vars(client, mac=MAC_A, format_="json").json()
+        assert body["menu_default"] == "reboot"
+        assert "worker_id" not in body
 
     def test_revoked_device_gets_empty_script(self, client, auth_headers):
         client.post("/devices", json={"mac": MAC_A}, headers=auth_headers)
@@ -381,14 +384,20 @@ class TestBootVarsProjection:
         assert _boot_vars(client, format_="xml").status_code == 400
 
     def test_json_format(self, client, auth_headers, tpm_identity):
-        hostname, _worker_id = _claim_and_bind(client, auth_headers, tpm_identity)
+        hostname, worker_id = _claim_and_bind(client, auth_headers, tpm_identity)
         nonce = _challenge(client)
         res = _boot_vars(client, mac=MAC_A, hostname=hostname, nonce=nonce,
                          format_="json", **_quote(tpm_identity, nonce))
         assert res.status_code == 200
         body = res.json()
+        assert body["worker_id"] == worker_id
         assert body["menu_default"] == "reboot"
         assert body["menu_timeout"] > 0
+
+    def test_unregistered_json_omits_worker_id(self, client):
+        res = _boot_vars(client, mac="00:99:88:77:66:55", format_="json")
+        assert res.status_code == 200
+        assert res.json() == {}
 
 
 class TestBootVarsWithDisk:

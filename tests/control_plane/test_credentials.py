@@ -179,7 +179,7 @@ def _bind_existing_worker(client, auth_headers, register_claimed_device, worker_
     return worker_id
 
 
-def test_boot_vars_injects_nbft_secret(
+def test_boot_vars_injects_nvmeof_secret(
     client, auth_headers, register_claimed_device, mock_agent_client, signed_boot_vars,
 ):
     worker_id = _bound_worker(client, auth_headers, register_claimed_device)
@@ -197,13 +197,14 @@ def test_boot_vars_injects_nbft_secret(
 
     res = signed_boot_vars(MAC_A, "worker-01")
     assert res.status_code == 200
-    assert f"set nbft-secret {secret}" in res.text
+    assert f"set nvmeof-secret {secret}" in res.text
     # Host NQN 与盘 NQN 同域派生（_host_nqn_for，base = 盘 NQN 前缀），与 nvmet hosts/ 登记值一致
     assert f"set hostnqn nqn.2026-07.com.test:host.{worker_id}" in res.text
 
-    # JSON 格式同样投影 nbft_secret / hostnqn
+    # JSON 格式同样投影 nvmeof_secret / hostnqn / worker_id
     res = signed_boot_vars(MAC_A, "worker-01", format_="json")
-    assert res.json()["nbft_secret"] == secret
+    assert res.json()["worker_id"] == worker_id
+    assert res.json()["nvmeof_secret"] == secret
     assert res.json()["hostnqn"] == f"nqn.2026-07.com.test:host.{worker_id}"
 
 
@@ -214,7 +215,8 @@ def _nvmet_port(trsvcid="4421", *, ready=True, adrfam="ipv4", traddr="0.0.0.0"):
 
 @pytest.mark.parametrize("value", [
     "storage-node-1", "[fd00:80::10]", "fd00:80::10%eth0", " fd00:80::10", "", "fd00:80::10 ",
-    "::ffff:192.168.80.10",
+    "::ffff:192.168.80.10", "::", "::1", "fe80::1", "ff02::1",
+    "127.0.0.1", "0.0.0.0", "169.254.1.1", "224.0.0.1",
 ])
 def test_storager_ip_projection_rejects_non_literals(value):
     from control_plane.app.boot.routes import _storager_ip_projection
@@ -227,6 +229,7 @@ def test_storager_ip_projection_normalizes_literals():
 
     assert _storager_ip_projection("192.168.80.10") == ("ipv4", "192.168.80.10")
     assert _storager_ip_projection("fd00:0000::10") == ("ipv6", "[fd00::10]")
+    assert _storager_ip_projection("2001:0db8::10") == ("ipv6", "[2001:db8::10]")
 
 
 def _setup_worker_with_disk(
@@ -267,27 +270,28 @@ def _setup_worker_with_disk(
     return worker_id, secret
 
 
-def test_boot_vars_injects_nbft_tls_when_data_port_ready(
+def test_boot_vars_injects_nvmeof_tls_when_data_port_ready(
     client, auth_headers, register_claimed_device, mock_agent_client, signed_boot_vars,
 ):
-    """nvmet 后端 + 数据面端口就绪 → 下发 nbft-tls-psk（密钥纯函数派生）、nbft-tls-port
+    """nvmet 后端 + 数据面端口就绪 → 下发 nvmeof-tls-psk（密钥纯函数派生）、nvmeof-tls-port
     与数据面地址族/URI 主机投影。"""
-    _worker_id, secret = _setup_worker_with_disk(
+    worker_id, secret = _setup_worker_with_disk(
         client, auth_headers, register_claimed_device, mock_agent_client,
         backend="nvmet", port=_nvmet_port(),
     )
 
     res = signed_boot_vars(MAC_A, "worker-01")
     assert res.status_code == 200
-    assert f"set nbft-tls-psk {_derive_tls_psk(secret)}" in res.text
-    assert "set nbft-tls-port 4421" in res.text
+    assert f"set nvmeof-tls-psk {_derive_tls_psk(secret)}" in res.text
+    assert "set nvmeof-tls-port 4421" in res.text
     assert "set storager-ip 192.168.80.10" in res.text
     assert "set data-plane-adrfam ipv4" in res.text
     assert "set storager-uri-host 192.168.80.10" in res.text
 
     res = signed_boot_vars(MAC_A, "worker-01", format_="json")
-    assert res.json()["nbft_tls_psk"] == _derive_tls_psk(secret)
-    assert res.json()["nbft_tls_port"] == "4421"
+    assert res.json()["worker_id"] == worker_id
+    assert res.json()["nvmeof_tls_psk"] == _derive_tls_psk(secret)
+    assert res.json()["nvmeof_tls_port"] == "4421"
     assert res.json()["storager_ip"] == "192.168.80.10"
     assert res.json()["data_plane_adrfam"] == "ipv4"
     assert res.json()["storager_uri_host"] == "192.168.80.10"
@@ -297,7 +301,7 @@ def test_boot_vars_projects_ipv6_data_plane(
     client, auth_headers, register_claimed_device, mock_agent_client, signed_boot_vars,
 ):
     """IPv6 存储节点：storager-ip 保持裸地址，URI 主机为方括号形式，adrfam 为 ipv6。"""
-    _worker_id, secret = _setup_worker_with_disk(
+    worker_id, secret = _setup_worker_with_disk(
         client, auth_headers, register_claimed_device, mock_agent_client,
         backend="nvmet", storager_ip="fd00:80::10",
         port=_nvmet_port(adrfam="ipv6", traddr="::"),
@@ -309,14 +313,15 @@ def test_boot_vars_projects_ipv6_data_plane(
     assert "set storager-ip [fd00:80::10]" not in res.text
     assert "set data-plane-adrfam ipv6" in res.text
     assert "set storager-uri-host [fd00:80::10]" in res.text
-    assert f"set nbft-tls-psk {_derive_tls_psk(secret)}" in res.text
-    assert "set nbft-tls-port 4421" in res.text
+    assert f"set nvmeof-tls-psk {_derive_tls_psk(secret)}" in res.text
+    assert "set nvmeof-tls-port 4421" in res.text
 
     body = signed_boot_vars(MAC_A, "worker-01", format_="json").json()
+    assert body["worker_id"] == worker_id
     assert body["storager_ip"] == "fd00:80::10"
     assert body["data_plane_adrfam"] == "ipv6"
     assert body["storager_uri_host"] == "[fd00:80::10]"
-    assert body["nbft_tls_port"] == "4421"
+    assert body["nvmeof_tls_port"] == "4421"
 
 
 def test_boot_vars_denies_boot_when_port_not_ready(
@@ -332,8 +337,8 @@ def test_boot_vars_denies_boot_when_port_not_ready(
     res = signed_boot_vars(MAC_A, "worker-01")
     assert res.status_code == 200
     assert "no per-worker boot vars found" in res.text
-    assert "nbft-tls-port" not in res.text
-    assert "nbft-secret" not in res.text
+    assert "nvmeof-tls-port" not in res.text
+    assert "nvmeof-secret" not in res.text
     ops = [json.loads(line) for line in operations_text().splitlines()]
     assert any(e["op"] == "boot_vars.encryption" and e["status"] == "denied"
                and e.get("reason") == "port_not_ready" for e in ops)
@@ -351,7 +356,7 @@ def test_boot_vars_denies_boot_without_credential(
 
     res = signed_boot_vars(MAC_A, "worker-01")
     assert "no per-worker boot vars found" in res.text
-    assert "nbft-secret" not in res.text
+    assert "nvmeof-secret" not in res.text
 
 
 def test_boot_vars_no_tls_for_non_nvmet_backend(
@@ -364,8 +369,8 @@ def test_boot_vars_no_tls_for_non_nvmet_backend(
     )
 
     res = signed_boot_vars(MAC_A, "worker-01")
-    assert "nbft-tls-psk" not in res.text
-    assert "nbft-tls-port" not in res.text
+    assert "nvmeof-tls-psk" not in res.text
+    assert "nvmeof-tls-port" not in res.text
 
 
 @pytest.mark.parametrize(("backend", "separator"), [("stgt", ":::1:"), ("lio", "::::")])
@@ -419,7 +424,7 @@ def test_boot_vars_iscsi_literal_ip_projects_data_plane_fields(
     assert "set storager-ip fd00:80::10" in res.text
     assert "set data-plane-adrfam ipv6" in res.text
     assert "set storager-uri-host [fd00:80::10]" in res.text
-    assert "nbft-tls-port" not in res.text
+    assert "nvmeof-tls-port" not in res.text
     body = signed_boot_vars(MAC_A, "worker-01", format_="json").json()
     assert body["iscsi_sep"] == "::::"
     assert body["data_plane_adrfam"] == "ipv6"
@@ -444,7 +449,7 @@ def test_boot_vars_denies_data_plane_family_mismatch(
     res = signed_boot_vars(MAC_A, "worker-01")
     assert res.status_code == 200
     assert "no per-worker boot vars found" in res.text
-    assert "nbft-tls-port" not in res.text
+    assert "nvmeof-tls-port" not in res.text
     ops = [json.loads(line) for line in operations_text().splitlines()]
     assert any(e["op"] == "boot_vars.encryption" and e["status"] == "denied"
                and e.get("reason") == "data_plane_family_mismatch" for e in ops)
@@ -462,7 +467,49 @@ def test_boot_vars_denies_nonliteral_storager_ip_for_nvmet(
     res = signed_boot_vars(MAC_A, "worker-01")
     assert res.status_code == 200
     assert "no per-worker boot vars found" in res.text
-    assert "nbft-tls-port" not in res.text
+    assert "nvmeof-tls-port" not in res.text
+    ops = [json.loads(line) for line in operations_text().splitlines()]
+    assert any(e["op"] == "boot_vars.encryption" and e["status"] == "denied"
+               and e.get("reason") == "invalid_storager_ip" for e in ops)
+
+
+@pytest.mark.parametrize("storager_ip", ["::", "::1", "fe80::1", "ff02::1"])
+def test_boot_vars_denies_reserved_ipv6_storager_ip_for_nvmet(
+    client, auth_headers, register_claimed_device, mock_agent_client, signed_boot_vars,
+    monkeypatch, storager_ip,
+):
+    _setup_worker_with_disk(
+        client, auth_headers, register_claimed_device, mock_agent_client,
+        backend="nvmet", port=_nvmet_port(),
+    )
+    from control_plane.app.fleet.registry import registry as agents
+
+    monkeypatch.setattr(agents, "storager_ip_for", lambda _agent_id: storager_ip)
+    res = signed_boot_vars(MAC_A, "worker-01")
+    assert res.status_code == 200
+    assert "no per-worker boot vars found" in res.text
+    assert "nvmeof-tls-port" not in res.text
+    ops = [json.loads(line) for line in operations_text().splitlines()]
+    assert any(e["op"] == "boot_vars.encryption" and e["status"] == "denied"
+               and e.get("reason") == "invalid_storager_ip" for e in ops)
+
+
+@pytest.mark.parametrize("storager_ip", ["127.0.0.1", "169.254.1.1", "224.0.0.1", "0.0.0.0"])
+def test_boot_vars_denies_reserved_ipv4_storager_ip_for_nvmet(
+    client, auth_headers, register_claimed_device, mock_agent_client, signed_boot_vars,
+    monkeypatch, storager_ip,
+):
+    _setup_worker_with_disk(
+        client, auth_headers, register_claimed_device, mock_agent_client,
+        backend="nvmet", port=_nvmet_port(),
+    )
+    from control_plane.app.fleet.registry import registry as agents
+
+    monkeypatch.setattr(agents, "storager_ip_for", lambda _agent_id: storager_ip)
+    res = signed_boot_vars(MAC_A, "worker-01")
+    assert res.status_code == 200
+    assert "no per-worker boot vars found" in res.text
+    assert "nvmeof-tls-port" not in res.text
     ops = [json.loads(line) for line in operations_text().splitlines()]
     assert any(e["op"] == "boot_vars.encryption" and e["status"] == "denied"
                and e.get("reason") == "invalid_storager_ip" for e in ops)
@@ -491,7 +538,7 @@ def test_boot_vars_denies_invalid_port_address(
     res = signed_boot_vars(MAC_A, "worker-01")
     assert res.status_code == 200
     assert "no per-worker boot vars found" in res.text
-    assert "nbft-tls-port" not in res.text
+    assert "nvmeof-tls-port" not in res.text
     ops = [json.loads(line) for line in operations_text().splitlines()]
     assert any(e["op"] == "boot_vars.encryption" and e["status"] == "denied"
                and e.get("reason") == "port_not_ready" for e in ops)
@@ -518,7 +565,7 @@ def test_boot_vars_capability_failure_is_not_stgt(
     assert res.status_code == 200
     body = res.json()
     assert body == {}  # fail-closed：后端未知时不投影任何引导变量与凭据
-    assert "nbft_secret" not in res.text
+    assert "nvmeof_secret" not in res.text
 
     warnings = [r.getMessage() for r in caplog.records if "capabilities query failed" in r.getMessage()]
     assert len(warnings) == 1
@@ -561,7 +608,7 @@ def test_boot_vars_no_secret_without_credential(
 ):
     _bound_worker(client, auth_headers, register_claimed_device)
     res = signed_boot_vars(MAC_A, "worker-01")
-    assert "nbft-secret" not in res.text
+    assert "nvmeof-secret" not in res.text
 
 
 def test_boot_vars_no_secret_unbound(
@@ -574,7 +621,22 @@ def test_boot_vars_no_secret_unbound(
                headers=auth_headers)
 
     res = signed_boot_vars(MAC_A, "worker-01")
-    assert "nbft-secret" not in res.text
+    assert "nvmeof-secret" not in res.text
+    assert signed_boot_vars(MAC_A, "worker-01", format_="json").json() == {}
+
+
+def test_boot_vars_json_pooled_and_unrecognized_omit_worker_id(
+    client, register_claimed_device, signed_boot_vars,
+):
+    register_claimed_device(MAC_A)
+    body = signed_boot_vars(MAC_A, format_="json").json()
+    assert body["menu_default"] == "reboot"
+    assert "worker_id" not in body
+
+    res = client.get("/boot-vars",
+                     params={"mac": "00:99:88:77:66:55", "format": "json"})
+    assert res.status_code == 200
+    assert res.json() == {}
 
 
 def test_boot_vars_credential_audit(
@@ -609,8 +671,8 @@ def test_boot_vars_withholds_credentials_without_signature(
 
     res = client.get("/boot-vars", params={"mac": MAC_A, "hostname": "worker-01"})
     assert res.status_code == 200
-    assert "nbft-secret" not in res.text
-    assert "nbft-tls-psk" not in res.text
+    assert "nvmeof-secret" not in res.text
+    assert "nvmeof-tls-psk" not in res.text
     assert "no per-worker boot vars found" in res.text
 
 
@@ -626,8 +688,8 @@ def test_boot_vars_hostname_only_withholds_credentials(
 
     res = client.get("/boot-vars", params={"hostname": "worker-01", "format": "json"})
     assert res.status_code == 200
-    assert "nbft_secret" not in res.text
-    assert "nbft_tls_psk" not in res.text
+    assert "nvmeof_secret" not in res.text
+    assert "nvmeof_tls_psk" not in res.text
 
 
 def test_boot_vars_disabled_omits_secret_for_non_nvmet(
@@ -642,7 +704,7 @@ def test_boot_vars_disabled_omits_secret_for_non_nvmet(
     res = client.get("/boot-vars", params={"mac": MAC_A, "hostname": "worker-01"})
     assert res.status_code == 200
     assert "set menu-default" in res.text
-    assert "nbft-secret" not in res.text
+    assert "nvmeof-secret" not in res.text
 
 
 # ============================ C4：控制面推送驱动（Agent 转调宿主服务） ============================
@@ -980,7 +1042,7 @@ def test_push_carries_derived_tls_psk(client, auth_headers, register_claimed_dev
 def test_boot_vars_rejects_invalid_data_port(
     client, auth_headers, register_claimed_device, mock_agent_client, signed_boot_vars, bad_port,
 ):
-    """trsvcid 直接进 `set nbft-tls-port`：非 ASCII 数字或越界一律拒绝引导。"""
+    """trsvcid 直接进 `set nvmeof-tls-port`：非 ASCII 数字或越界一律拒绝引导。"""
     _setup_worker_with_disk(
         client, auth_headers, register_claimed_device, mock_agent_client,
         backend="nvmet",
@@ -989,7 +1051,7 @@ def test_boot_vars_rejects_invalid_data_port(
     res = signed_boot_vars(MAC_A, "worker-01")
     assert res.status_code == 200
     assert "no per-worker boot vars found" in res.text
-    assert "nbft-tls-port" not in res.text
+    assert "nvmeof-tls-port" not in res.text
 
 
 def test_boot_vars_denies_port_missing_address_fields(
@@ -1006,7 +1068,7 @@ def test_boot_vars_denies_port_missing_address_fields(
     res = signed_boot_vars(MAC_A, "worker-01")
     assert res.status_code == 200
     assert "no per-worker boot vars found" in res.text
-    assert "nbft-tls-port" not in res.text
+    assert "nvmeof-tls-port" not in res.text
     ops = [json.loads(line) for line in operations_text().splitlines()]
     assert any(e["op"] == "boot_vars.encryption" and e["status"] == "denied"
                and e.get("reason") == "port_not_ready" for e in ops)
@@ -1025,15 +1087,16 @@ def test_boot_diagnostic_redacts_secrets_and_requires_auth(
     res = client.get(f"/workers/{worker_id}/boot-diagnostic", headers=auth_headers)
     assert res.status_code == 200, res.text
     body = res.json()
+    assert body["worker_id"] == worker_id
     assert body["available"] is True
-    assert body["nbft_secret_configured"] is True
-    assert body["nbft_tls_psk_configured"] is True
-    assert body["nbft_tls_port"] == "4421"
+    assert body["nvmeof_secret_configured"] is True
+    assert body["nvmeof_tls_psk_configured"] is True
+    assert body["nvmeof_tls_port"] == "4421"
     assert body["data_plane_adrfam"] == "ipv4"
     assert body["storager_uri_host"] == "192.168.80.10"
     assert body["denial_reason"] is None
-    assert "set nbft-secret <redacted>" in body["ipxe"]
-    assert "set nbft-tls-psk <redacted>" in body["ipxe"]
+    assert "set nvmeof-secret <redacted>" in body["ipxe"]
+    assert "set nvmeof-tls-psk <redacted>" in body["ipxe"]
     assert "set storager-uri-host 192.168.80.10" in body["ipxe"]
     assert secret not in res.text
     assert _derive_tls_psk(secret) not in res.text
@@ -1047,7 +1110,7 @@ def test_boot_diagnostic_redacts_secrets_and_requires_auth(
                       headers=auth_headers).json()
     assert body["available"] is False
     assert body["denial_reason"] == "no_credential"
-    assert "nbft_tls_psk" not in body
+    assert "nvmeof_tls_psk" not in body
 
 
 def test_boot_diagnostic_reports_agent_unavailable(
@@ -1070,7 +1133,7 @@ def test_boot_diagnostic_reports_agent_unavailable(
     body = res.json()
     assert body["available"] is False
     assert body["denial_reason"] == "agent_unavailable"
-    assert "nbft_tls_psk" not in body
+    assert "nvmeof_tls_psk" not in body
 
 
 # ============================ 服务端生成端点 ============================

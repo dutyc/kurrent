@@ -80,7 +80,8 @@ def test_export_copies_public_material_only():
     script = (TOOLS / "export-usb.sh").read_text(encoding="utf-8")
     assert "sbverify --cert" in script
     assert "verify_manifest.py" in script
-    assert 'cp "$SIGNED" "$DEST/snponly-sb.efi"' in script
+    assert 'for artifact in "${ARTIFACTS[@]}"' in script
+    assert 'cp "$ARTIFACT_DIR/$artifact" "$DEST/$artifact"' in script
     assert 'cp "$MANIFEST" "$DEST/manifest.json"' in script
     assert 'cp "$BOOT_CA" "$DEST/boot-ca.crt"' in script
     assert "-outform DER -out \"$DEST/db-cert.cer\"" in script
@@ -89,14 +90,45 @@ def test_export_copies_public_material_only():
     assert "cp " not in "\n".join(line for line in script.splitlines() if ".key" in line)
 
 
-def _manifest(artifact_sha256: str, ca_sha256: str) -> dict:
-    return {
-        "artifact_sha256": artifact_sha256,
-        "signer": "CN=Test Signer",
-        "built_at": "2026-12-18T00:00:00+00:00",
-        "boot_https_port": 4443,
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _manifest(directory: Path, ca_sha256: str, *,
+              snponly: bytes = b"signed-snponly",
+              ipxe: bytes = b"signed-ipxe",
+              noshell: dict[str, bytes] | None = None,
+              controller_source: str = "dynamic",
+              controller: str | None = None,
+              controller_url_host: str | None = None,
+              boot_https_port=4443,
+              signer: str = "CN=Test Signer") -> dict:
+    artifacts = {}
+    for key, data in (("snponly", snponly), ("ipxe", ipxe)):
+        name = f"{key}-sb.efi"
+        (directory / name).write_bytes(data)
+        artifacts[key] = {"file": name, "sha256": _sha256(data), "size": len(data)}
+    doc = {
+        "profile": "secureboot",
+        "upstream_commit": "0123456789abcdef",
+        "boot_https_port": boot_https_port,
+        "controller_source": controller_source,
+        "controller": controller,
+        "controller_url_host": controller_url_host,
+        "artifacts": artifacts,
+        "signer": signer,
         "boot_ca_sha256": ca_sha256,
+        "built_at": "2026-12-18T00:00:00+00:00",
+        "tofu": False,
     }
+    if noshell is not None:
+        noshell_block = {}
+        for key, data in noshell.items():
+            name = f"{key}-sb-noshell.efi"
+            (directory / name).write_bytes(data)
+            noshell_block[key] = {"file": name, "sha256": _sha256(data), "size": len(data)}
+        doc["noshell_artifacts"] = noshell_block
+    return doc
 
 
 def _run_verify_manifest(manifest: Path, artifact: Path, ca: Path) -> subprocess.CompletedProcess:
@@ -107,21 +139,40 @@ def _run_verify_manifest(manifest: Path, artifact: Path, ca: Path) -> subprocess
     )
 
 
-def test_verify_manifest_checks_artifact_and_boot_ca(tmp_path):
+def test_verify_manifest_checks_artifacts_boot_ca_controller_and_port(tmp_path):
     ca, ca_der = _make_cert(tmp_path, "bootca")
     artifact = tmp_path / "snponly-sb.efi"
-    artifact.write_bytes(b"signed-efi")
-    good = _manifest(hashlib.sha256(artifact.read_bytes()).hexdigest(),
-                     hashlib.sha256(ca_der).hexdigest())
     manifest = tmp_path / "manifest.json"
+    good = _manifest(tmp_path, _sha256(ca_der))
     manifest.write_text(json.dumps(good), encoding="utf-8")
     assert _run_verify_manifest(manifest, artifact, ca).returncode == 0
+    # 传入产物目录同样通过（两个产物都在目录内）
+    assert _run_verify_manifest(manifest, tmp_path, ca).returncode == 0
+    for port in (4443, "4443", " 4443 "):
+        manifest.write_text(json.dumps({**good, "boot_https_port": port}), encoding="utf-8")
+        assert _run_verify_manifest(manifest, artifact, ca).returncode == 0, port
+    manifest.write_text(json.dumps(good), encoding="utf-8")
 
-    bad_artifact = {**good, "artifact_sha256": "0" * 64}
+    bad_artifact = json.loads(json.dumps(good))
+    bad_artifact["artifacts"]["snponly"]["sha256"] = "0" * 64
     manifest.write_text(json.dumps(bad_artifact), encoding="utf-8")
     result = _run_verify_manifest(manifest, artifact, ca)
     assert result.returncode == 1
     assert "artifact SHA-256 mismatch" in result.stderr
+
+    bad_ipxe = json.loads(json.dumps(good))
+    bad_ipxe["artifacts"]["ipxe"]["sha256"] = "0" * 64
+    manifest.write_text(json.dumps(bad_ipxe), encoding="utf-8")
+    result = _run_verify_manifest(manifest, artifact, ca)
+    assert result.returncode == 1
+    assert "ipxe" in result.stderr and "artifact SHA-256 mismatch" in result.stderr
+
+    bad_size = json.loads(json.dumps(good))
+    bad_size["artifacts"]["snponly"]["size"] = 1
+    manifest.write_text(json.dumps(bad_size), encoding="utf-8")
+    result = _run_verify_manifest(manifest, artifact, ca)
+    assert result.returncode == 1
+    assert "artifact size mismatch" in result.stderr
 
     bad_ca = {**good, "boot_ca_sha256": "0" * 64}
     manifest.write_text(json.dumps(bad_ca), encoding="utf-8")
@@ -129,15 +180,75 @@ def test_verify_manifest_checks_artifact_and_boot_ca(tmp_path):
     assert result.returncode == 1
     assert "boot CA SHA-256 mismatch" in result.stderr
 
+    # 可选 noshell 产物同样逐项校验
+    with_noshell = _manifest(tmp_path, _sha256(ca_der),
+                             noshell={"snponly": b"noshell-snponly"})
+    manifest.write_text(json.dumps(with_noshell), encoding="utf-8")
+    assert _run_verify_manifest(manifest, artifact, ca).returncode == 0
+    (tmp_path / "snponly-sb-noshell.efi").write_bytes(b"tampered")
+    result = _run_verify_manifest(manifest, artifact, ca)
+    assert result.returncode == 1
+    assert "noshell_artifacts" in result.stderr
+
+    # 固定控制器：IPv6 控制器与方括号 URL 主机一致才通过
+    fixed = _manifest(tmp_path, _sha256(ca_der), controller_source="fixed",
+                      controller="fd00:80::2", controller_url_host="[fd00:80::2]")
+    manifest.write_text(json.dumps(fixed), encoding="utf-8")
+    assert _run_verify_manifest(manifest, artifact, ca).returncode == 0
+    fixed_bad_host = {**fixed, "controller_url_host": "fd00:80::2"}
+    manifest.write_text(json.dumps(fixed_bad_host), encoding="utf-8")
+    assert _run_verify_manifest(manifest, artifact, ca).returncode == 2
+    fixed_unnormalized = {**fixed, "controller": "fd00:0080::2"}
+    manifest.write_text(json.dumps(fixed_unnormalized), encoding="utf-8")
+    assert _run_verify_manifest(manifest, artifact, ca).returncode == 2
+    fixed_reserved = {**fixed, "controller": "127.0.0.1", "controller_url_host": "127.0.0.1"}
+    manifest.write_text(json.dumps(fixed_reserved), encoding="utf-8")
+    assert _run_verify_manifest(manifest, artifact, ca).returncode == 2
+    fixed_zoned = {**fixed, "controller": "fd00:80::2%eth0",
+                   "controller_url_host": "[fd00:80::2%eth0]"}
+    manifest.write_text(json.dumps(fixed_zoned), encoding="utf-8")
+    result = _run_verify_manifest(manifest, artifact, ca)
+    assert result.returncode == 2
+    assert "zone id" in result.stderr
+    dynamic_with_controller = {**good, "controller": "fd00:80::2"}
+    manifest.write_text(json.dumps(dynamic_with_controller), encoding="utf-8")
+    assert _run_verify_manifest(manifest, artifact, ca).returncode == 2
+
     for name, content in {
         "syntax.json": "{not json",
         "array.json": "[]",
-        "missing-field.json": json.dumps({"artifact_sha256": good["artifact_sha256"]}),
+        "legacy-v1.json": json.dumps({"artifact_sha256": _sha256(b"signed-snponly")}),
+        "missing-field.json": json.dumps({"artifact_sha256": good["artifacts"]["snponly"]["sha256"]}),
     }.items():
         manifest.write_text(content, encoding="utf-8")
         result = _run_verify_manifest(manifest, artifact, ca)
         assert result.returncode == 2, name
         assert "ERROR:" in result.stderr
+
+    for patch in (
+        {"profile": "other"},
+        {"signer": ""},
+        {"built_at": ""},
+        {"tofu": "false"},
+        {"boot_https_port": 0},
+        {"boot_https_port": "0"},
+        {"boot_https_port": 65536},
+        {"boot_https_port": "65536"},
+        {"boot_https_port": True},
+        {"boot_https_port": False},
+        {"boot_https_port": ""},
+        {"boot_https_port": "4443.0"},
+        {"boot_https_port": "not-a-port"},
+        {"upstream_commit": ""},
+    ):
+        bad = {**good, **patch}
+        manifest.write_text(json.dumps(bad), encoding="utf-8")
+        assert _run_verify_manifest(manifest, artifact, ca).returncode == 2, patch
+
+    bad_files = json.loads(json.dumps(good))
+    bad_files["artifacts"]["snponly"]["file"] = "../snponly-sb.efi"
+    manifest.write_text(json.dumps(bad_files), encoding="utf-8")
+    assert _run_verify_manifest(manifest, artifact, ca).returncode == 2
 
     ca.write_text("not a certificate", encoding="utf-8")
     manifest.write_text(json.dumps(good), encoding="utf-8")
@@ -146,12 +257,44 @@ def test_verify_manifest_checks_artifact_and_boot_ca(tmp_path):
     assert "boot CA certificate could not be parsed" in result.stderr
 
 
+def test_verify_manifest_requires_both_artifact_files(tmp_path):
+    ca, ca_der = _make_cert(tmp_path, "bootca")
+    artifact = tmp_path / "snponly-sb.efi"
+    manifest = tmp_path / "manifest.json"
+    good = _manifest(tmp_path, _sha256(ca_der))
+    manifest.write_text(json.dumps(good), encoding="utf-8")
+    (tmp_path / "ipxe-sb.efi").unlink()
+    result = _run_verify_manifest(manifest, artifact, ca)
+    assert result.returncode == 2
+    assert "artifact file not found" in result.stderr
+
+
+def test_verify_manifest_rejects_file_not_listed_in_manifest(tmp_path):
+    ca, ca_der = _make_cert(tmp_path, "bootca")
+    manifest = tmp_path / "manifest.json"
+    good = _manifest(tmp_path, _sha256(ca_der))
+    manifest.write_text(json.dumps(good), encoding="utf-8")
+    extra = tmp_path / "extra-sb.efi"
+    extra.write_bytes(b"tampered-extra")
+    result = _run_verify_manifest(manifest, extra, ca)
+    assert result.returncode == 2
+    assert "not listed" in result.stderr
+    assert _run_verify_manifest(manifest, tmp_path / "snponly-sb.efi", ca).returncode == 0
+    assert _run_verify_manifest(manifest, tmp_path, ca).returncode == 0
+
+    with_noshell = _manifest(tmp_path, _sha256(ca_der),
+                             noshell={"snponly": b"noshell-snponly"})
+    manifest.write_text(json.dumps(with_noshell), encoding="utf-8")
+    assert _run_verify_manifest(
+        manifest, tmp_path / "snponly-sb-noshell.efi", ca).returncode == 0
+
+
 def test_export_usb_refuses_manifest_mismatch(tmp_path):
     cert, cert_der = _make_cert(tmp_path, "signer")
     ca, ca_der = _make_cert(tmp_path, "bootca")
-    artifact = tmp_path / "snponly-sb.efi"
-    artifact.write_bytes(b"signed-efi")
-    manifest = tmp_path / "manifest.json"
+    source = tmp_path / "secureboot"
+    source.mkdir()
+    manifest = source / "manifest.json"
     usb = tmp_path / "usb"
     usb.mkdir()
 
@@ -162,41 +305,66 @@ def test_export_usb_refuses_manifest_mismatch(tmp_path):
     stub.chmod(0o755)
     env = {**os.environ, "PATH": f"{stub_dir}:{os.environ['PATH']}"}
 
-    def run_export() -> subprocess.CompletedProcess:
+    def run_export(usb_root: Path = usb) -> subprocess.CompletedProcess:
         return subprocess.run(
-            [str(TOOLS / "export-usb.sh"), str(usb), str(cert), str(artifact),
-             str(ca), str(manifest)],
+            [str(TOOLS / "export-usb.sh"), str(usb_root), str(cert), str(source), str(ca)],
             capture_output=True, text=True, env=env,
         )
 
-    good = _manifest(hashlib.sha256(b"signed-efi").hexdigest(),
-                     hashlib.sha256(ca_der).hexdigest())
+    good = _manifest(source, _sha256(ca_der))
     manifest.write_text(json.dumps(good), encoding="utf-8")
     result = run_export()
     assert result.returncode == 0, result.stderr
     dest = usb / "kurrent-secureboot"
-    assert (dest / "snponly-sb.efi").read_bytes() == b"signed-efi"
+    assert (dest / "snponly-sb.efi").read_bytes() == b"signed-snponly"
+    assert (dest / "ipxe-sb.efi").read_bytes() == b"signed-ipxe"
     assert (dest / "manifest.json").is_file()
     assert (dest / "boot-ca.crt").is_file()
     assert (dest / "db-cert.cer").read_bytes() == cert_der
 
+    with_noshell = _manifest(source, _sha256(ca_der),
+                             noshell={"snponly": b"noshell-snponly", "ipxe": b"noshell-ipxe"})
+    manifest.write_text(json.dumps(with_noshell), encoding="utf-8")
+    usb_noshell = tmp_path / "usb-noshell"
+    usb_noshell.mkdir()
+    result = run_export(usb_noshell)
+    assert result.returncode == 0, result.stderr
+    noshell_dest = usb_noshell / "kurrent-secureboot"
+    assert (noshell_dest / "snponly-sb-noshell.efi").read_bytes() == b"noshell-snponly"
+    assert (noshell_dest / "ipxe-sb-noshell.efi").read_bytes() == b"noshell-ipxe"
+
+    # 回到无 noshell 的源目录再测篡改场景
+    for name in ("snponly-sb-noshell.efi", "ipxe-sb-noshell.efi"):
+        (source / name).unlink()
+    manifest.write_text(json.dumps(good), encoding="utf-8")
+
     usb_bad_artifact = tmp_path / "usb-bad-artifact"
     usb_bad_artifact.mkdir()
-    manifest.write_text(json.dumps({**good, "artifact_sha256": "0" * 64}), encoding="utf-8")
-    usb = usb_bad_artifact
-    result = run_export()
+    bad_artifact = json.loads(json.dumps(good))
+    bad_artifact["artifacts"]["snponly"]["sha256"] = "0" * 64
+    manifest.write_text(json.dumps(bad_artifact), encoding="utf-8")
+    result = run_export(usb_bad_artifact)
     assert result.returncode != 0
     assert "artifact SHA-256 mismatch" in result.stderr
-    assert not (usb / "kurrent-secureboot").exists()
+    assert not (usb_bad_artifact / "kurrent-secureboot").exists()
+
+    usb_bad_ipxe = tmp_path / "usb-bad-ipxe"
+    usb_bad_ipxe.mkdir()
+    bad_ipxe = json.loads(json.dumps(good))
+    bad_ipxe["artifacts"]["ipxe"]["sha256"] = "0" * 64
+    manifest.write_text(json.dumps(bad_ipxe), encoding="utf-8")
+    result = run_export(usb_bad_ipxe)
+    assert result.returncode != 0
+    assert "artifact SHA-256 mismatch" in result.stderr
+    assert not (usb_bad_ipxe / "kurrent-secureboot").exists()
 
     usb_bad_ca = tmp_path / "usb-bad-ca"
     usb_bad_ca.mkdir()
     manifest.write_text(json.dumps({**good, "boot_ca_sha256": "0" * 64}), encoding="utf-8")
-    usb = usb_bad_ca
-    result = run_export()
+    result = run_export(usb_bad_ca)
     assert result.returncode != 0
     assert "boot CA SHA-256 mismatch" in result.stderr
-    assert not (usb / "kurrent-secureboot").exists()
+    assert not (usb_bad_ca / "kurrent-secureboot").exists()
 
 
 def test_check_host_is_read_only():

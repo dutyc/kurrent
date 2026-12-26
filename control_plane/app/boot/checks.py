@@ -95,6 +95,8 @@ def _service_check(assets: dict | None, probes: dict | None, probe_code: str | N
     }
     if len(chain) == 0 or issues:
         return {"status": "blocked", "detail": detail}
+    if probes is not None and unreachable:
+        return {"status": "blocked", "detail": detail}
     if detail["menuStatus"] != "ok":
         return {"status": "degraded", "detail": detail}
     if probes is None:
@@ -102,11 +104,18 @@ def _service_check(assets: dict | None, probes: dict | None, probe_code: str | N
     if verified == 0:
         detail["probe_code"] = probe_code or "probe_unavailable"
         return {"status": "unknown", "detail": detail}
-    if unreachable:
-        return {"status": "blocked", "detail": detail}
     if verified < len(paths):
         return {"status": "degraded", "detail": detail}
     return {"status": "normal", "detail": detail}
+
+
+def _port_adrfam(port) -> str | None:
+    if not isinstance(port, dict):
+        return None
+    raw = port.get("adrfam")
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    return raw.strip().lower()
 
 
 def _data_plane_check(agents: list | None) -> dict:
@@ -132,6 +141,7 @@ def _data_plane_check(agents: list | None) -> dict:
         "total": len(nvmet),
         "ready": ready,
         "port": None if sample is None else {
+            "adrfam": _port_adrfam(sample),
             "trsvcid": sample.get("trsvcid") or None,
             "tsas": sample.get("tsas") or None,
         },
@@ -142,6 +152,7 @@ def _data_plane_check(agents: list | None) -> dict:
                 "hasPort": bool((agent.get("capabilities") or {}).get("port")),
                 "portReady": (agent.get("capabilities") or {}).get("port", {}).get("ready") is True,
                 "port": (agent.get("capabilities") or {}).get("port", {}).get("trsvcid") or None,
+                "adrfam": _port_adrfam((agent.get("capabilities") or {}).get("port")),
             }
             for agent in down
         ],
@@ -204,16 +215,36 @@ def _secure_boot_check(assets: dict | None) -> dict | None:
     secureboot = (assets or {}).get("secureboot")
     if not secureboot or not secureboot.get("present"):
         return None
+    artifacts = secureboot.get("artifacts") if isinstance(secureboot.get("artifacts"), dict) else {}
+    artifact_rows = [
+        {
+            "key": key,
+            "file": item.get("file"),
+            "present": item.get("present") is True,
+            "matches": item.get("matches") is True,
+            "sha256": item.get("sha256"),
+            "size": item.get("size"),
+        }
+        for key, item in artifacts.items() if isinstance(item, dict)
+    ]
     detail = {
-        "file": secureboot.get("artifact") or "snponly-sb.efi",
+        "file": ", ".join(item["file"] for item in artifact_rows if item.get("file")) or None,
+        "files": [item["file"] for item in artifact_rows if item.get("file")],
+        "artifacts": artifact_rows,
         "status": secureboot.get("status"),
         "signer": secureboot.get("signer") or None,
+        "signerPresent": secureboot.get("signer_present") is True,
         "manifestMatches": secureboot.get("manifest_matches") is True,
+        "noshellMatches": secureboot.get("noshell_matches") is True,
         "portMatches": secureboot.get("port_matches") is True,
         "caPresent": secureboot.get("boot_ca_present") is True,
         "caMatches": secureboot.get("boot_ca_matches") is True,
         "port": secureboot.get("boot_https_port") or None,
         "caSha256": secureboot.get("boot_ca_sha256") or None,
+        "controllerSource": secureboot.get("controller_source") or None,
+        "controller": secureboot.get("controller") or None,
+        "controllerUrlHost": secureboot.get("controller_url_host") or None,
+        "controllerMatches": secureboot.get("controller_matches") is True,
     }
     if secureboot.get("status") == "ok":
         return {"status": "normal", "detail": detail}
