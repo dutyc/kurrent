@@ -32,9 +32,13 @@ spec:
   agent:
     # Data-plane backend (required): nvmet (preferred/default) | stgt | lio
     backend: nvmet
+    # Data-plane IP address (required for backend nvmet; IPv4 or IPv6 literal without a
+    # zone id, e.g. 192.168.1.10 or fd00:80::10; join writes --storager-ip here)
+    storagerIp: fd00:80::10
     # Control-plane reachable address (enroll registers it as agents.yml base_url; kurrent join
-    # derives https://<cp-host>:4840 by default; edit this key for NAT and similar cases)
-    # advertiseUrl: https://host.docker.internal:4840
+    # derives https://<cp-host>:4840 by default, preserving IPv6 brackets; edit this key for
+    # NAT and similar cases; the agent listens on port 4840 under host networking)
+    # advertiseUrl: https://[fd00:80::10]:4840
     # Host storage path (required, absolute; join passes it to compose as the mount source)
     diskDir: /storager_img
     # Disk identifier namespace (required; NQN is authoritative; the iSCSI data-plane IQN is derived from it)
@@ -44,8 +48,7 @@ spec:
     nqnBase: nqn.2026-07.com.kurrent
   controlPlane:
     # Control-plane API endpoint (the mTLS target for agent/nvmet-host enroll/renew; points at
-    # the control-plane service, unrelated to the WebUI/nginx entry; kurrent join <cp-url> syncs
-    # the command address into this key, so a pre-filled value is allowed but the command wins;
-    # the nvmet-host container uses host networking and compose maps host.docker.internal to the
-    # host loopback through extra_hosts, so both components interpret this field the same way)
-    url: https://host.docker.internal
+    # the declared control-plane address; unrelated to the WebUI/nginx entry; kurrent join
+    # <cp-url> syncs the command address into this key, so a pre-filled value is allowed but
+    # the command wins; IPv6 hosts must be bracketed, e.g. https://[fd00:80::2])
+    url: https://[fd00:80::2]

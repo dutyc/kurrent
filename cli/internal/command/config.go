@@ -273,12 +273,19 @@ spec:
   # PXE deployment network declaration:
   # the control plane renders dnsmasq.conf from this block at startup (the YAML is authoritative;
   # the conf is derived). Do not edit dnsmasq.conf by hand.
+  # interface is required; declare ipv4, ipv6, or both (at least one).
   networking:
     interface: enp3s0                  # Bind interface (dnsmasq interface= + bind-interfaces)
-    subnet: 192.168.80.0/24            # Service subnet (CIDR; the netmask is derived)
-    dhcpRange: 192.168.80.50,192.168.80.100   # DHCP pool start/end
-    gateway: 192.168.80.2              # dhcp-option=3
-    dns: 223.5.5.5                     # dhcp-option=6
+    ipv4:                              # DHCPv4 network on the declared interface
+      subnet: 192.168.80.0/24          # Service subnet (CIDR; the netmask is derived)
+      dhcpRange: 192.168.80.50,192.168.80.100   # DHCP pool start/end
+      gateway: 192.168.80.2            # dhcp-option=3
+      dns: 223.5.5.5                   # dhcp-option=6
+    # ipv6:                            # DHCPv6 pool + router advertisements on the same interface
+    #   subnet: fd00:80::/64           # IPv6 prefix (prefix length derived from the CIDR)
+    #   dhcpRange: fd00:80::100,fd00:80::200   # DHCPv6 pool start/end
+    #   dns: fd00:80::1                # DHCPv6 option6:dns-server
+    #   bootServerIp: fd00:80::2       # Control-plane IPv6 address (added to the server certificate SAN)
   # Component PKI policy (three root CAs users/nodes/control, agent_id-bound bootstrap
   # tokens, and certificate rotation)
   pki:
@@ -291,7 +298,9 @@ spec:
   # TOFU boot-chain server certificate (self-signed, generated idempotently at startup;
   # nginx mounts state/certs read-only)
   serverCert:
-    san: "IP:127.0.0.1,DNS:localhost"
+    # Empty san derives the effective SAN from networking (IPv4 default loopback/localhost
+    # plus ipv6.bootServerIp when declared); set explicit IP:/DNS: entries to override.
+    san: ""
     days: 3650
     # Re-issue when the declaration changes (default false: report drift only; re-issuing
     # changes the TOFU fingerprint)
@@ -356,9 +365,13 @@ spec:
   agent:
     # Data-plane backend (required): nvmet (preferred/default) | stgt | lio
     backend: nvmet
+    # Data-plane IP address (required for backend nvmet; IPv4 or IPv6 literal without a
+    # zone id, e.g. 192.168.1.10 or fd00:80::10; join writes --storager-ip here)
+    storagerIp: fd00:80::10
     # Control-plane reachable address (enroll registers it as agents.yml base_url; kurrent join
-    # derives https://<cp-host>:4840 by default; edit this key for NAT and similar cases)
-    # advertiseUrl: https://host.docker.internal:4840
+    # derives https://<cp-host>:4840 by default, preserving IPv6 brackets; edit this key for
+    # NAT and similar cases; the agent listens on port 4840 under host networking)
+    # advertiseUrl: https://[fd00:80::10]:4840
     # Host storage path (required, absolute; join passes it to compose as the mount source)
     diskDir: /storager_img
     # Disk identifier namespace (required; NQN is authoritative; the iSCSI data-plane IQN is derived from it)
@@ -368,9 +381,8 @@ spec:
     nqnBase: nqn.2026-07.com.kurrent
   controlPlane:
     # Control-plane API endpoint (the mTLS target for agent/nvmet-host enroll/renew; points at
-    # the control-plane service, unrelated to the WebUI/nginx entry; kurrent join <cp-url> syncs
-    # the command address into this key, so a pre-filled value is allowed but the command wins;
-    # the nvmet-host container uses host networking and compose maps host.docker.internal to the
-    # host loopback through extra_hosts, so both components interpret this field the same way)
-    url: https://host.docker.internal
+    # the declared control-plane address; unrelated to the WebUI/nginx entry; kurrent join
+    # <cp-url> syncs the command address into this key, so a pre-filled value is allowed but
+    # the command wins; IPv6 hosts must be bracketed, e.g. https://[fd00:80::2])
+    url: https://[fd00:80::2]
 `

@@ -78,7 +78,7 @@ test('generateWorkerCredential：POST /workers/<id>/credential/generate，不在
 const NVME_DISK = { hasNvmeofDisk: true, backend: 'nvmet' }
 const TLS_PORT_OK = { trsvcid: '4421', tsas: 'tls1.3', ready: true }
 const TLS_PORT_DOWN = { trsvcid: '4421', tsas: 'tls1.3', ready: false }
-const PROJECTION_ON = { nbft_tls_psk_configured: true, nbft_tls_port: '4421', nbft_tls_psk: '<redacted>' }
+const PROJECTION_ON = { nvmeof_tls_psk_configured: true, nvmeof_tls_port: '4421', nvmeof_tls_psk: '<redacted>' }
 
 test('加密生效：投影含两键（与 port/credential 状态无关的唯一下结论来源）', () => {
   assert.deepEqual(
@@ -186,6 +186,20 @@ test('诊断拒绝原因：backend/resources 未就绪归因为不可用，不�
   }
 })
 
+test('诊断拒绝原因：数据面地址或地址族错误归因为拒绝引导', () => {
+  for (const denial_reason of ['invalid_storager_ip', 'data_plane_family_mismatch']) {
+    assert.deepEqual(
+      deriveEncryptionPosture({
+        ...NVME_DISK,
+        port: TLS_PORT_OK,
+        credentialExists: true,
+        bootVars: { available: false, denial_reason },
+      }),
+      { state: 'refused', reason: denial_reason },
+    )
+  }
+})
+
 test('不可用：节点后端未知（未登记 / 能力未取回）', () => {
   assert.deepEqual(
     deriveEncryptionPosture({
@@ -217,7 +231,7 @@ test('加密结论兼容旧投影字段但优先诊断布尔标志', () => {
       ...NVME_DISK,
       port: TLS_PORT_OK,
       credentialExists: undefined,
-      bootVars: { nbft_tls_psk_configured: true, nbft_tls_port: '4421' },
+      bootVars: { nvmeof_tls_psk_configured: true, nvmeof_tls_port: '4421' },
     }),
     { state: 'encrypted', reason: null },
   )

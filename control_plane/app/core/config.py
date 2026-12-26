@@ -17,7 +17,10 @@ schema 在 config_schema.py（pydantic v2，单一权威）：未知字段拒绝
 import os
 from pathlib import Path
 
-from .config_schema import ControlPlaneConfiguration, config_hash, effective_config, load_config_file
+from .config_schema import (
+    ControlPlaneConfiguration, config_hash, effective_cert_san, effective_config,
+    load_config_file,
+)
 
 # compose 卷挂载路径（control_plane/kurrent.yaml → 容器内，只读）
 DEFAULT_CONFIG_FILE = "/etc/kurrent/kurrent.yaml"
@@ -35,7 +38,6 @@ DEFAULT_SESSION_KEY_FILE = "/app/state/session.key"        # 会话签名密钥�
 DEFAULT_DB_FILE = "/app/state/kurrent.db"                  # 控制面状态库（台账/会话；0600）
 DEFAULT_AUDIT_DB_FILE = "/app/state/audit.db"             # 认证审计独立库（0600；不与业务台账争写锁）
 DEFAULT_CA_MASTER_KEY_FILE = "/run/secrets/ca-master.key"  # CA 私钥加密主密钥（状态根之外，只读挂载）
-DEFAULT_BOOT_PROBE_BASE = "https://kurrent-nginx:443"  # 引导链检查探测内部控制面 nginx（仅 HEAD /tftp/）
 BOOT_PROBE_TIMEOUT_SECONDS = 2.0
 
 # ── 协议契约/安全边界（代码层常量，不收敛 yml）──
@@ -81,7 +83,6 @@ _PATH_FIELDS = {
 _STR_FIELDS = {
     "control_plane_component": "DEFAULT_CONTROL_PLANE_COMPONENT",
     "admin_cn": "ADMIN_CN",
-    "boot_probe_base": "DEFAULT_BOOT_PROBE_BASE",
     "boot_probe_timeout": "BOOT_PROBE_TIMEOUT_SECONDS",
 }
 _SPEC_FIELDS = {
@@ -89,7 +90,6 @@ _SPEC_FIELDS = {
     "boot_menu_timeout": ("boot", "menu_timeout_ms"),
     "auto_boot_timeout_ms": ("boot", "auto_boot_timeout_ms"),
     "agent_timeout": ("agent_timeout_sec",),
-    "cert_san": ("server_cert", "san"),
     "cert_days": ("server_cert", "days"),
     "cert_rotate_on_change": ("server_cert", "rotate_on_change"),
     "session_ttl_hours": ("auth", "session_ttl_hours"),
@@ -128,6 +128,16 @@ class Settings:
             for part in _SPEC_FIELDS[name]:
                 node = getattr(node, part)
             return node
+        if name == "cert_san":
+            # 生效 SAN：声明 SAN / IPv4 默认回退与 ipv6.bootServerIp 派生（运行时派生）
+            return effective_cert_san(CONFIG)
+        if name == "boot_probe_base":
+            # 本机 nginx 探测地址：IPv4 声明走 loopback，IPv6-only 走声明的引导地址
+            networking = CONFIG.spec.networking
+            port = self.https_port
+            if networking.ipv4 is not None:
+                return f"https://127.0.0.1:{port}"
+            return f"https://[{networking.ipv6.boot_server_ip}]:{port}"
         if name == "session_ttl_seconds":
             return int(CONFIG.spec.auth.session_ttl_hours) * 3600
         if name == "credential_reconcile_interval":
@@ -157,11 +167,12 @@ class Settings:
                 return 443
             return port if 1 <= port <= 65535 else 443
         if name == "boot_https_port":
-            # Secure Boot 引导端点端口（nginx 4443）；仅用于资产状态展示。
+            # Secure Boot 引导端点端口（nginx boot 监听）
             try:
-                return int(os.getenv("KURRENT_BOOT_HTTPS_PORT", "4443"))
+                port = int(os.getenv("KURRENT_BOOT_HTTPS_PORT", "4443"))
             except ValueError:
                 return 4443
+            return port if 1 <= port <= 65535 else 4443
         if name == "openapi_enabled":
             # 交互式 API 文档默认关闭（避免未鉴权枚举接口）；开发环境显式开启
             return os.getenv("KURRENT_CP_OPENAPI", "") == "1"

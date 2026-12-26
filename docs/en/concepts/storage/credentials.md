@@ -38,7 +38,7 @@ The TLS pre-shared key is derived from the authentication key and is not stored 
 PSK = HMAC-SHA256(raw_dhhc1_key, "kurrent-nvme-tls-psk-v1")
 ```
 
-Rotating or revoking the authentication key therefore rotates or revokes the PSK atomically. On the storage node, nvmet-host injects it into the kernel's global `.nvme` keyring; on the device, `nbft-tls-psk` and `nbft-tls-port` are projected by `/boot-vars`.
+Rotating or revoking the authentication key therefore rotates or revokes the PSK atomically. On the storage node, nvmet-host injects it into the kernel's global `.nvme` keyring; on the device, `nvmeof-tls-psk` and `nvmeof-tls-port` are projected by `/boot-vars`.
 
 ## Plaintext Boundary
 

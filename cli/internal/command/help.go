@@ -92,7 +92,7 @@ Commands:
                                               with mTLS; rolls back the previous declaration on
                                               health failure
   join <cp-url> [--agent-id ID] [--config PATH] [--token T] [--dir PATH]
-       [--state-dir PATH] [--cp-ca PATH] [--adopt-state]
+       [--state-dir PATH] [--cp-ca PATH] [--storager-ip IP] [--adopt-state]
                                               Join a node: generate the declaration when missing
                                               or merge into the existing one and sync the address;
                                               validate inside the agent image before writing, then
@@ -210,6 +210,9 @@ const tokenCreateUsage = `Usage: kurrent token create [--usage bootstrap|admin] 
                        the response returns the id used in the join command
     --cp-url URL       Control-plane entry written into the join command
                        (http(s)://; a mistakenly pasted /api/cp suffix is removed)
+    --storager-ip IP   Storage-node data-plane address (bare IPv4/IPv6) included
+                       in the printed join command; required by join when it
+                       generates a new nvmet declaration
     --uses N           Maximum uses, 1..1000 and not above the control-plane
                        bootstrapTokenMaxUses setting (default 100; single use by
                        default)
@@ -372,7 +375,7 @@ const initUsage = `Usage: kurrent init [--config PATH] [--dir PATH] [--state-dir
 `
 
 const joinUsage = `Usage: kurrent join <cp-url> [--agent-id ID] [--config PATH] [--token T] [--dir PATH]
-                   [--state-dir PATH] [--cp-ca PATH] [--adopt-state]
+                   [--state-dir PATH] [--cp-ca PATH] [--storager-ip IP] [--adopt-state]
 
   <cp-url>       Control-plane HTTPS entry (already carried by the command printed
                  by token create; a mistakenly pasted /api/cp suffix is removed)
@@ -386,6 +389,8 @@ const joinUsage = `Usage: kurrent join <cp-url> [--agent-id ID] [--config PATH] 
                  then /var/lib/kurrent for root; non-root must pass this flag)
   --cp-ca        Control-plane trust anchor (default: this host's control-plane
                  state/certs/server.crt, then the existing node copy)
+  --storager-ip  Data-plane IP address written to spec.agent.storagerIp (required
+                 for the nvmet backend when the declaration has no value)
   --adopt-state  Migrate the legacy in-repository node state into the state root
 `
 

@@ -839,7 +839,8 @@ export default function Workers() {
             <span className="adv-group">
               <span className="adv-label">{t('workers.plan.excluded')}</span>
               <span className="adv-note">
-                {excluded.map((w) => `${w.agent}（${w.reason}）`).join('、')}
+                {excluded.map((w) => t('workers.plan.excludedItem', { agent: w.agent, reason: w.reason }))
+                  .join(t('workers.plan.excludedSep'))}
               </span>
             </span>
           )}

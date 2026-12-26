@@ -69,6 +69,7 @@ def test_parse_san_normalizes_and_deduplicates():
 
 @pytest.mark.parametrize("spec", [
     "IP:not-an-ip",
+    "IP:fe80::1%eth0",
     "bogus",
     "URL:https://example.com",
     "IP:127.0.0.1,IP:127.0.0.1",

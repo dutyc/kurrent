@@ -24,6 +24,11 @@ import yaml
 from pydantic import (BaseModel, ConfigDict, Field, ValidationError,
                       field_validator, model_validator)
 
+from .netaddr import (
+    ensure_address_not_reserved, ensure_ipv6_not_reserved, parse_bare_ip,
+    parse_dhcp_range, parse_network_cidr,
+)
+
 CONFIG_API_VERSION = "kurrent.io/v1"
 
 # DNS SAN：允许主机名、localhost 与通配符（nginx 服务器名场景）
@@ -49,10 +54,15 @@ def parse_san_entries(spec: str) -> list[tuple[str, str]]:
         if not sep or not value:
             raise ValueError(f"invalid san entry {raw!r}: expected IP:<addr> or DNS:<name>")
         if kind == "IP":
+            if "%" in value:
+                raise ValueError(f"invalid san IP {raw!r}: zone id is not allowed")
             try:
-                value = str(ipaddress.ip_address(value))
+                addr = ipaddress.ip_address(value)
             except ValueError as exc:
                 raise ValueError(f"invalid san IP {raw!r}") from exc
+            if addr.version == 6 and addr.ipv4_mapped is not None:
+                raise ValueError(f"invalid san IP {raw!r}: IPv4-mapped IPv6 addresses are not allowed")
+            value = str(addr)
         elif kind == "DNS":
             if not _DNS_RE.fullmatch(value):
                 raise ValueError(f"invalid san DNS name {raw!r}")
@@ -66,66 +76,146 @@ def parse_san_entries(spec: str) -> list[tuple[str, str]]:
     return entries
 
 
-class NetworkingSpec(BaseModel):
-    """spec.networking：PXE 部署网络声明（dnsmasq.conf 的唯一权威来源）。"""
+class Ipv4NetworkingSpec(BaseModel):
+    """spec.networking.ipv4：同接口的 DHCPv4 网络声明。"""
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
-    interface: str = Field(alias="interface", min_length=1, max_length=15)
     subnet: str = Field(alias="subnet")
     dhcp_range: str = Field(alias="dhcpRange")
     gateway: str = Field(alias="gateway")
     dns: str = Field(alias="dns")
 
-    @field_validator("interface")
-    @classmethod
-    def _check_interface(cls, value: str) -> str:
-        value = value.strip()
-        if not value or any(ch.isspace() for ch in value):
-            raise ValueError("interface must be a non-empty name without whitespace")
-        return value
-
     @field_validator("subnet")
     @classmethod
     def _check_subnet(cls, value: str) -> str:
-        try:
-            network = ipaddress.ip_network(value, strict=False)
-        except ValueError as exc:
-            raise ValueError("subnet must be a CIDR such as 192.168.80.0/24") from exc
-        if network.version != 4:
-            raise ValueError("subnet must be IPv4 (dnsmasq netmask is IPv4)")
+        parse_network_cidr(value, field="ipv4.subnet", version=4)
         return value
 
     @field_validator("gateway", "dns")
     @classmethod
-    def _check_ip(cls, value: str) -> str:
-        try:
-            ipaddress.ip_address(value)
-        except ValueError as exc:
-            raise ValueError(f"not an IP address: {value}") from exc
+    def _check_address(cls, value: str, info) -> str:
+        field = f"ipv4.{info.field_name}"
+        addr = parse_bare_ip(value, field=field, version=4)
+        ensure_address_not_reserved(addr, field=field, value=value)
         return value
 
+    @field_validator("dhcp_range")
+    @classmethod
+    def _check_range_syntax(cls, value: str) -> str:
+        start, end = parse_dhcp_range(value, field="ipv4.dhcpRange", version=4)
+        return f"{start},{end}"
+
     @model_validator(mode="after")
-    def _check_network_consistency(self) -> "NetworkingSpec":
+    def _check_network_consistency(self) -> "Ipv4NetworkingSpec":
         network = ipaddress.ip_network(self.subnet, strict=False)
         gateway = ipaddress.ip_address(self.gateway)
         if gateway not in network:
-            raise ValueError(f"gateway {self.gateway} is outside subnet {self.subnet}")
-        parts = [part.strip() for part in self.dhcp_range.split(",")]
-        if len(parts) != 2:
-            raise ValueError("dhcpRange must be a start,end IP pair")
-        try:
-            start, end = (ipaddress.ip_address(part) for part in parts)
-        except ValueError as exc:
-            raise ValueError("dhcpRange must be a start,end IP pair") from exc
-        if start.version != 4 or end.version != 4:
-            raise ValueError("dhcpRange must be IPv4")
-        if start > end:
-            raise ValueError("dhcpRange start must not exceed end")
+            raise ValueError(f"ipv4.gateway {self.gateway} is outside subnet {self.subnet}")
+        if gateway in (network.network_address, network.broadcast_address):
+            raise ValueError("ipv4.gateway must not be the subnet network or broadcast address")
+        start, end = parse_dhcp_range(self.dhcp_range, field="ipv4.dhcpRange", version=4)
         if start not in network or end not in network:
-            raise ValueError(f"dhcpRange {self.dhcp_range} is outside subnet {self.subnet}")
-        reserved = {network.network_address, network.broadcast_address}
-        if start in reserved or end in reserved:
-            raise ValueError("dhcpRange must not include the subnet network or broadcast address")
+            raise ValueError(f"ipv4.dhcpRange {self.dhcp_range} is outside subnet {self.subnet}")
+        if start in (network.network_address, network.broadcast_address) \
+                or end in (network.network_address, network.broadcast_address):
+            raise ValueError("ipv4.dhcpRange must not include the subnet network or broadcast address")
+        for addr in (start, end):
+            ensure_address_not_reserved(addr, field="ipv4.dhcpRange", value=str(addr))
+        return self
+
+
+class Ipv6NetworkingSpec(BaseModel):
+    """spec.networking.ipv6：同接口的 DHCPv6/RA 网络声明。"""
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    subnet: str = Field(alias="subnet")
+    dhcp_range: str = Field(alias="dhcpRange")
+    dns: str = Field(alias="dns")
+    boot_server_ip: str = Field(alias="bootServerIp")
+
+    @field_validator("subnet")
+    @classmethod
+    def _check_subnet(cls, value: str) -> str:
+        parse_network_cidr(value, field="ipv6.subnet", version=6)
+        return value
+
+    @field_validator("dns")
+    @classmethod
+    def _check_dns(cls, value: str) -> str:
+        if "%" in value:
+            raise ValueError("ipv6.dns must not include a zone id")
+        addr = parse_bare_ip(value, field="ipv6.dns", version=6)
+        ensure_ipv6_not_reserved(addr, field="ipv6.dns", value=value)
+        return value
+
+    @field_validator("boot_server_ip")
+    @classmethod
+    def _check_boot_server_ip(cls, value: str) -> str:
+        if "%" in value:
+            raise ValueError("ipv6.bootServerIp must not include a zone id")
+        addr = parse_bare_ip(value, field="ipv6.bootServerIp", version=6)
+        ensure_ipv6_not_reserved(addr, field="ipv6.bootServerIp", value=value)
+        return value
+
+    @field_validator("dhcp_range")
+    @classmethod
+    def _check_range_syntax(cls, value: str) -> str:
+        start, end = parse_dhcp_range(value, field="ipv6.dhcpRange", version=6)
+        return f"{start},{end}"
+
+    @model_validator(mode="after")
+    def _check_network_consistency(self) -> "Ipv6NetworkingSpec":
+        network = ipaddress.ip_network(self.subnet, strict=False)
+        boot_server_ip = ipaddress.ip_address(self.boot_server_ip)
+        if boot_server_ip not in network:
+            raise ValueError(
+                f"ipv6.bootServerIp {self.boot_server_ip} is outside subnet {self.subnet}")
+        if boot_server_ip == network.network_address:
+            raise ValueError("ipv6.bootServerIp must not be the subnet network address")
+        start, end = parse_dhcp_range(self.dhcp_range, field="ipv6.dhcpRange", version=6)
+        if start not in network or end not in network:
+            raise ValueError(f"ipv6.dhcpRange {self.dhcp_range} is outside subnet {self.subnet}")
+        for addr in (start, end):
+            if addr == network.network_address:
+                raise ValueError("ipv6.dhcpRange must not include the subnet network address")
+            ensure_ipv6_not_reserved(addr, field="ipv6.dhcpRange", value=str(addr))
+        if start <= boot_server_ip <= end:
+            raise ValueError(
+                "ipv6.bootServerIp must not be inside the DHCP range "
+                f"{self.dhcp_range}: {self.boot_server_ip}")
+        return self
+
+
+class NetworkingSpec(BaseModel):
+    """spec.networking：PXE 部署网络声明（dnsmasq.conf 的唯一权威来源）。
+
+    interface 必填；ipv4/ipv6 至少声明一个，缺失的地址族不生成配置。
+    旧平铺 IPv4 字段（subnet/dhcpRange/gateway/dns）由 extra="forbid" 拒绝。
+    """
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    interface: str = Field(alias="interface", min_length=1, max_length=15)
+    ipv4: Ipv4NetworkingSpec | None = Field(None, alias="ipv4")
+    ipv6: Ipv6NetworkingSpec | None = Field(None, alias="ipv6")
+
+    @field_validator("interface")
+    @classmethod
+    def _check_interface(cls, value: str) -> str:
+        if not value or any(ch.isspace() for ch in value):
+            raise ValueError("interface must be a non-empty name without whitespace")
+        return value
+
+    @field_validator("ipv4", "ipv6", mode="before")
+    @classmethod
+    def _require_mapping_when_present(cls, value, info):
+        if value is None or not isinstance(value, dict):
+            raise ValueError(f"{info.field_name} must be a mapping when present")
+        return value
+
+    @model_validator(mode="after")
+    def _check_family_present(self) -> "NetworkingSpec":
+        if self.ipv4 is None and self.ipv6 is None:
+            raise ValueError("networking must declare at least one of ipv4 or ipv6")
         return self
 
 
@@ -152,7 +242,7 @@ class ServerCertSpec(BaseModel):
     """spec.serverCert：TOFU 引导链自签服务器证书（nginx 443 使用）。"""
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
-    san: str = Field("IP:127.0.0.1,DNS:localhost", alias="san")
+    san: str = Field("", alias="san")
     days: int = Field(3650, alias="days", ge=1, le=36500)
     # 声明变化时是否自动重签：默认关闭——轮换会改变 TOFU 指纹，须显式开启
     rotate_on_change: bool = Field(False, alias="rotateOnChange")
@@ -160,6 +250,8 @@ class ServerCertSpec(BaseModel):
     @field_validator("san")
     @classmethod
     def _check_san(cls, value: str) -> str:
+        if not value.strip():
+            return ""
         parse_san_entries(value)
         return value
 
@@ -349,6 +441,30 @@ class ControlPlaneConfiguration(BaseModel):
     kind: Literal["ControlPlaneConfiguration"] = "ControlPlaneConfiguration"
     metadata: MetadataSpec
     spec: Spec
+
+
+def effective_cert_san(cfg: ControlPlaneConfiguration) -> str:
+    """生效服务器证书 SAN：声明值 + IPv4 默认回退 + IPv6 引导地址并入。
+
+    声明为空且存在 ipv4 时回退为 IP:127.0.0.1,DNS:localhost；存在 ipv6 时
+    追加 IP:<bootServerIp>（去重、保持声明顺序），IPv6-only 不添加 127.0.0.1。
+    """
+    declared = cfg.spec.server_cert.san.strip()
+    networking = cfg.spec.networking
+    boot_ip = None
+    if networking.ipv6 is not None:
+        boot_ip = str(ipaddress.ip_address(networking.ipv6.boot_server_ip))
+    if declared:
+        entries = parse_san_entries(declared)
+        if boot_ip is None or ("IP", boot_ip) in entries:
+            return declared
+        return f"{declared},IP:{boot_ip}"
+    parts: list[str] = []
+    if networking.ipv4 is not None:
+        parts = ["IP:127.0.0.1", "DNS:localhost"]
+    if boot_ip is not None:
+        parts.append(f"IP:{boot_ip}")
+    return ",".join(parts)
 
 
 def load_config_file(path: str | Path) -> ControlPlaneConfiguration:

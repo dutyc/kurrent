@@ -269,10 +269,14 @@ class NvmeofExecutor:
             if adrfam not in ("ipv4", "ipv6"):
                 raise HTTPException(400, f"invalid adrfam for port {pid}")
             traddr = str(p.get("traddr") or ("0.0.0.0" if adrfam == "ipv4" else "::")).strip()
+            if "%" in traddr:
+                raise HTTPException(400, f"invalid traddr for port {pid}")
             try:
                 addr = ipaddress.ip_address(traddr)
             except ValueError:
                 raise HTTPException(400, f"invalid traddr for port {pid}") from None
+            if addr.version == 6 and addr.ipv4_mapped is not None:
+                raise HTTPException(400, f"invalid traddr for port {pid}")
             if (adrfam == "ipv4" and addr.version != 4) or (adrfam == "ipv6" and addr.version != 6):
                 raise HTTPException(400, f"traddr does not match adrfam for port {pid}")
             doc["ports"].append({

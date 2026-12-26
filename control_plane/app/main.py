@@ -44,6 +44,7 @@ from .fleet import routes_workers as workers
 from .fleet import storage_resources as storage_resources_service
 from .pki import boot as boot_pki
 from .pki import keyvault as pki_keyvault
+from .pki import profile as pki_profile
 from .pki import routes as certs
 from .pki import routes_enroll as enroll
 
@@ -163,6 +164,7 @@ try:
     # TLS 协议/组由 spec.crypto 渲染；nginx 只读挂载该目录（启动前等待文件就绪）。
     pki.write_tls_snippets(config.settings.pki_dir)
     pki.write_http_redirect_snippet(config.settings.pki_dir)
+    pki_profile.write_listen_snippets(config.settings.pki_dir)
     for warning in pki.deprecation_warnings():
         log.warning("crypto: %s", warning)
     pki.write_nginx_trust_bundle(config.settings.pki_dir)
@@ -197,9 +199,15 @@ except Exception as exc:
 # 与组件三分根完全分离；失败会让 4443 引导入口与 TPM 准入不可用，不影响 443 管理面。
 try:
     pki_keyvault.validate_master_key()
-    boot_pki.ensure_boot_pki(
+    boot_result = boot_pki.ensure_boot_pki(
         config.settings.pki_dir, config.settings.cert_dir, config.settings.cert_san,
     )
+    if boot_result.get("cert_reissued"):
+        try:
+            nginx_reload.reload_nginx()
+        except Exception as exc:
+            log.exception("boot-pki: reissued leaf but nginx reload failed")
+            runtime_status.record_warning("boot leaf certificate reissued but nginx reload failed", exc)
 except Exception as exc:
     log.exception("boot-pki: failed to ensure Secure Boot PKI")
     audit.alarm("boot_pki_initialization_failed", detail=str(exc), route="startup")

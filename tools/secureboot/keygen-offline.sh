@@ -64,4 +64,4 @@ echo
 echo "Next:"
 echo "  1. start the control plane once and export the boot CA from state/pki/ca/boot/ca.crt"
 echo "  2. build firmware with SB_KEY=$OUT/artifact-signing.key SB_CERT=$OUT/artifact-signing.crt BOOT_CA_CERT=<exported boot CA>"
-echo "  3. export the signed artifact with tools/secureboot/export-usb.sh"
+echo "  3. export the signed artifacts with tools/secureboot/export-usb.sh <usb-root> <artifact-signing.crt> <secureboot-dir> <boot-ca.crt>"

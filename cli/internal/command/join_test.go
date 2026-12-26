@@ -245,6 +245,7 @@ kind: NodeConfiguration
 spec:
   agent:
     backend: nvmet
+    storagerIp: 192.168.1.10
     advertiseUrl: https://192.168.1.10:4840
     diskDir: /mnt/disks
     nqnBase: nqn.2026-07.com.kurrent
@@ -282,6 +283,7 @@ func TestJoinAdoptStateAllowsColocatedControlPlaneState(t *testing.T) {
 		configFile: filepath.Join(storager, "kurrent.yaml"),
 		cpURL:      "https://192.168.1.10",
 		token:      "abc123.def456",
+		storagerIP: "192.168.1.10",
 		adoptState: true,
 	}); err != nil {
 		t.Fatal(err)
@@ -411,6 +413,7 @@ func TestJoinBasic(t *testing.T) {
 		"spec/agent/advertiseUrl": "https://192.168.1.10:4840",
 		"spec/agent/diskDir":      "/mnt/disks",
 		"spec/agent/nqnBase":      "nqn.2026-07.com.kurrent",
+		"spec/agent/storagerIp":   "192.168.1.10",
 		"spec/controlPlane/url":   "https://192.168.1.10",
 	} {
 		parts := strings.Split(path, "/")
@@ -493,7 +496,7 @@ func TestJoinFillsDefaults(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(storager, "kurrent.yaml"), []byte(minimalNodeYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := joinRun(joinOpts{dir: storager, configFile: filepath.Join(storager, "kurrent.yaml"), cpURL: "https://192.168.1.10", token: "t", agentID: fillAgentID}); err != nil {
+	if err := joinRun(joinOpts{dir: storager, configFile: filepath.Join(storager, "kurrent.yaml"), cpURL: "https://192.168.1.10", token: "t", agentID: fillAgentID, storagerIP: "192.168.1.10"}); err != nil {
 		t.Fatal(err)
 	}
 	configFile := filepath.Join(storager, "kurrent.yaml")
@@ -519,7 +522,7 @@ func TestJoinFillsDefaults(t *testing.T) {
 func TestJoinGeneratesConfig(t *testing.T) {
 	// 声明缺失 → 按模板自动生成（无预置文件时用缺省模板；地址来自命令）
 	repo, _, storager, _ := newFakeRepo(t)
-	if err := joinRun(joinOpts{dir: storager, configFile: filepath.Join(storager, "kurrent.yaml"), cpURL: "https://192.168.1.10", token: "t", agentID: genAgentID}); err != nil {
+	if err := joinRun(joinOpts{dir: storager, configFile: filepath.Join(storager, "kurrent.yaml"), cpURL: "https://192.168.1.10", token: "t", agentID: genAgentID, storagerIP: "192.168.1.10"}); err != nil {
 		t.Fatal(err)
 	}
 	configFile := filepath.Join(storager, "kurrent.yaml")
@@ -532,6 +535,7 @@ func TestJoinGeneratesConfig(t *testing.T) {
 		"spec/agent/advertiseUrl": "https://192.168.1.10:4840",
 		"spec/agent/diskDir":      filepath.Join(repo, "storager_img"),
 		"spec/agent/nqnBase":      "nqn.2026-07.com.kurrent",
+		"spec/agent/storagerIp":   "192.168.1.10",
 	} {
 		parts := strings.Split(path, "/")
 		if got := yamlValue(t, configFile, parts...); got != want {
@@ -544,7 +548,7 @@ func TestJoinGeneratesStableID(t *testing.T) {
 	// bootstrap token 绑定身份：--agent-id 写入声明，重跑身份保留（幂等稳定）
 	_, _, storager, _ := newFakeRepo(t)
 	opts := joinOpts{dir: storager, configFile: filepath.Join(storager, "kurrent.yaml"),
-		cpURL: "https://192.168.1.10", token: "t", agentID: stableAgentID}
+		cpURL: "https://192.168.1.10", token: "t", agentID: stableAgentID, storagerIP: "192.168.1.10"}
 	if err := joinRun(opts); err != nil {
 		t.Fatal(err)
 	}
@@ -569,7 +573,7 @@ func TestJoinRequiresAgentIDWithoutState(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(bootstrapDir, "agent.token"), []byte("tok.111\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	err := joinRun(joinOpts{dir: storager, configFile: filepath.Join(storager, "kurrent.yaml"), cpURL: "https://192.168.1.10"})
+	err := joinRun(joinOpts{dir: storager, configFile: filepath.Join(storager, "kurrent.yaml"), cpURL: "https://192.168.1.10", storagerIP: "192.168.1.10"})
 	if err == nil || !strings.Contains(err.Error(), "missing node identity") {
 		t.Fatalf("err = %v, want missing node identity", err)
 	}
@@ -585,7 +589,7 @@ func TestJoinTokenRequiresAgentID(t *testing.T) {
 	// 给了 --token 却无节点身份 → 提前拒绝
 	_, _, storager, _ := newFakeRepo(t)
 	err := joinRun(joinOpts{dir: storager, configFile: filepath.Join(storager, "kurrent.yaml"),
-		cpURL: "https://192.168.1.10", token: "t"})
+		cpURL: "https://192.168.1.10", token: "t", storagerIP: "192.168.1.10"})
 	if err == nil || !strings.Contains(err.Error(), "--agent-id") {
 		t.Fatalf("err = %v, want --agent-id guidance", err)
 	}
@@ -699,7 +703,7 @@ func TestJoinAppliesExternalConfig(t *testing.T) {
 	}
 	// --config 指向其他路径：应用为 storager/kurrent.yaml（容器挂载权威位）；
 	// 命令地址覆盖声明 url（引导输入以命令为准）
-	if err := joinRun(joinOpts{dir: storager, configFile: external, cpURL: "https://cp2", token: "t", agentID: extAgentID}); err != nil {
+	if err := joinRun(joinOpts{dir: storager, configFile: external, cpURL: "https://cp2", token: "t", agentID: extAgentID, storagerIP: "192.168.1.10"}); err != nil {
 		t.Fatal(err)
 	}
 	configFile := filepath.Join(storager, "kurrent.yaml")
@@ -727,7 +731,7 @@ spec:
 `), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := joinRun(joinOpts{dir: storager, configFile: configFile, cpURL: "https://cp", token: "t"}); err != nil {
+	if err := joinRun(joinOpts{dir: storager, configFile: configFile, cpURL: "https://cp", token: "t", storagerIP: "192.168.1.10"}); err != nil {
 		t.Fatal(err)
 	}
 	// 未知字段与手工业务键保留（非 forbid 式合并）
@@ -743,6 +747,9 @@ spec:
 	}
 	if got := yamlValue(t, configFile, "spec", "agent", "advertiseUrl"); got != "https://cp:4840" {
 		t.Errorf("advertiseUrl = %q, want https://cp:4840 (derived default)", got)
+	}
+	if got := yamlValue(t, configFile, "spec", "agent", "storagerIp"); got != "192.168.1.10" {
+		t.Errorf("storagerIp = %q, want 192.168.1.10 (from --storager-ip)", got)
 	}
 }
 
@@ -770,7 +777,7 @@ func TestJoinRejectsInvalidStateID(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			_, _, storager, _ := newFakeRepo(t)
 			writeStateID(t, storager, badID)
-			err := joinRun(joinOpts{dir: storager, configFile: filepath.Join(storager, "kurrent.yaml"), cpURL: "https://192.168.1.10", token: "t"})
+			err := joinRun(joinOpts{dir: storager, configFile: filepath.Join(storager, "kurrent.yaml"), cpURL: "https://192.168.1.10", token: "t", storagerIP: "192.168.1.10"})
 			if err == nil || !strings.Contains(err.Error(), "invalid node identity") {
 				t.Fatalf("err = %v, want invalid node identity", err)
 			}
@@ -883,7 +890,7 @@ func TestJoinCreatesDiskDir(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(storager, "kurrent.yaml"), []byte(minimalNodeYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := joinRun(joinOpts{dir: storager, configFile: filepath.Join(storager, "kurrent.yaml"), cpURL: "https://192.168.1.10", token: "t", agentID: diskAgentID}); err != nil {
+	if err := joinRun(joinOpts{dir: storager, configFile: filepath.Join(storager, "kurrent.yaml"), cpURL: "https://192.168.1.10", token: "t", agentID: diskAgentID, storagerIP: "192.168.1.10"}); err != nil {
 		t.Fatal(err)
 	}
 	if fi, err := os.Stat(filepath.Join(repo, "storager_img")); err != nil || !fi.IsDir() {
@@ -1011,6 +1018,7 @@ func TestJoinRejectsInvalidDeclarationBeforeWrite(t *testing.T) {
 		cpURL:      "https://192.168.1.10",
 		token:      "tok",
 		agentID:    fillAgentID,
+		storagerIP: "192.168.1.10",
 	})
 	if err == nil || !strings.Contains(err.Error(), "declaration validation failed (not written)") {
 		t.Fatalf("err = %v, want a pre-write validation failure", err)
@@ -1033,6 +1041,7 @@ func TestJoinIPv6CPURLAndAdvertise(t *testing.T) {
 	if err := joinRun(joinOpts{
 		dir: storager, configFile: filepath.Join(storager, "kurrent.yaml"),
 		cpURL: "https://[2001:db8::1]:8443/api/cp", token: "tok.123", agentID: "112233aabbcc",
+		storagerIP: "fd00:80::10",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -1043,12 +1052,15 @@ func TestJoinIPv6CPURLAndAdvertise(t *testing.T) {
 	if got := yamlValue(t, configFile, "spec", "agent", "advertiseUrl"); got != "https://[2001:db8::1]:4840" {
 		t.Errorf("advertiseUrl = %q", got)
 	}
+	if got := yamlValue(t, configFile, "spec", "agent", "storagerIp"); got != "fd00:80::10" {
+		t.Errorf("storagerIp = %q", got)
+	}
 }
 
 // TestNewNodeDeclarationQuotesPaths：生成模板经 yaml.Marshal，路径里的 #/: 不破坏结构。
 func TestNewNodeDeclarationQuotesPaths(t *testing.T) {
 	diskDir := "/tmp/a # b: c"
-	data, err := newNodeDeclaration("https://cp.example.com/proxy", diskDir)
+	data, err := newNodeDeclaration("https://cp.example.com/proxy", diskDir, "192.168.1.10")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1059,7 +1071,142 @@ func TestNewNodeDeclarationQuotesPaths(t *testing.T) {
 	if got := nodeValue(&root, "spec", "agent", "diskDir"); got != diskDir {
 		t.Fatalf("diskDir = %q, want %q", got, diskDir)
 	}
+	if got := nodeValue(&root, "spec", "agent", "storagerIp"); got != "192.168.1.10" {
+		t.Fatalf("storagerIp = %q, want 192.168.1.10", got)
+	}
 	if got := nodeValue(&root, "metadata"); got != "" {
 		t.Fatalf("generated declaration must not carry metadata, got %q", got)
+	}
+}
+
+func TestJoinRequiresStoragerIPForNvmet(t *testing.T) {
+	_, _, storager, _ := newFakeRepo(t)
+	configFile := filepath.Join(storager, "kurrent.yaml")
+	err := joinRun(joinOpts{
+		dir: storager, configFile: configFile,
+		cpURL: "https://192.168.1.10", token: "tok", agentID: nodeAgentID,
+	})
+	if err == nil || !strings.Contains(err.Error(), "--storager-ip") {
+		t.Fatalf("err = %v, want --storager-ip guidance for a new nvmet declaration", err)
+	}
+	withoutIP := strings.Replace(nodeYAML, "    storagerIp: 192.168.1.10\n", "", 1)
+	if err := os.WriteFile(configFile, []byte(withoutIP), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeStateID(t, storager, nodeAgentID)
+	err = joinRun(joinOpts{
+		dir: storager, configFile: configFile,
+		cpURL: "https://192.168.1.10", token: "tok",
+	})
+	if err == nil || !strings.Contains(err.Error(), "missing spec.agent.storagerIp") {
+		t.Fatalf("err = %v, want missing spec.agent.storagerIp", err)
+	}
+}
+
+func TestJoinIscsiBackendAllowsMissingStoragerIP(t *testing.T) {
+	_, _, storager, _ := newFakeRepo(t)
+	configFile := filepath.Join(storager, "kurrent.yaml")
+	cfg := strings.Replace(nodeYAML, "backend: nvmet", "backend: stgt", 1)
+	cfg = strings.Replace(cfg, "    storagerIp: 192.168.1.10\n", "", 1)
+	if err := os.WriteFile(configFile, []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeStateID(t, storager, nodeAgentID)
+	if err := joinRun(joinOpts{
+		dir: storager, configFile: configFile,
+		cpURL: "https://192.168.1.10", token: "tok",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := yamlValue(t, configFile, "spec", "agent", "storagerIp"); got != "" {
+		t.Errorf("storagerIp = %q, want empty for stgt", got)
+	}
+}
+
+func TestJoinRejectsInvalidStoragerIP(t *testing.T) {
+	for _, bad := range []string{"fe80::1%eth0", "::ffff:192.168.1.10", "host", "::", "::1", "fe80::1", "ff02::1"} {
+		_, _, storager, _ := newFakeRepo(t)
+		writeStateID(t, storager, nodeAgentID)
+		if err := os.WriteFile(filepath.Join(storager, "kurrent.yaml"), []byte(nodeYAML), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		err := joinRun(joinOpts{
+			dir: storager, configFile: filepath.Join(storager, "kurrent.yaml"),
+			cpURL: "https://192.168.1.10", token: "tok", storagerIP: bad,
+		})
+		if err == nil {
+			t.Fatalf("storagerIP %q must be rejected", bad)
+		}
+	}
+}
+
+func TestJoinStoragerIPFlagOverridesDeclaration(t *testing.T) {
+	_, _, storager, _ := newFakeRepo(t)
+	configFile := filepath.Join(storager, "kurrent.yaml")
+	if err := os.WriteFile(configFile, []byte(nodeYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeStateID(t, storager, nodeAgentID)
+	if err := joinRun(joinOpts{
+		dir: storager, configFile: configFile, cpURL: "https://192.168.1.10",
+		token: "tok", storagerIP: "fd00:80::10",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := yamlValue(t, configFile, "spec", "agent", "storagerIp"); got != "fd00:80::10" {
+		t.Errorf("storagerIp = %q, want fd00:80::10", got)
+	}
+}
+
+func TestJoinIPv6ControlPlanePreservesBrackets(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		cpURL      string
+		wantURL    string
+		wantAdvert string
+	}{
+		{
+			name:       "default port derived from IPv6 host",
+			cpURL:      "https://[fd00:80::2]",
+			wantURL:    "https://[fd00:80::2]",
+			wantAdvert: "https://[fd00:80::2]:4840",
+		},
+		{
+			name:       "custom management port kept on controlPlane.url",
+			cpURL:      "https://[fd00:80::2]:8443",
+			wantURL:    "https://[fd00:80::2]:8443",
+			wantAdvert: "https://[fd00:80::2]:4840",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, storager, _ := newFakeRepo(t)
+			if err := joinRun(joinOpts{
+				dir: storager, configFile: filepath.Join(storager, "kurrent.yaml"),
+				cpURL: tc.cpURL, token: "tok", agentID: nodeAgentID, storagerIP: "fd00:80::10",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			configFile := filepath.Join(storager, "kurrent.yaml")
+			for path, want := range map[string]string{
+				"spec/controlPlane/url":   tc.wantURL,
+				"spec/agent/advertiseUrl": tc.wantAdvert,
+				"spec/agent/storagerIp":   "fd00:80::10",
+			} {
+				if got := yamlValue(t, configFile, strings.Split(path, "/")...); got != want {
+					t.Errorf("%s = %q, want %q", path, got, want)
+				}
+			}
+		})
+	}
+}
+
+func TestJoinRejectsUnbracketedIPv6ControlPlaneURL(t *testing.T) {
+	_, _, storager, _ := newFakeRepo(t)
+	err := joinRun(joinOpts{
+		dir: storager, configFile: filepath.Join(storager, "kurrent.yaml"),
+		cpURL: "https://fd00:80::2", token: "tok", agentID: nodeAgentID, storagerIP: "fd00:80::10",
+	})
+	if err == nil || !strings.Contains(err.Error(), "bracket") {
+		t.Fatalf("err = %v, want bracket guidance for unbracketed IPv6 cp-url", err)
 	}
 }

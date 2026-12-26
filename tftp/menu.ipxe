@@ -56,23 +56,27 @@ goto start
 
 :boot-os
 echo Booting ${os-label} via NVMe-oF for ${initiator-iqn}
-set netX/gateway ${storager-ip}
-# C3 拼接：root-path = nvme://<storager-ip>:<port>/<disk-nqn>
+# /boot-vars supplies the data-plane family and URI host; menu falls back to IPv4 defaults when absent.
+isset ${data-plane-adrfam} || set data-plane-adrfam ipv4
+isset ${storager-uri-host} || set storager-uri-host ${storager-ip}
+# IPv4 uses the storage target as gateway; IPv6 uses the route supplied by RA/DHCPv6.
+iseq ${data-plane-adrfam} ipv6 || set netX/gateway ${storager-ip}
+# C3 拼接：root-path = nvme://<storager-uri-host>:<port>/<disk-nqn>
 # 盘 NQN 由控制面按盘记录原样下发（disk-nqn），固件不再用 hostname/os/os-tag 重拼后缀；
-# 主机名是否及时（DHCP option 12）与数据面路径无关。
-# 端口：控制面下发 nbft-tls-port。默认全链路加密——数据面只有 TLS 1.3 一个端口
+# 主机名是否及时（DHCP option 12）或 IPv6-only 下为空，均与数据面路径无关。
+# 端口：控制面下发 nvmeof-tls-port。默认全链路加密——数据面只有 TLS 1.3 一个端口
 # （4420 明文口已撤除），固件段与内核段共用它，故不存在明文回落分支。
 # 查询串按需拼接：?secret=（DHHC-1 认证）、&tls_psk=&tls_trsvcid=（固件段握手 + 内核段交接）。
-# 缺 nbft-tls-port / nbft-tls-psk / disk-nqn 即说明目标端未就绪，这里拒绝引导，不构造明文 URI。
+# 缺 nvmeof-tls-port / nvmeof-tls-psk / disk-nqn 即说明目标端未就绪，这里拒绝引导，不构造明文 URI。
 # nvme-sep 记录下一个分隔符（首参 '?'，其后 '&'）。
 # 注意：iPXE 脚本对返回失败的行会终止本脚本，故条件行一律以 || 收尾（|| 在此不构成 if/else）。
-isset ${nbft-tls-port} || goto failed
-isset ${nbft-tls-psk} || goto failed
+isset ${nvmeof-tls-port} || goto failed
+isset ${nvmeof-tls-psk} || goto failed
 isset ${disk-nqn} || goto failed
 set nvme-sep ?
-set root-path nvme://${storager-ip}:${nbft-tls-port}/${disk-nqn}
-isset ${nbft-secret} && set root-path ${root-path}?secret=${nbft-secret} && set nvme-sep & ||
-set root-path ${root-path}${nvme-sep}tls_psk=${nbft-tls-psk}&tls_trsvcid=${nbft-tls-port}
+set root-path nvme://${storager-uri-host}:${nvmeof-tls-port}/${disk-nqn}
+isset ${nvmeof-secret} && set root-path ${root-path}?secret=${nvmeof-secret} && set nvme-sep & ||
+set root-path ${root-path}${nvme-sep}tls_psk=${nvmeof-tls-psk}&tls_trsvcid=${nvmeof-tls-port}
 set keep-san 1
 sanboot ${root-path} || goto failed
 goto start

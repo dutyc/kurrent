@@ -49,6 +49,8 @@ def test_boot_pki_is_idempotent_and_issues_leaf_from_ca(tmp_path):
     second = boot_pki.ensure_boot_pki(pki, certs, "IP:10.0.0.10,DNS:boot.example")
     assert second["ca_created"] is False
     assert second["cert_created"] is False
+    assert first["cert_reissued"] is False
+    assert second["cert_reissued"] is False
     assert second["ca_sha256"] == first["ca_sha256"]
     assert second["cert_sha256"] == first["cert_sha256"]
 
@@ -146,8 +148,31 @@ def test_boot_pki_reissues_leaf_when_ca_is_replaced(tmp_path):
     second = boot_pki.ensure_boot_pki(pki, certs, "IP:127.0.0.1")
     assert second["ca_created"] is True
     assert second["cert_created"] is True
+    assert second["cert_reissued"] is True
     assert second["ca_sha256"] != first["ca_sha256"]
     assert _load(second["cert_path"]).issuer == _load(second["ca_path"]).subject
+
+
+def test_boot_pki_reissues_leaf_when_san_changes(tmp_path):
+    pki, certs = tmp_path / "pki", tmp_path / "certs"
+    first = boot_pki.ensure_boot_pki(pki, certs, "IP:10.0.0.10,DNS:boot.example")
+    second = boot_pki.ensure_boot_pki(pki, certs, "IP:10.0.0.10,DNS:boot.example,IP:fd00:80::2")
+    assert second["cert_created"] is True
+    assert second["cert_reissued"] is True
+    assert second["cert_sha256"] != first["cert_sha256"]
+    assert second["ca_sha256"] == first["ca_sha256"]
+    leaf = _load(second["cert_path"])
+    san = leaf.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+    assert x509.IPAddress(ipaddress.ip_address("fd00:80::2")) in list(san)
+
+
+def test_boot_pki_keeps_leaf_when_san_order_changes(tmp_path):
+    pki, certs = tmp_path / "pki", tmp_path / "certs"
+    first = boot_pki.ensure_boot_pki(pki, certs, "IP:10.0.0.10,DNS:boot.example")
+    second = boot_pki.ensure_boot_pki(pki, certs, "DNS:boot.example,IP:10.0.0.10")
+    assert second["cert_created"] is False
+    assert second["cert_reissued"] is False
+    assert second["cert_sha256"] == first["cert_sha256"]
 
 
 def test_boot_pki_does_not_touch_component_pki(tmp_path):

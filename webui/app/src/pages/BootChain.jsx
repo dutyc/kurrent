@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { evidenceParts } from '../api/bootStatus'
+import { evidenceParts, secureBootCauseKeys } from '../api/bootStatus'
 import { useI18n } from '../i18n'
 import ErrorBanner from '../components/ErrorBanner'
 import Button from '../components/Button'
@@ -164,7 +164,7 @@ function Detail({ check, t, locale }) {
     const nodes = detail.notReady
       .map((worker) => {
         const label = t(`assets.readiness.${worker.readiness}`)
-        return `${worker.id}（${label}）`
+        return t('assets.evidence.workerItem', { id: worker.id, label })
       })
       .join(join)
     rows.push(t(detail.ready === 0 ? 'assets.cause.workersNone' : 'assets.cause.workersPartial', {
@@ -174,10 +174,7 @@ function Detail({ check, t, locale }) {
   }
 
   if (check.id === 'secureBoot') {
-    if (!detail.manifestMatches) rows.push(t('assets.cause.secureBootManifest'))
-    if (!detail.portMatches) rows.push(t('assets.cause.secureBootPort'))
-    if (!detail.caPresent) rows.push(t('assets.cause.secureBootCa'))
-    else if (!detail.caMatches) rows.push(t('assets.cause.secureBootCaMismatch'))
+    secureBootCauseKeys(detail).forEach((key) => rows.push(t(key)))
     fix = 'assets.fix.secureBoot'
   }
 

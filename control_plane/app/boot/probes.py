@@ -6,12 +6,12 @@ import concurrent.futures
 import http.client
 import ssl
 from pathlib import Path
-from urllib.parse import urlparse
 
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 
 from ..core.config import settings
+from ..core.netaddr import parse_http_url
 
 
 def _safe_probe_paths(paths) -> list[str]:
@@ -26,14 +26,22 @@ def _safe_probe_paths(paths) -> list[str]:
     return out
 
 
-def _pinned_certificate(cert_dir: str | Path | None = None) -> bytes | None:
+def _pinned_certificate(cert_dir: str | Path | None = None) -> tuple[bytes | None, str | None]:
     directory = Path(cert_dir) if cert_dir is not None else Path(settings.cert_dir)
     cert_path = directory / "server.crt"
+    if not cert_path.is_file():
+        return None, "pin_certificate_missing"
     try:
-        cert = x509.load_pem_x509_certificate(cert_path.read_bytes())
-    except (OSError, ValueError):
-        return None
-    return cert.public_bytes(serialization.Encoding.DER)
+        raw = cert_path.read_bytes()
+    except FileNotFoundError:
+        return None, "pin_certificate_missing"
+    except OSError:
+        return None, "pin_certificate_invalid"
+    try:
+        cert = x509.load_pem_x509_certificate(raw)
+    except ValueError:
+        return None, "pin_certificate_invalid"
+    return cert.public_bytes(serialization.Encoding.DER), None
 
 
 def _pinned_context() -> ssl.SSLContext:
@@ -46,18 +54,23 @@ def _pinned_context() -> ssl.SSLContext:
 
 
 def _head_once(base_url: str, path: str, server_cert_dir: Path, timeout: float) -> tuple[bool | None, str | None]:
-    expected_der = _pinned_certificate(server_cert_dir)
+    expected_der, cert_error = _pinned_certificate(server_cert_dir)
     if expected_der is None:
-        return None, "pin_certificate_missing"
+        return None, cert_error or "pin_certificate_invalid"
     try:
         context = _pinned_context()
     except (OSError, ssl.SSLError):
         return None, "pin_certificate_invalid"
-    parsed = urlparse(base_url)
-    host = parsed.hostname
-    port = parsed.port or (443 if parsed.scheme == "https" else 80)
-    if not host:
+    try:
+        parsed = parse_http_url(base_url, field="boot probe base")
+    except ValueError:
         return None, "probe_target_invalid"
+    host = parsed.host
+    default_port = 443 if parsed.scheme == "https" else 80
+    port = parsed.port or default_port
+    host_header = parsed.uri_host()
+    if port != default_port:
+        host_header = f"{host_header}:{port}"
     conn = None
     try:
         if parsed.scheme == "https":
@@ -69,7 +82,7 @@ def _head_once(base_url: str, path: str, server_cert_dir: Path, timeout: float) 
         else:
             conn = http.client.HTTPConnection(host, port, timeout=timeout)
             conn.connect()
-        conn.request("HEAD", path, headers={"Host": parsed.netloc})
+        conn.request("HEAD", path, headers={"Host": host_header})
         response = conn.getresponse()
         ok = 200 <= response.status < 300
         response.read()

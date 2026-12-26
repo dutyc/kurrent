@@ -21,6 +21,7 @@ from collections import deque
 
 WINDOW_SECONDS = 60.0
 DEFAULT_LIMITS = {"report": 120, "challenge": 120, "rotate": 10, "boot_vars": 240,
+                  "boot_ipxe": 240,
                   "boot_phase": 240, "enroll_report": 60,
                   "enroll": 30, "enroll_alarm": 1,
                   "audit_deny": 60, "audit_deny_alarm": 1,

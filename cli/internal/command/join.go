@@ -2,7 +2,7 @@
 // 命令携带控制面地址——签发命令输出即带地址，节点粘贴执行即获得地址，
 // 无需预编辑任何文件：kurrent join <cp-url> [--token T] [--agent-id ID]。
 // 节点声明 storager/kurrent.yaml 缺失时按模板自动生成（url=命令地址、backend nvmet、
-// advertiseUrl 推导、diskDir/nqnBase 默认），已存在则读入并把地址同步进声明
+// storagerIp=--storager-ip、advertiseUrl 推导、diskDir/nqnBase 默认），已存在则读入并把地址同步进声明
 // （非 forbid 式合并，未知字段与手工编辑保留；yml 即 kurrent.yaml，后续可编辑）。
 // 节点身份不进声明：--agent-id（`kurrent token create` 打印）或既有节点状态
 // agent.id 提供，join 只校验并原子落盘，绝不生成。节点状态、引导凭据与组件 PKI
@@ -40,6 +40,7 @@ var joinSpec = cmdSpec{
 		{name: "dir", kind: flagString},
 		{name: "state-dir", kind: flagString},
 		{name: "cp-ca", kind: flagString},
+		{name: "storager-ip", kind: flagString},
 		{name: "adopt-state", kind: flagBool},
 	},
 	minPos: 1, maxPos: 1, posNames: []string{"cp-url"},
@@ -54,7 +55,7 @@ func cmdJoin(args []string) {
 	if err != nil {
 		cli.UsageError(joinUsage, err)
 	}
-	for _, flag := range []string{"agent-id", "config", "token", "dir", "state-dir", "cp-ca"} {
+	for _, flag := range []string{"agent-id", "config", "token", "dir", "state-dir", "cp-ca", "storager-ip"} {
 		if p.has(flag) && strings.TrimSpace(p.opt(flag, "")) == "" {
 			cli.UsageError(joinUsage, fmt.Errorf("--%s must not be empty", flag))
 		}
@@ -62,6 +63,10 @@ func cmdJoin(args []string) {
 	agentID := strings.TrimSpace(p.opt("agent-id", ""))
 	if agentID != "" && !validate.ValidAgentID(agentID) {
 		cli.UsageError(joinUsage, fmt.Errorf("--agent-id must be 12 lowercase hex characters (printed by `kurrent token create`): %q", agentID))
+	}
+	storagerIP, err := validate.ValidateIP("--storager-ip", p.opt("storager-ip", ""))
+	if err != nil {
+		cli.UsageError(joinUsage, err)
 	}
 	dir, err := resolveStoragerDir(p.opt("dir", ""), p.opt("state-dir", ""))
 	if err != nil {
@@ -77,7 +82,7 @@ func cmdJoin(args []string) {
 		dir: dir, configFile: configFile, cpURL: cpURL,
 		token: p.opt("token", ""), agentID: agentID,
 		stateDir: p.opt("state-dir", ""), cpCA: p.opt("cp-ca", ""),
-		adoptState: p.bool("adopt-state"),
+		storagerIP: storagerIP, adoptState: p.bool("adopt-state"),
 	}); err != nil {
 		cli.Fatal("%v", err)
 	}
@@ -91,6 +96,7 @@ type joinOpts struct {
 	agentID    string // 节点身份（首跑必填；重跑可省略，从状态文件读取并校验一致）
 	stateDir   string // 状态根（缺省：KURRENT_STATE_DIR ＞ /var/lib/kurrent；非 root 必须显式给出）
 	cpCA       string // 控制面信任锚（缺省：同机控制面 state/certs/server.crt → 已有节点副本）
+	storagerIP string // 数据面地址（写入 spec.agent.storagerIp；nvmet 后端必填）
 	adoptState bool   // 迁移仓库内旧节点状态
 }
 
@@ -204,6 +210,10 @@ func joinRun(o joinOpts) error {
 	}
 	repoRoot := q.RepoRoot
 
+	storagerIP, err := validate.ValidateIP("--storager-ip", o.storagerIP)
+	if err != nil {
+		return err
+	}
 	// 节点声明：kurrent.yaml 缺失时按模板自动生成（无预置文件时用缺省模板：
 	// 生成后即权威声明，可后续手工编辑；--config 指向其他路径 = 应用为节点配置）
 	data, err := os.ReadFile(o.configFile)
@@ -212,7 +222,10 @@ func joinRun(o joinOpts) error {
 		if !os.IsNotExist(err) {
 			return fmt.Errorf("read %s: %w", o.configFile, err)
 		}
-		declaration, err := newNodeDeclaration(cpURL, filepath.Join(repoRoot, "storager_img"))
+		if storagerIP == "" {
+			return fmt.Errorf("missing data-plane address: pass --storager-ip <ip> (required to generate the default nvmet declaration)")
+		}
+		declaration, err := newNodeDeclaration(cpURL, filepath.Join(repoRoot, "storager_img"), storagerIP)
 		if err != nil {
 			return fmt.Errorf("generate config template: %w", err)
 		}
@@ -272,6 +285,17 @@ func joinRun(o joinOpts) error {
 	case "nvmet", "stgt", "lio":
 	default:
 		return fmt.Errorf("%s: invalid spec.agent.backend: %s (nvmet|stgt|lio)", o.configFile, backend)
+	}
+	declaredStoragerIP := strings.TrimSpace(nodeValue(&root, "spec", "agent", "storagerIp"))
+	if storagerIP != "" {
+		setPath(&root, storagerIP, "spec", "agent", "storagerIp")
+	} else if declaredStoragerIP != "" {
+		storagerIP, err = validate.ValidateIP("spec.agent.storagerIp", declaredStoragerIP)
+		if err != nil {
+			return fmt.Errorf("%s: %w", o.configFile, err)
+		}
+	} else if backend == "nvmet" {
+		return fmt.Errorf("%s: missing spec.agent.storagerIp: pass --storager-ip <ip> or set spec.agent.storagerIp (required for backend nvmet)", o.configFile)
 	}
 	var composeDir string
 	switch backend {
@@ -540,15 +564,16 @@ func stopLegacyStorage(q deploy.DeployQuery, storagerDir string) {
 // 分层职责：容器内路径/监听属 compose 职责；token 在独立凭据文件；
 // 节点身份在 state/agent.id；diskDir = 宿主存储路径（默认仓库 storager_img，与 compose 一致）。
 // 用 yaml.Marshal 而非字符串拼接：路径里的 #、:、引号不会破坏文档结构。
-func newNodeDeclaration(cpURL, diskDir string) ([]byte, error) {
+func newNodeDeclaration(cpURL, diskDir, storagerIP string) ([]byte, error) {
 	decl := map[string]any{
 		"apiVersion": "kurrent.io/v1",
 		"kind":       "NodeConfiguration",
 		"spec": map[string]any{
 			"agent": map[string]any{
-				"backend": "nvmet",
-				"diskDir": diskDir,
-				"nqnBase": "nqn.2026-07.com.kurrent",
+				"backend":    "nvmet",
+				"storagerIp": storagerIP,
+				"diskDir":    diskDir,
+				"nqnBase":    "nqn.2026-07.com.kurrent",
 			},
 			"controlPlane": map[string]any{"url": cpURL},
 		},

@@ -21,10 +21,30 @@ export function formatTsas(value) {
   return match ? `TLS ${match[1]}` : String(value)
 }
 
+export function formatAdrfam(value) {
+  const raw = String(value || '').trim().toLowerCase()
+  if (raw === 'ipv6') return 'IPv6'
+  if (raw === 'ipv4') return 'IPv4'
+  return String(value || '')
+}
+
 export function relativeLabel(age, t, locale) {
   if (!age) return null
   if (age.value === 0) return t('assets.evidence.justNow')
   return new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }).format(-age.value, age.unit)
+}
+
+export function secureBootCauseKeys(detail) {
+  const value = detail || {}
+  const keys = []
+  if (!value.manifestMatches) keys.push('assets.cause.secureBootManifest')
+  if (!value.signerPresent) keys.push('assets.cause.secureBootSigner')
+  if (!value.noshellMatches) keys.push('assets.cause.secureBootNoshell')
+  if (!value.portMatches) keys.push('assets.cause.secureBootPort')
+  if (!value.controllerMatches) keys.push('assets.cause.secureBootController')
+  if (!value.caPresent) keys.push('assets.cause.secureBootCa')
+  else if (!value.caMatches) keys.push('assets.cause.secureBootCaMismatch')
+  return keys
 }
 
 export function evidenceParts(check, t, locale, now = Date.now()) {
@@ -80,6 +100,7 @@ export function evidenceParts(check, t, locale, now = Date.now()) {
         break
       }
       push(t('assets.evidence.agentsReady', { ready: detail.ready, total: detail.total }))
+      if (detail.port?.adrfam) push(formatAdrfam(detail.port.adrfam))
       if (detail.port?.tsas) push(formatTsas(detail.port.tsas))
       if (detail.port?.trsvcid) push(detail.port.trsvcid, true)
       break

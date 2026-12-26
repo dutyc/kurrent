@@ -24,13 +24,14 @@ metadata:
 spec:
   networking:
     interface: enp3s0
-    subnet: 192.168.80.0/24
-    dhcpRange: 192.168.80.50,192.168.80.100
-    gateway: 192.168.80.2
-    dns: 223.5.5.5
+    ipv4:
+      subnet: 192.168.80.0/24
+      dhcpRange: 192.168.80.50,192.168.80.100
+      gateway: 192.168.80.2
+      dns: 223.5.5.5
 ```
 
-除 `spec.networking` 与 `metadata.name` 外，其余块都有默认值。密钥与 token 不进入 YAML。
+`spec.networking` 按地址族分块，`ipv4` 与 `ipv6` 至少声明一个：只声明一块时只为该地址族生成 DHCP、引导与监听配置，同时声明时为双栈。除 `spec.networking` 与 `metadata.name` 外，其余块都有默认值。密钥与 token 不进入 YAML。
 
 ## 分工
 
@@ -38,7 +39,7 @@ spec:
 | --- | --- | --- |
 | 声明 | 业务策略、网络、路径、命名域等人能选择的参数 | `kurrent.yaml` |
 | 节点状态 | 机器身份（agent_id） | `<state>/storager/state/agent.id` |
-| 编排 | 容器名、镜像、挂载目标、端口映射、内部地址 | `docker-compose.yml` |
+| 编排 | 容器名、镜像、挂载目标、宿主网络与端口 | `docker-compose.yml` |
 | 运行时状态 | 部署注册窗口、会话、设备、Worker、盘、凭据、审计、CA 密文 | `<state>/control-plane/state/` |
 | 一次性凭据 | bootstrap token、派生 token | `<state>/storager/bootstrap/` |
 | 首次部署交接 | 管理凭据交换（`request` → `ready` → `consumed`） | `<state>/control-plane/bootstrap/` |

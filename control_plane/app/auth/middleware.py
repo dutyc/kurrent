@@ -21,7 +21,7 @@ from ..core.utils import client_source
 
 log = logging.getLogger("control-plane")
 
-PUBLIC_PATHS = {"/healthz", "/boot/phase", "/boot-vars", "/devices/report",
+PUBLIC_PATHS = {"/healthz", "/boot/phase", "/boot/ipxe", "/boot-vars", "/devices/report",
                 "/devices/enroll-report", "/devices/challenge"}
 COMPONENT_CLASSES = {"component", "control"}
 

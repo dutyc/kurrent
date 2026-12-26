@@ -14,11 +14,13 @@ from cryptography import x509
 
 SOCKET_PATH = "/run/kurrent/nvmet/nvmet-host.sock"
 PKI_DIR = "/etc/kurrent/pki"
+# UDS 上 serving 证书的身份（nodes CA 签发的 SAN）
+SERVER_NAME = "kurrent-nvmet-host"
 
 
 class UnixHTTPSConnection(http.client.HTTPConnection):
     def __init__(self, socket_path: str, context: ssl.SSLContext, timeout: float):
-        super().__init__("127.0.0.1", timeout=timeout)
+        super().__init__(SERVER_NAME, timeout=timeout)
         self._socket_path = socket_path
         self._context = context
 
@@ -27,7 +29,7 @@ class UnixHTTPSConnection(http.client.HTTPConnection):
         sock.settimeout(self.timeout)
         try:
             sock.connect(self._socket_path)
-            self.sock = self._context.wrap_socket(sock, server_hostname="127.0.0.1")
+            self.sock = self._context.wrap_socket(sock, server_hostname=SERVER_NAME)
         except BaseException:
             sock.close()
             raise

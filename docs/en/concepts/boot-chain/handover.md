@@ -14,7 +14,7 @@ The TLS PSK and data-plane port travel with the `sanboot` URI; NBFT carries netw
 
 ## initramfs Reconnect
 
-The initramfs `nbft-connect` consumes **NBFT** (network and subsystem discovery) and **NBCT** (credentials and host NQN relay), reconnects on the same port with `--tls`, and mounts the root filesystem.
+The initramfs `nvmeof-connect` consumes **NBFT** (network and subsystem discovery) and **NBCT** (credentials and host NQN relay), reconnects on the same port with `--tls`, and mounts the root filesystem.
 
 No machine identity is written into the disk: identity, credentials and connection data all come from this boot's projection.
 

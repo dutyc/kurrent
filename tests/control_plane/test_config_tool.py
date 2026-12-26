@@ -14,10 +14,11 @@ metadata:
 spec:
   networking:
     interface: enp3s0
-    subnet: 192.168.80.0/24
-    dhcpRange: 192.168.80.50,192.168.80.100
-    gateway: 192.168.80.2
-    dns: 223.5.5.5
+    ipv4:
+      subnet: 192.168.80.0/24
+      dhcpRange: 192.168.80.50,192.168.80.100
+      gateway: 192.168.80.2
+      dns: 223.5.5.5
 """
 
 
@@ -70,6 +71,32 @@ def test_config_status_reports_effective_declaration(client, auth_headers):
     assert body["derived"]["crypto"]["deprecationWarnings"] == []
     assert body["startup"]["errors"] == []
     assert "PRIVATE KEY" not in res.text
+
+
+def test_config_status_matches_dnsmasq_conf_with_ipv6(client, auth_headers, monkeypatch):
+    from control_plane.app.boot.conf import render_dnsmasq_conf
+    from control_plane.app.core.config import settings
+    from control_plane.app.core.config_schema import Ipv6NetworkingSpec
+
+    net = config.CONFIG.spec.networking
+    monkeypatch.setattr(net, "ipv6", Ipv6NetworkingSpec.model_validate({
+        "subnet": "fd00:80::/64",
+        "dhcpRange": "fd00:80::100,fd00:80::200",
+        "dns": "fd00:80::1",
+        "bootServerIp": "fd00:80::2",
+    }))
+    settings.dnsmasq_conf.write_text(render_dnsmasq_conf(
+        net.interface, ipv4=net.ipv4, ipv6=net.ipv6), encoding="utf-8")
+    res = client.get("/config", headers=auth_headers)
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["derived"]["dnsmasqConf"]["matchesDeclaration"] is True
+    assert body["spec"]["networking"]["ipv6"] == {
+        "subnet": "fd00:80::/64",
+        "dhcpRange": "fd00:80::100,fd00:80::200",
+        "dns": "fd00:80::1",
+        "bootServerIp": "fd00:80::2",
+    }
 
 
 def test_config_status_surfaces_certificate_drift(client, auth_headers, monkeypatch):

@@ -11,6 +11,8 @@ import (
 	"io"
 	"io/fs"
 	"kurrent/cli/internal/deploy"
+	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +21,9 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"unicode"
+
+	"gopkg.in/yaml.v3"
 )
 
 type CheckStatus string
@@ -64,7 +69,10 @@ const (
 // 测试按需替换路径、命令输出或权限判定。
 type HostEnv struct {
 	ProcMounts        string
+	ProcSysRoot       string
 	SysModuleRoot     string
+	ConfigFile        string
+	NodeConfigFile    string
 	ControlStateDir   string
 	StateRoot         string
 	MasterKeyFile     string
@@ -89,6 +97,27 @@ func (e HostEnv) mountsPath() string {
 	return "/proc/mounts"
 }
 
+func (e HostEnv) procSysRoot() string {
+	if e.ProcSysRoot != "" {
+		return e.ProcSysRoot
+	}
+	return "/proc/sys"
+}
+
+func (e HostEnv) configFile(root string) string {
+	if e.ConfigFile != "" {
+		return e.ConfigFile
+	}
+	return filepath.Join(root, "control_plane", "kurrent.yaml")
+}
+
+func (e HostEnv) nodeConfigFile(root string) string {
+	if e.NodeConfigFile != "" {
+		return e.NodeConfigFile
+	}
+	return filepath.Join(root, "storager", "kurrent.yaml")
+}
+
 func (e HostEnv) moduleRoot() string {
 	if e.SysModuleRoot != "" {
 		return e.SysModuleRoot
@@ -101,6 +130,15 @@ func (e HostEnv) stateDir(root string) string {
 		return e.ControlStateDir
 	}
 	return filepath.Join(root, "control_plane", "state")
+}
+
+func (e HostEnv) dnsmasqConfigFile(root string) string {
+	stateDir := e.stateDir(root)
+	legacy := deploy.LegacyControlPlanePaths(root)
+	if filepath.Clean(stateDir) == filepath.Clean(legacy.State) {
+		return filepath.Join(legacy.Dnsmasq, "dnsmasq.conf")
+	}
+	return filepath.Join(filepath.Dir(stateDir), "dnsmasq", "dnsmasq.conf")
 }
 
 func (e HostEnv) out(name string, args ...string) (string, error) {
@@ -197,6 +235,15 @@ func InferHostRole(env HostEnv) (HostRole, error) {
 }
 
 func RunHostChecks(env HostEnv, root string, role HostRole) HostReport {
+	var controlDeclared *declaredNetworking
+	if role == RoleControl || role == RoleAll {
+		controlDeclared = readDeclaredNetworking(env, root)
+	}
+	var nodeDeclared *nodeDeclaredNetworking
+	if role == RoleStorage || role == RoleAll {
+		nodeDeclared = readNodeDeclaredNetworking(env, root)
+	}
+	declared := controlDeclared
 	report := HostReport{Role: string(role)}
 	report.Checks = append(report.Checks,
 		listenerCheck(env, role),
@@ -205,8 +252,13 @@ func RunHostChecks(env HostEnv, root string, role HostRole) HostReport {
 	if role == RoleControl || role == RoleAll {
 		report.Checks = append(report.Checks, controlContainerChecks(env)...)
 	}
-	report.Checks = append(report.Checks, firewallCheck(env))
+	report.Checks = append(report.Checks, firewallCheck(env, role, controlDeclared, nodeDeclared))
 	if role == RoleControl || role == RoleAll {
+		if declared != nil && declared.IPv6 {
+			report.Checks = append(report.Checks, declaredAddressCheck(env, declared))
+			report.Checks = append(report.Checks, ipv6ForwardingCheck(env, declared))
+			report.Checks = append(report.Checks, dnsmasqIPv6Check(env, root))
+		}
 		report.Checks = append(report.Checks, deploymentChecks(env, root)...)
 		report.Checks = append(report.Checks, tlsSnippetCheck(env))
 		report.Checks = append(report.Checks, credentialChecks(env, root)...)
@@ -358,25 +410,36 @@ func controlContainerChecks(env HostEnv) []HostCheck {
 }
 
 func listenerCheck(env HostEnv, role HostRole) HostCheck {
-	c := HostCheck{ID: "host.listeners", Title: "public TCP listeners"}
+	c := HostCheck{ID: "host.listeners", Title: "public TCP/UDP listeners"}
 	if !env.hasTool("ss") {
 		c.Status = checkWarn
-		c.Detail = "cannot read the listener table (ss is not installed)"
+		c.Detail = "cannot read the listener tables (ss is not installed)"
 		return c
 	}
-	out, err := env.out("ss", "-H", "-lnt")
+	tcpOut, err := env.out("ss", "-H", "-lnt")
 	if err != nil {
 		c.Status = checkWarn
-		c.Detail = "cannot read the listener table (ss failed)"
+		c.Detail = "cannot read the TCP listener table (ss failed)"
 		return c
 	}
-	allowed := allowedPorts(role)
+	udpOut, err := env.out("ss", "-H", "-lnu")
+	if err != nil {
+		c.Status = checkWarn
+		c.Detail = "cannot read the UDP listener table (ss failed)"
+		return c
+	}
+	allowedTCP, allowedUDP := allowedPorts(role)
 	var unexpected []string
-	for _, addr := range publicListeners(out) {
-		port := addr[strings.LastIndex(addr, ":")+1:]
-		if !allowed[port] {
-			hint := portHint(port)
-			unexpected = append(unexpected, "tcp "+addr+hint)
+	for _, addr := range publicListeners(tcpOut) {
+		port := listenerPort(addr)
+		if !allowedTCP[port] {
+			unexpected = append(unexpected, "tcp "+addr+portHint(port))
+		}
+	}
+	for _, addr := range publicListeners(udpOut) {
+		port := listenerPort(addr)
+		if !allowedUDP[port] {
+			unexpected = append(unexpected, "udp "+addr+portHint(port))
 		}
 	}
 	if len(unexpected) == 0 {
@@ -388,6 +451,10 @@ func listenerCheck(env HostEnv, role HostRole) HostCheck {
 		c.Hint = "stop the service or bind it to loopback"
 	}
 	return c
+}
+
+func listenerPort(addr string) string {
+	return addr[strings.LastIndex(addr, ":")+1:]
 }
 
 func publicListeners(out string) []string {
@@ -408,22 +475,28 @@ func publicListeners(out string) []string {
 	return listeners
 }
 
-func allowedPorts(role HostRole) map[string]bool {
-	allowed := map[string]bool{"22": true}
+func allowedPorts(role HostRole) (tcp, udp map[string]bool) {
+	tcp = map[string]bool{"22": true}
+	udp = map[string]bool{}
 	if role == RoleControl || role == RoleAll {
-		// 管理面与安全启动引导面端口可经 compose 环境变量改，默认 443/4443
-		for _, p := range []string{"53", "67", "69", "80",
+		// 管理面与安全启动引导面端口可经 compose 环境变量改，默认 443/4443；
+		// 53 为 DNS，80 为 WebUI 入口
+		for _, p := range []string{"53", "80",
 			envPort("KURRENT_HTTPS_PORT", "443"),
 			envPort("KURRENT_BOOT_HTTPS_PORT", "4443")} {
-			allowed[p] = true
+			tcp[p] = true
+		}
+		// 53 为 DNS，67 为 DHCPv4，69 为 TFTP，547 为 DHCPv6 服务端口
+		for _, p := range []string{"53", "67", "69", "547"} {
+			udp[p] = true
 		}
 	}
 	if role == RoleStorage || role == RoleAll {
 		for _, p := range []string{"4840", "4421"} {
-			allowed[p] = true
+			tcp[p] = true
 		}
 	}
-	return allowed
+	return tcp, udp
 }
 
 // envPort 读取端口环境变量；空值或非数字时回退默认端口。
@@ -576,40 +649,578 @@ func containerMounts(env HostEnv, id string) (string, error) {
 		`{{range .Mounts}}{{.Source}}:{{.Destination}} {{end}}`)
 }
 
-func firewallCheck(env HostEnv) HostCheck {
-	c := HostCheck{ID: "host.firewall", Title: "Docker-published port filtering"}
+func firewallCheck(env HostEnv, role HostRole, control *declaredNetworking,
+	node *nodeDeclaredNetworking) HostCheck {
+	c := HostCheck{ID: "host.firewall", Title: "host firewall filtering"}
 	if env.uidValue() != 0 {
 		c.Status = checkSkip
 		c.Detail = "requires root; re-run with sudo to check firewall state"
 		return c
 	}
-	ufwOut, err := env.out("ufw", "status")
-	if err != nil || !strings.Contains(ufwOut, "Status: active") {
+	// 未读到声明时保持原有 IPv4 行为；读到声明后按角色与地址族检查。
+	needV4, needV6 := firewallFamilies(role, control, node)
+	ufwAvailable := env.hasTool("ufw")
+	ufwActive := false
+	if ufwAvailable {
+		if out, err := env.out("ufw", "status"); err == nil && strings.Contains(out, "Status: active") {
+			ufwActive = true
+		}
+	}
+	v4Rules := false
+	iptablesAvailable := env.hasTool("iptables")
+	if iptablesAvailable {
+		if out, err := env.out("iptables", "-S"); err == nil {
+			v4Rules = hasIptablesRule(out)
+		}
+	}
+	v6Rules := false
+	ip6tablesAvailable := env.hasTool("ip6tables")
+	if ip6tablesAvailable {
+		if out, err := env.out("ip6tables", "-S"); err == nil {
+			v6Rules = hasIptablesRule(out)
+		}
+	}
+	nftAvailable := env.hasTool("nft")
+	nftV4Rules, nftV6Rules := false, false
+	if nftAvailable {
+		if out, err := env.out("nft", "list", "ruleset"); err == nil {
+			nftV4Rules = hasNftRules(out, false)
+			nftV6Rules = hasNftRules(out, true)
+		}
+	}
+	if !ufwAvailable && !iptablesAvailable && !ip6tablesAvailable && !nftAvailable {
 		c.Status = checkWarn
-		c.Detail = "ufw is not active or not readable; make sure Docker-published ports are filtered upstream"
+		c.Detail = "no firewall tooling is readable (ufw, nft, iptables, ip6tables)"
 		return c
 	}
-	rulesOut, err := env.out("iptables", "-S", "DOCKER-USER")
-	if err != nil {
-		c.Status = checkWarn
-		c.Detail = "cannot read the DOCKER-USER chain"
-		return c
+	var problems, okParts []string
+	if needV4 {
+		switch {
+		case v4Rules || nftV4Rules:
+			okParts = append(okParts, "IPv4: filtering rules present")
+		case ufwAvailable && ufwActive:
+			okParts = append(okParts, "IPv4: ufw active")
+		case !ufwAvailable && !iptablesAvailable && !nftAvailable:
+			problems = append(problems, "no IPv4 firewall tooling is readable (ufw, iptables, nft)")
+		default:
+			problems = append(problems, "no IPv4 firewall rules detected (nft, iptables, ufw)")
+		}
 	}
-	if !hasIptablesRule(rulesOut) {
+	if needV6 {
+		switch {
+		case v6Rules || nftV6Rules:
+			okParts = append(okParts, "IPv6: filtering rules present")
+		case ufwAvailable && ufwActive:
+			okParts = append(okParts, "IPv6: ufw active")
+		case !ip6tablesAvailable && !nftAvailable && !ufwAvailable:
+			problems = append(problems, "no IPv6 firewall tooling is readable (ip6tables, nft, ufw)")
+		default:
+			problems = append(problems, "no IPv6 firewall rules detected (ip6tables, nft, ufw)")
+		}
+	}
+	if len(problems) > 0 {
 		c.Status = checkWarn
-		c.Detail = "ufw is active but DOCKER-USER is empty; Docker-published ports bypass ufw"
-		c.Hint = "add the filtering rules to DOCKER-USER"
+		c.Detail = strings.Join(problems, "; ")
+		c.Hint = "allow the declared management/boot services and filter other traffic (nft, ip6tables, ufw)"
 		return c
 	}
 	c.Status = checkOK
-	c.Detail = "DOCKER-USER has filtering rules"
+	c.Detail = strings.Join(okParts, "; ")
 	return c
 }
 
+// hasIptablesRule 只把默认拒绝策略或明确的 DROP/REJECT 规则视为过滤证据；
+// 默认 ACCEPT 下的 ACCEPT 规则不构成入站过滤。
 func hasIptablesRule(out string) bool {
 	for _, line := range strings.Split(out, "\n") {
-		line = strings.TrimSpace(line)
-		if line != "" && !strings.HasPrefix(line, "-N") && !strings.HasPrefix(line, "-P") {
+		fields := strings.Fields(strings.TrimSpace(line))
+		if len(fields) < 3 {
+			continue
+		}
+		if fields[0] == "-P" && fields[1] == "INPUT" &&
+			(fields[2] == "DROP" || fields[2] == "REJECT") {
+			return true
+		}
+		if fields[0] != "-A" || fields[1] != "INPUT" {
+			continue
+		}
+		for i := 2; i+1 < len(fields); i++ {
+			if (fields[i] == "-j" || fields[i] == "--jump") &&
+				(fields[i+1] == "DROP" || fields[i+1] == "REJECT") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func nftFamilyMatches(family string, ipv6 bool) bool {
+	if family == "inet" {
+		return true
+	}
+	if ipv6 {
+		return family == "ip6"
+	}
+	return family == "ip"
+}
+
+// nftRuleMatchesFamily 在 inet 表中按规则内的 ip/ip6（或 nfproto ipv4/ipv6）
+// 选择器判断规则是否作用于目标地址族；无选择器时规则作用于双栈。
+func nftRuleMatchesFamily(trimmed, tableFamily string, ipv6 bool) bool {
+	if tableFamily != "inet" {
+		return nftFamilyMatches(tableFamily, ipv6)
+	}
+	fields := strings.FieldsFunc(trimmed, func(r rune) bool {
+		return unicode.IsSpace(r) || r == ';' || r == ',' || r == '{' || r == '}'
+	})
+	hasV4, hasV6 := false, false
+	for i, field := range fields {
+		switch field {
+		case "ip":
+			hasV4 = true
+		case "ip6":
+			hasV6 = true
+		case "nfproto":
+			if i+1 < len(fields) {
+				switch fields[i+1] {
+				case "ipv4":
+					hasV4 = true
+				case "ipv6":
+					hasV6 = true
+				}
+			}
+		}
+	}
+	if hasV4 && !hasV6 {
+		return !ipv6
+	}
+	if hasV6 && !hasV4 {
+		return ipv6
+	}
+	return true
+}
+
+// hasNftRules 判断 nft ruleset 是否包含指定地址族的 input 链过滤证据：
+// 默认 drop 策略或明确的 drop/reject 规则；允许多个地址族的 inet 表按规则选择器区分。
+func hasNftRules(out string, ipv6 bool) bool {
+	tableFamily := ""
+	chainName := ""
+	chainIsInput := false
+	depth := 0
+	tableDepth := 0
+	chainDepth := 0
+	for _, line := range strings.Split(out, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		fields := strings.Fields(trimmed)
+		if len(fields) >= 2 && fields[0] == "table" && strings.Contains(trimmed, "{") {
+			tableFamily = fields[1]
+			chainName = ""
+			chainIsInput = false
+			tableDepth = depth + 1
+		}
+		if len(fields) >= 2 && fields[0] == "chain" && strings.Contains(trimmed, "{") {
+			chainName = fields[1]
+			chainIsInput = strings.EqualFold(chainName, "input") ||
+				strings.Contains(trimmed, "hook input")
+			chainDepth = depth + 1
+		}
+		if chainName != "" && strings.Contains(trimmed, "hook input") {
+			chainIsInput = true
+		}
+		tableMatches := nftFamilyMatches(tableFamily, ipv6)
+		inInputChain := chainName != "" && chainIsInput && tableMatches
+		if inInputChain && strings.Contains(trimmed, "policy drop") {
+			return true
+		}
+		if inInputChain && nftRuleMatchesFamily(trimmed, tableFamily, ipv6) &&
+			!strings.HasPrefix(trimmed, "chain ") &&
+			!strings.HasPrefix(trimmed, "type ") &&
+			!strings.Contains(trimmed, "policy ") {
+			for _, field := range fields {
+				switch strings.Trim(field, ";{},()") {
+				case "drop", "reject":
+					return true
+				}
+			}
+		}
+		depth += strings.Count(trimmed, "{") - strings.Count(trimmed, "}")
+		if depth < chainDepth {
+			chainName = ""
+			chainIsInput = false
+			chainDepth = 0
+		}
+		if depth < tableDepth {
+			tableFamily = ""
+			tableDepth = 0
+		}
+	}
+	return false
+}
+
+// declaredNetworking 是从控制面声明中投影出的地址族与接口事实（host check 只读使用）。
+type declaredNetworking struct {
+	IPv4         bool
+	IPv6         bool
+	Interface    string
+	BootServerIP string
+}
+
+func readDeclaredNetworking(env HostEnv, root string) *declaredNetworking {
+	data, err := env.read(env.configFile(root))
+	if err != nil {
+		return nil
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil
+	}
+	netNode := yamlPath(&doc, "spec", "networking")
+	if netNode == nil || netNode.Kind != yaml.MappingNode {
+		return nil
+	}
+	d := &declaredNetworking{Interface: yamlScalar(yamlMapValue(netNode, "interface"))}
+	if block := yamlMapValue(netNode, "ipv4"); block != nil && block.Kind == yaml.MappingNode {
+		d.IPv4 = true
+	}
+	if block := yamlMapValue(netNode, "ipv6"); block != nil && block.Kind == yaml.MappingNode {
+		d.IPv6 = true
+		d.BootServerIP = yamlScalar(yamlMapValue(block, "bootServerIp"))
+	}
+	return d
+}
+
+// nodeDeclaredNetworking 是从节点声明推导出的监听地址族事实（storage 角色 host check 使用）。
+type nodeDeclaredNetworking struct {
+	usesIPv6 bool
+}
+
+func readNodeDeclaredNetworking(env HostEnv, root string) *nodeDeclaredNetworking {
+	data, err := env.read(env.nodeConfigFile(root))
+	if err != nil {
+		return nil
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil
+	}
+	agent := yamlPath(&doc, "spec", "agent")
+	controlPlane := yamlPath(&doc, "spec", "controlPlane")
+	if agent == nil && controlPlane == nil {
+		return nil
+	}
+	d := &nodeDeclaredNetworking{}
+	if agent != nil && agent.Kind == yaml.MappingNode {
+		if ipLiteralVersion(yamlScalar(yamlMapValue(agent, "storagerIp"))) == 6 {
+			d.usesIPv6 = true
+		}
+		if urlHostVersion(yamlScalar(yamlMapValue(agent, "advertiseUrl"))) == 6 {
+			d.usesIPv6 = true
+		}
+	}
+	if controlPlane != nil && controlPlane.Kind == yaml.MappingNode &&
+		urlHostVersion(yamlScalar(yamlMapValue(controlPlane, "url"))) == 6 {
+		d.usesIPv6 = true
+	}
+	return d
+}
+
+func ipLiteralVersion(raw string) int {
+	ip := net.ParseIP(strings.TrimSpace(raw))
+	if ip == nil {
+		return 0
+	}
+	if ip.To4() != nil {
+		return 4
+	}
+	return 6
+}
+
+func urlHostVersion(raw string) int {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return 0
+	}
+	return ipLiteralVersion(parsed.Hostname())
+}
+
+// firewallFamilies 合并角色可见的声明：control 按控制面 networking 地址族；
+// storage 按节点声明可达地址推导，节点声明含 IPv6 时 Agent 绑定双栈通配地址，需要两族过滤。
+// 无法读取任何声明时保持原有 IPv4 默认。
+func firewallFamilies(role HostRole, control *declaredNetworking,
+	node *nodeDeclaredNetworking) (bool, bool) {
+	needV4, needV6 := false, false
+	controlKnown := false
+	if (role == RoleControl || role == RoleAll) && control != nil &&
+		(control.IPv4 || control.IPv6) {
+		needV4, needV6 = control.IPv4, control.IPv6
+		controlKnown = true
+	}
+	nodeKnown := false
+	if role == RoleStorage || role == RoleAll {
+		// 节点声明缺失时沿用 IPv4 默认（Agent 默认绑定 0.0.0.0），
+		// 不能因控制面 IPv6-only 声明而漏掉 IPv4 检查。
+		needV4 = true
+		if node != nil {
+			nodeKnown = true
+			if node.usesIPv6 {
+				needV6 = true
+			}
+		}
+	}
+	if !controlKnown && !nodeKnown {
+		needV4 = true
+	}
+	return needV4, needV6
+}
+
+func yamlRootMapping(root *yaml.Node) *yaml.Node {
+	if root.Kind == yaml.DocumentNode && len(root.Content) > 0 && root.Content[0].Kind == yaml.MappingNode {
+		return root.Content[0]
+	}
+	if root.Kind == yaml.MappingNode {
+		return root
+	}
+	return nil
+}
+
+func yamlMapValue(m *yaml.Node, key string) *yaml.Node {
+	if m == nil || m.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		if m.Content[i].Value == key {
+			return m.Content[i+1]
+		}
+	}
+	return nil
+}
+
+func yamlPath(root *yaml.Node, keys ...string) *yaml.Node {
+	cur := yamlRootMapping(root)
+	for _, key := range keys {
+		cur = yamlMapValue(cur, key)
+		if cur == nil {
+			return nil
+		}
+	}
+	return cur
+}
+
+func yamlScalar(node *yaml.Node) string {
+	if node == nil || node.Kind != yaml.ScalarNode {
+		return ""
+	}
+	return strings.TrimSpace(node.Value)
+}
+
+func declaredAddressCheck(env HostEnv, d *declaredNetworking) HostCheck {
+	c := HostCheck{ID: "host.declared-addresses", Title: "declared management addresses"}
+	if d.BootServerIP == "" {
+		c.Status = checkSkip
+		c.Detail = "no IPv6 bootServerIp is declared"
+		return c
+	}
+	want := net.ParseIP(d.BootServerIP)
+	if want == nil {
+		c.Status = checkFail
+		c.Detail = "declared IPv6 bootServerIp is not a valid address: " + d.BootServerIP
+		c.Hint = "fix spec.networking.ipv6.bootServerIp and re-run kurrent init"
+		return c
+	}
+	if !env.hasTool("ip") {
+		c.Status = checkWarn
+		c.Detail = "cannot inspect interface addresses (ip is not installed)"
+		return c
+	}
+	args := []string{"-o", "addr", "show"}
+	if d.Interface != "" {
+		args = append(args, "dev", d.Interface)
+	}
+	out, err := env.out("ip", args...)
+	if err != nil {
+		c.Status = checkWarn
+		c.Detail = "cannot inspect interface addresses (ip failed)"
+		return c
+	}
+	iface := d.Interface
+	if iface == "" {
+		iface = "any interface"
+	}
+	if !interfaceHasIP(out, want) {
+		c.Status = checkFail
+		c.Detail = fmt.Sprintf("declared IPv6 bootServerIp %s is not assigned to %s", d.BootServerIP, iface)
+		c.Hint = "assign the address to the interface or update spec.networking.ipv6.bootServerIp"
+		return c
+	}
+	c.Status = checkOK
+	c.Detail = fmt.Sprintf("%s is assigned on %s", d.BootServerIP, iface)
+	return c
+}
+
+// interfaceHasIP 在 `ip -o addr show` 输出里查找指定地址（含 IPv6 地址，忽略 prefix 与 zone）。
+func interfaceHasIP(out string, want net.IP) bool {
+	for _, line := range strings.Split(out, "\n") {
+		fields := strings.Fields(line)
+		for i := 0; i+1 < len(fields); i++ {
+			if fields[i] != "inet" && fields[i] != "inet6" {
+				continue
+			}
+			addr := fields[i+1]
+			if cut := strings.IndexByte(addr, '/'); cut >= 0 {
+				addr = addr[:cut]
+			}
+			if cut := strings.IndexByte(addr, '%'); cut >= 0 {
+				addr = addr[:cut]
+			}
+			if ip := net.ParseIP(addr); ip != nil && ip.Equal(want) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// ipv6ForwardingCheck 仅在声明了 IPv6 时运行：全局或声明接口任一开启 IPv6 forwarding 即可；
+// 关闭只告警（同网段二层部署可能不需要转发），不无条件要求全局开关。
+func ipv6ForwardingCheck(env HostEnv, d *declaredNetworking) HostCheck {
+	c := HostCheck{ID: "host.ipv6-forwarding", Title: "IPv6 forwarding"}
+	readSetting := func(path string) string {
+		data, err := env.read(path)
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(data))
+	}
+	all := readSetting(filepath.Join(env.procSysRoot(), "net", "ipv6", "conf", "all", "forwarding"))
+	ifaceVal := ""
+	if d.Interface != "" {
+		ifaceVal = readSetting(filepath.Join(env.procSysRoot(), "net", "ipv6", "conf", d.Interface, "forwarding"))
+	}
+	switch {
+	case all == "1":
+		c.Status = checkOK
+		c.Detail = "net.ipv6.conf.all.forwarding=1"
+	case ifaceVal == "1":
+		c.Status = checkOK
+		c.Detail = fmt.Sprintf("net.ipv6.conf.%s.forwarding=1", d.Interface)
+	case all == "" && ifaceVal == "":
+		c.Status = checkWarn
+		c.Detail = "cannot read the IPv6 forwarding sysctl"
+		c.Hint = "check /proc/sys/net/ipv6/conf/*/forwarding"
+	default:
+		c.Status = checkWarn
+		c.Detail = fmt.Sprintf("IPv6 forwarding is disabled (all=%q, %s=%q)", valueOrUnset(all), d.Interface, valueOrUnset(ifaceVal))
+		c.Hint = "enable it only when the control plane routes between networks: sysctl -w net.ipv6.conf.all.forwarding=1"
+	}
+	return c
+}
+
+func valueOrUnset(v string) string {
+	if v == "" {
+		return "unset"
+	}
+	return v
+}
+
+// dnsmasqIPv6Check 校验渲染后的 dnsmasq.conf 包含 IPv6 引导所需服务（RA、DHCPv6 地址池/
+// DNS/option 59、TFTP）；未渲染时 SKIP，不把尚未初始化的状态误判为失败。
+func dnsmasqIPv6Check(env HostEnv, root string) HostCheck {
+	c := HostCheck{ID: "control.dnsmasq-ipv6", Title: "DHCPv6/RA/TFTPv6 configuration"}
+	confPath := env.dnsmasqConfigFile(root)
+	data, err := env.read(confPath)
+	if err != nil {
+		c.Status = checkSkip
+		c.Detail = "dnsmasq.conf is not rendered yet: " + confPath
+		return c
+	}
+	lines := dnsmasqEffectiveLines(string(data))
+	var missing []string
+	if !dnsmasqHasLine(lines, "enable-ra") {
+		missing = append(missing, "enable-ra")
+	}
+	if !hasIPv6DHCPRange(lines) {
+		missing = append(missing, "IPv6 dhcp-range")
+	}
+	if !dnsmasqHasDHCPOption(lines, "option6:dns-server") {
+		missing = append(missing, "option6:dns-server")
+	}
+	if !dnsmasqHasDHCPOption(lines, "option6:bootfile-url") {
+		missing = append(missing, "option6:bootfile-url")
+	}
+	if !dnsmasqHasLine(lines, "enable-tftp") || !dnsmasqHasPrefix(lines, "tftp-root=") {
+		missing = append(missing, "TFTP")
+	}
+	if len(missing) > 0 {
+		c.Status = checkFail
+		c.Detail = "rendered dnsmasq.conf is missing IPv6 services: " + strings.Join(missing, ", ")
+		c.Hint = "run kurrent init to render dnsmasq.conf from spec.networking"
+		return c
+	}
+	c.Status = checkOK
+	c.Detail = "enable-ra, DHCPv6 pool/DNS/boot option and TFTP are configured"
+	return c
+}
+
+// dnsmasqEffectiveLines 去掉注释与空行，按有效配置行检查，避免注释文本造成误判。
+func dnsmasqEffectiveLines(conf string) []string {
+	var lines []string
+	for _, raw := range strings.Split(conf, "\n") {
+		if cut := strings.IndexByte(raw, '#'); cut >= 0 {
+			raw = raw[:cut]
+		}
+		line := strings.TrimSpace(raw)
+		if line != "" {
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
+func dnsmasqHasLine(lines []string, want string) bool {
+	for _, line := range lines {
+		if line == want {
+			return true
+		}
+	}
+	return false
+}
+
+func dnsmasqHasPrefix(lines []string, prefix string) bool {
+	for _, line := range lines {
+		if strings.HasPrefix(line, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func dnsmasqHasDHCPOption(lines []string, option string) bool {
+	for _, line := range lines {
+		if strings.HasPrefix(line, "dhcp-option=") &&
+			strings.Contains(line, option+",") {
+			return true
+		}
+	}
+	return false
+}
+
+func hasIPv6DHCPRange(lines []string) bool {
+	for _, line := range lines {
+		if !strings.HasPrefix(line, "dhcp-range=") {
+			continue
+		}
+		value := strings.TrimPrefix(line, "dhcp-range=")
+		if strings.Contains(value, "static") {
+			continue // IPv4-only 占位行
+		}
+		if first := strings.SplitN(value, ",", 2)[0]; strings.Contains(first, ":") {
 			return true
 		}
 	}

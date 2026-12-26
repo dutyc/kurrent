@@ -14,16 +14,14 @@
 两个接口都不挂 verify_control_token（那是 webui 的鉴权；组件凭据是证书/token 本身）。
 """
 
-import ipaddress
 import logging
-
-from urllib.parse import urlsplit
 
 from fastapi import Header, HTTPException, Request
 from pydantic import BaseModel, field_validator
 
 from ..auth import audit
 from ..core import config, ratelimit
+from ..core.netaddr import parse_http_url, validate_data_plane_ip
 from ..core.ops import record
 from .. import pki
 from ..fleet.registry import registry as agents
@@ -54,24 +52,25 @@ class EnrollReq(BaseModel):
 
 
 def _base_url_host(base_url: str) -> str:
-    """校验控制面可达地址并取其主机名；空串表示未上报（无 SAN）。"""
+    """校验控制面可达地址并取其主机名（IPv6 已去方括号）；空串表示未上报。"""
     base_url = (base_url or "").strip()
     if not base_url:
         return ""
-    parts = urlsplit(base_url)
-    if parts.scheme not in ("http", "https") or not parts.hostname:
-        raise HTTPException(400, "base_url must be an absolute http(s) URL")
-    return parts.hostname
+    try:
+        return parse_http_url(base_url, field="base_url").host
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
 
 
 def _serving_sans(component: str, base_url_host: str) -> list[str]:
     """serving 证书 SAN 只由控制面决定，不采信客户端自报列表。
 
-    - nvmet-host：唯一调用方是 agent 的 UDS 客户端，固定以 127.0.0.1 校验服务端；
+    - nvmet-host：唯一调用方是 agent 的 UDS 客户端，固定以服务身份
+      kurrent-nvmet-host 校验服务端；
     - agent：控制面按台账登记的 base_url 主机名（IP 或 DNS）访问它。
     """
     if component == "nvmet-host":
-        return ["127.0.0.1"]
+        return ["kurrent-nvmet-host"]
     return [base_url_host] if base_url_host else []
 
 
@@ -93,17 +92,17 @@ def _issue(agent_id: str, component: str, req: EnrollReq) -> dict:
         # 后端类型不进 tags：它是节点运行事实，由 /boot-vars 实时查 /capabilities 判定
         # （标签与实况漂移且标签优先，会拼出错误的 iSCSI 连接符）。
         base_url = req.base_url.strip().rstrip("/")
-        # 数据面地址必须是 IP：/boot-vars 会把它原样写进 iPXE 脚本当网关，
-        # 主机名（单机实验的 host.docker.internal 等）设备不可路由。
+        # 数据面地址必须是裸 IP（拒绝 loopback/link-local/multicast/unspecified/zone/mapped）：
+        # /boot-vars 会把它原样写进 iPXE 脚本当网关，主机名对设备不可路由。
         data_ip = (req.storager_ip or "").strip() or base_url_host
         try:
-            ipaddress.ip_address(data_ip)
+            data_ip = validate_data_plane_ip(data_ip, field="storager_ip")
         except ValueError:
             raise HTTPException(
                 400,
                 "auto-registration requires a data-plane IP: set spec.agent.storagerIp "
                 "in the node declaration (advertiseUrl host "
-                f"{base_url_host or '<empty>'!r} is not an IP address)",
+                f"{base_url_host or '<empty>'!r} is not a valid IP address)",
             ) from None
         backend = str(req.capabilities.get("backend") or "").strip()
         tags = ("auto", "storage") if backend else ("auto",)

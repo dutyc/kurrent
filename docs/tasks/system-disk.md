@@ -30,7 +30,7 @@
 | 系统盘 | 同一目录，由控制面创建 | 从母盘克隆或空白创建；有独立 NQN、`os_tag` 与凭据 |
 | 设备 | PXE 网段上的裸机 | 启动时取得所属 Worker 默认盘的连接信息 |
 
-原生 NBFT 消费不等于原生认证：RHEL/SUSE 的 `95nvmf` 只做无凭据的 `nvme connect-all --nbft`；本项目用 `95nbft` 消费带凭据的 NBCT，构建时以 `--omit nvmf` 关闭原生模块。
+原生 NBFT 消费不等于原生认证：RHEL/SUSE 的 `95nvmf` 只做无凭据的 `nvme connect-all --nbft`；本项目用 `95nvmeof` 消费带凭据的 NBCT，构建时以 `--omit nvmf` 关闭原生模块。
 
 > **说明：** 磁盘布局、内核、initramfs 与 GRUB 任一项不符合上述契约，克隆出的系统盘都会以同样方式失败。先验证母盘，再批量建盘。
 
@@ -64,9 +64,9 @@ ls dist/golden/*/golden-image-setup-*.sh
 | Debian 13<br>`debian13` | netinst；initramfs-tools | `uname -r`（自带内核满足要求）<br>`mirrors.aliyun.com/debian` |
 | Ubuntu 24.04<br>`ubuntu2404` | live-server；autoinstall，ESP 需重建；initramfs-tools | `uname -r`<br>`mirrors.aliyun.com/ubuntu` |
 | Ubuntu 26.04<br>`ubuntu2604` | live-server；autoinstall，suite 运行时检测；initramfs-tools | `uname -r`<br>`mirrors.aliyun.com/ubuntu` |
-| Fedora 44<br>`fedora44` | Server DVD；XFS/LVM；须在 4K 逻辑块盘上安装；dracut `95nbft` | `uname -r`<br>`mirrors.aliyun.com/fedora` |
-| AlmaLinux 10.2<br>`almalinux10` | minimal ISO；kickstart，XFS；须在 4K 逻辑块盘上安装；dracut `95nbft` | `uname -r`<br>`repo.huaweicloud.com/almalinux` |
-| openSUSE Leap 16.0<br>`opensuse-leap16` | online installer（Agama）；Agama profile，XFS；目标盘须为空；dracut `95nbft` | `uname -r`<br>`mirrors.tuna.tsinghua.edu.cn/opensuse` |
+| Fedora 44<br>`fedora44` | Server DVD；XFS/LVM；须在 4K 逻辑块盘上安装；dracut `95nvmeof` | `uname -r`<br>`mirrors.aliyun.com/fedora` |
+| AlmaLinux 10.2<br>`almalinux10` | minimal ISO；kickstart，XFS；须在 4K 逻辑块盘上安装；dracut `95nvmeof` | `uname -r`<br>`repo.huaweicloud.com/almalinux` |
+| openSUSE Leap 16.0<br>`opensuse-leap16` | online installer（Agama）；Agama profile，XFS；目标盘须为空；dracut `95nvmeof` | `uname -r`<br>`mirrors.tuna.tsinghua.edu.cn/opensuse` |
 | Arch Linux<br>`archlinux` | arch ISO（2026.11.01）；archinstall；mkinitcpio | `uname -r`<br>`mirrors.tuna.tsinghua.edu.cn/archlinux` |
 
 生成的脚本内嵌 initramfs 组件与 GRUB 2.14，单个 `.sh` 可拷入母盘运行，无需完整仓库。

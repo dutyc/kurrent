@@ -51,6 +51,41 @@ class _FakeConnection:
         self.closed = True
 
 
+def test_host_client_uds_uses_kurrent_nvmet_host_identity(monkeypatch):
+    """UDS mTLS 以 kurrent-nvmet-host 作为服务端身份（SAN/SNI），不再使用 127.0.0.1。"""
+    from app import nvmet
+
+    calls = {}
+
+    class FakeSock:
+        def settimeout(self, timeout):
+            calls["timeout"] = timeout
+
+        def connect(self, path):
+            calls["path"] = path
+
+        def close(self):
+            calls["closed"] = True
+
+    class FakeContext:
+        def wrap_socket(self, sock, server_hostname=None):
+            calls["server_hostname"] = server_hostname
+
+            class Peer:
+                def getpeercert(self):
+                    return {"subject": ((("commonName", "nvmet-0123456789ae"),),)}
+
+            return Peer()
+
+    monkeypatch.setattr(nvmet.socket, "socket", lambda *args, **kwargs: FakeSock())
+    conn = nvmet._UnixHTTPSConnection(
+        "/run/kurrent/nvmet/nvmet-host.sock", FakeContext(), 5.0, "nvmet-0123456789ae")
+    assert conn.host == "kurrent-nvmet-host"
+    conn.connect()
+    assert calls["server_hostname"] == "kurrent-nvmet-host"
+    assert calls["path"] == "/run/kurrent/nvmet/nvmet-host.sock"
+
+
 def test_host_client_request(monkeypatch, pki_dir):
     from app import nvmet
 
@@ -89,6 +124,24 @@ def test_host_client_path_and_body(monkeypatch, pki_dir):
     client.set_tls_key(NQN, HOST_NQN, TLS_PSK)
     assert json.loads(_FakeConnection.last.request_args["body"]) == {
         "hostnqn": HOST_NQN, "psk": TLS_PSK}
+
+
+def test_host_client_create_port_derives_traddr(monkeypatch, pki_dir):
+    from app import nvmet
+
+    _FakeConnection.default_payload = b"{}"
+    _FakeConnection.default_status = 200
+    _FakeConnection.request_error = None
+    monkeypatch.setattr(nvmet, "_UnixHTTPSConnection", _FakeConnection)
+    client = nvmet.NvmetHostClient("/run/kurrent/nvmet/nvmet-host.sock", pki_dir)
+    client.create_port("3", "4422", adrfam="ipv6")
+    assert json.loads(_FakeConnection.last.request_args["body"]) == {
+        "port_id": "3", "trsvcid": "4422", "traddr": "::", "adrfam": "ipv6"}
+    client.create_port("4", "4423", traddr="", adrfam="ipv4")
+    assert json.loads(_FakeConnection.last.request_args["body"])["traddr"] == "0.0.0.0"
+    client.create_port("5", "4424", "127.0.0.1", "ipv4")
+    assert json.loads(_FakeConnection.last.request_args["body"]) == {
+        "port_id": "5", "trsvcid": "4424", "traddr": "127.0.0.1", "adrfam": "ipv4"}
 
 
 def test_host_client_http_error_and_unreachable(monkeypatch, pki_dir):
@@ -511,6 +564,22 @@ def test_executor_validation_rejects_bad_volume_and_port_before_accept(backend):
                       "adrfam": "ipv4", "deleted": False}]
     cases.append(snap)
     snap = _snapshot()
+    snap["ports"] = [{"port_id": "2", "trsvcid": "4431", "traddr": "::",
+                      "adrfam": "ipx", "deleted": False}]
+    cases.append(snap)
+    snap = _snapshot()
+    snap["ports"] = [{"port_id": "2", "trsvcid": "4431", "traddr": "0.0.0.0",
+                      "adrfam": "ipv6", "deleted": False}]
+    cases.append(snap)
+    snap = _snapshot()
+    snap["ports"] = [{"port_id": "2", "trsvcid": "4431", "traddr": "fe80::1%eth0",
+                      "adrfam": "ipv6", "deleted": False}]
+    cases.append(snap)
+    snap = _snapshot()
+    snap["ports"] = [{"port_id": "2", "trsvcid": "4431", "traddr": "::ffff:192.168.1.10",
+                      "adrfam": "ipv6", "deleted": False}]
+    cases.append(snap)
+    snap = _snapshot()
     snap["namespaces"][0]["nsid"] = 0x100000000
     cases.append(snap)
     for bad in cases:
@@ -574,6 +643,83 @@ def test_executor_default_port_wrong_tsas_is_not_reported_synced(backend, fake_h
     assert res["status"] == "partial"
     assert any(s["kind"] == "port" and s["status"] == "failed" for s in res["steps"])
     assert ex.metadata()["applied_revision"] == 0
+
+
+def test_executor_ipv6_ports_capabilities_and_explicit_port(backend, fake_host):
+    """IPv6 节点：受保护端口与附加端口均为 ipv6/::，能力与状态原样透传。"""
+    b, ex, calls = backend
+    host, _ = fake_host
+    host.ports["1"].update(adrfam="ipv6", traddr="::")
+    caps = b.capabilities()
+    assert caps["port"] == {
+        "port_id": "1", "trtype": "tcp", "adrfam": "ipv6", "traddr": "::",
+        "trsvcid": "4421", "tsas": "tls1.3", "ready": True,
+    }
+    assert caps["nvmeof"]["default_port"] == "1"
+    snap = _snapshot(ports=[
+        {"port_id": "1", "trsvcid": "4421", "traddr": "::", "adrfam": "ipv6",
+         "deleted": False},
+        {"port_id": "3", "trsvcid": "4422", "traddr": "::", "adrfam": "ipv6",
+         "deleted": False},
+    ], port_links=[
+        {"port_id": "1", "nqn": NQN, "deleted": False},
+        {"port_id": "3", "nqn": NQN, "deleted": False},
+    ])
+    res = b.apply(snap)
+    assert res["status"] == "ok", res
+    assert ("create_port", "3") in calls
+    assert host.ports["3"]["adrfam"] == "ipv6"
+    assert host.ports["3"]["traddr"] == "::"
+    state = b.state()
+    ports = {p["port_id"]: p for p in state["ports"]}
+    assert ports["1"]["adrfam"] == "ipv6" and ports["1"]["traddr"] == "::"
+    assert ports["1"]["protected"] is True
+    assert ports["3"]["adrfam"] == "ipv6" and ports["3"]["traddr"] == "::"
+    assert state["capabilities"]["port"]["adrfam"] == "ipv6"
+    assert state["capabilities"]["port"]["traddr"] == "::"
+
+
+def test_agent_desired_ipv6_port_omits_traddr(agent_client):
+    """desired API 省略 traddr + adrfam=ipv6 时，端口按 adrfam 派生 ::。"""
+    client, b, calls = agent_client
+    snap = _snapshot(ports=[{"port_id": "3", "trsvcid": "4422",
+                             "adrfam": "ipv6", "deleted": False}])
+    res = client.put("/nvmeof/desired", json=snap)
+    assert res.status_code == 200, res.text
+    assert res.json()["status"] == "ok", res.json()
+    assert ("create_port", "3") in calls
+    assert b.host.ports["3"]["adrfam"] == "ipv6"
+    assert b.host.ports["3"]["traddr"] == "::"
+
+
+def test_executor_default_port_mismatched_family_rejected(backend, fake_host):
+    """受保护端口地址族与期望不一致：拒绝并报 partial，不重建普通端口。"""
+    b, ex, calls = backend
+    host, _ = fake_host
+    host.ports["1"].update(adrfam="ipv6", traddr="::")
+    snap = _snapshot(ports=[{"port_id": "1", "trsvcid": "4421",
+                             "traddr": "0.0.0.0", "adrfam": "ipv4",
+                             "deleted": False}])
+    res = b.apply(snap)
+    assert res["status"] == "partial"
+    failed = [s for s in res["steps"] if s["kind"] == "port" and s["status"] == "failed"]
+    assert failed and "protected" in failed[0]["error"]
+    assert ex.metadata()["applied_revision"] == 0
+    assert host.ports["1"]["adrfam"] == "ipv6"
+    assert not any(c[0] == "create_port" for c in calls)
+
+
+def test_agent_capabilities_and_state_preserve_ipv6_port(agent_client):
+    client, b, calls = agent_client
+    b.host.ports["1"].update(adrfam="ipv6", traddr="::")
+    caps = client.get("/capabilities").json()
+    assert caps["port"]["adrfam"] == "ipv6"
+    assert caps["port"]["traddr"] == "::"
+    assert caps["port"]["trtype"] == "tcp"
+    state = client.get("/nvmeof/state").json()
+    port = state["ports"][0]
+    assert port["adrfam"] == "ipv6" and port["traddr"] == "::"
+    assert state["capabilities"]["port"]["adrfam"] == "ipv6"
 
 
 def test_agent_resource_actions_reject_non_string_payload(agent_client):

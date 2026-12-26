@@ -59,6 +59,7 @@ It does not configure storage backends directly or host boot static files: `menu
 | `DELETE` | `/sessions/{session_id}` | Revoke one session (admin, see [Identity and PKI](./identity.md)) |
 | `DELETE` | `/sessions` | Sign out all: clear the registry and bump epoch (admin, see [Identity and PKI](./identity.md)) |
 | `GET` | `/boot/phase` | Platform enrollment phase script: serves the key enrollment flow while the window is open, no auth (see [Boot chain](./boot.md)) |
+| `GET` | `/boot/ipxe` | IPv6 first-hop boot script (served via DHCPv6 option 59, no auth, rate-limited, see [Boot chain](./boot.md)) |
 | `GET` | `/boot-vars` | Dynamic iPXE boot variable injection, no auth required (see [Boot and Device Admission](./boot.md)) |
 | `GET` | `/devices/report` | iPXE device info reporting (no auth, 11 fingerprint fields + TPM AK, see [Devices](./devices.md)) |
 | `GET` | `/devices/enroll-report` | Platform key enrollment result report (no auth, rate-limited, see [Boot chain](./boot.md)) |

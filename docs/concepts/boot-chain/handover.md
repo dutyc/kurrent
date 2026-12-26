@@ -14,7 +14,7 @@ TLS PSK 与数据面端口随 `sanboot` URI 交给后续阶段；NBFT 负责网�
 
 ## initramfs 重连
 
-initramfs 里的 `nbft-connect` 读取 **NBFT**（网络与子系统发现）与 **NBCT**（凭据与 Host NQN 中继），用同一端口以 `--tls` 重新连接，挂载根文件系统。
+initramfs 里的 `nvmeof-connect` 读取 **NBFT**（网络与子系统发现）与 **NBCT**（凭据与 Host NQN 中继），用同一端口以 `--tls` 重新连接，挂载根文件系统。
 
 盘内不包含固定的机器身份：身份、凭据与连接信息都来自本次启动的投影。同一块盘换一台设备启动时，拿到的就是新设备的投影。
 

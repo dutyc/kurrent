@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// cpYAML 完整控制面声明（模板编辑后的形态：networking 五键 + 默认块可省）。
+// cpYAML 完整控制面声明（模板编辑后的形态：networking.interface + 地址族块）。
 const cpYAML = `apiVersion: kurrent.io/v1
 kind: ControlPlaneConfiguration
 metadata:
@@ -22,10 +22,11 @@ metadata:
 spec:
   networking:
     interface: enp3s0
-    subnet: 192.168.80.0/24
-    dhcpRange: 192.168.80.50,192.168.80.100
-    gateway: 192.168.80.2
-    dns: 223.5.5.5
+    ipv4:
+      subnet: 192.168.80.0/24
+      dhcpRange: 192.168.80.50,192.168.80.100
+      gateway: 192.168.80.2
+      dns: 223.5.5.5
 `
 
 // writeControlPlaneConfig 把声明写入 control_plane/kurrent.yaml。
@@ -406,6 +407,417 @@ func TestInitMissingNetworkingKeys(t *testing.T) {
 	}
 }
 
+func TestInitRejectsInterfaceWhitespace(t *testing.T) {
+	_, cp, _, _ := newFakeRepo(t)
+	writeControlPlaneConfig(t, cp, strings.Replace(cpYAML,
+		"    interface: enp3s0\n", "    interface: \" enp3s0 \"\n", 1))
+	err := initRun(initOpts{dir: cp, configFile: filepath.Join(cp, "kurrent.yaml")})
+	if err == nil || !strings.Contains(err.Error(), "spec.networking.interface") ||
+		!strings.Contains(err.Error(), "without whitespace") {
+		t.Fatalf("err = %v, want interface whitespace error", err)
+	}
+}
+
+// cpYAMLIPv6 可选 IPv6 地址族块（同接口 DHCPv6/RA）。
+const cpYAMLIPv6 = cpYAML + `    ipv6:
+      subnet: fd00:80::/64
+      dhcpRange: fd00:80::100,fd00:80::200
+      dns: fd00:80::1
+      bootServerIp: fd00:80::2
+`
+
+// cpYAMLIPv6Only 仅声明 IPv6 地址族（无 ipv4 块）。
+const cpYAMLIPv6Only = `apiVersion: kurrent.io/v1
+kind: ControlPlaneConfiguration
+metadata:
+  name: kurrent-cp
+spec:
+  networking:
+    interface: enp3s0
+    ipv6:
+      subnet: fd00:80::/64
+      dhcpRange: fd00:80::100,fd00:80::200
+      dns: fd00:80::1
+      bootServerIp: fd00:80::2
+`
+
+// cpYAMLLegacyFlat 旧平铺 IPv4 字段（必须拒绝）。
+const cpYAMLLegacyFlat = `apiVersion: kurrent.io/v1
+kind: ControlPlaneConfiguration
+metadata:
+  name: kurrent-cp
+spec:
+  networking:
+    interface: enp3s0
+    subnet: 192.168.80.0/24
+    dhcpRange: 192.168.80.50,192.168.80.100
+    gateway: 192.168.80.2
+    dns: 223.5.5.5
+`
+
+// cpYAMLNoFamily 只有 interface、没有任何地址族块（必须拒绝）。
+const cpYAMLNoFamily = `apiVersion: kurrent.io/v1
+kind: ControlPlaneConfiguration
+metadata:
+  name: kurrent-cp
+spec:
+  networking:
+    interface: enp3s0
+`
+
+// cpYAMLNetworkingScalar spec.networking 不是 mapping（必须拒绝）。
+const cpYAMLNetworkingScalar = `apiVersion: kurrent.io/v1
+kind: ControlPlaneConfiguration
+metadata:
+  name: kurrent-cp
+spec:
+  networking: disabled
+`
+
+func TestInitAcceptsIPv4IPv6Networking(t *testing.T) {
+	_, cp, _, _ := newFakeRepo(t)
+	writeControlPlaneConfig(t, cp, cpYAMLIPv6)
+	if err := initRun(initOpts{
+		dir: cp, configFile: filepath.Join(cp, "kurrent.yaml"), healthWait: 100 * time.Millisecond,
+	}); err != nil {
+		t.Fatalf("valid IPv4+IPv6 declaration rejected: %v", err)
+	}
+}
+
+func TestInitAcceptsIPv6OnlyNetworking(t *testing.T) {
+	_, cp, _, _ := newFakeRepo(t)
+	writeControlPlaneConfig(t, cp, cpYAMLIPv6Only)
+	if err := initRun(initOpts{
+		dir: cp, configFile: filepath.Join(cp, "kurrent.yaml"), healthWait: 100 * time.Millisecond,
+	}); err != nil {
+		t.Fatalf("valid IPv6-only declaration rejected: %v", err)
+	}
+	if err := validateControlPlaneConfig([]byte(cpYAML), "kurrent.yaml"); err != nil {
+		t.Fatalf("valid IPv4-only declaration rejected: %v", err)
+	}
+}
+
+func TestValidateControlPlaneConfigIPv6(t *testing.T) {
+	cases := []struct {
+		name    string
+		body    string
+		wantErr string
+	}{
+		{name: "valid IPv4+IPv6", body: cpYAMLIPv6},
+		{name: "valid IPv6-only", body: cpYAMLIPv6Only},
+		{name: "valid IPv4-only", body: cpYAML},
+		{
+			name:    "legacy flat IPv4 fields rejected",
+			body:    cpYAMLLegacyFlat,
+			wantErr: "legacy flat",
+		},
+		{
+			name:    "no address family declared",
+			body:    cpYAMLNoFamily,
+			wantErr: "at least one of spec.networking.ipv4 or spec.networking.ipv6",
+		},
+		{
+			name:    "networking not a mapping",
+			body:    cpYAMLNetworkingScalar,
+			wantErr: "spec.networking must be a mapping",
+		},
+		{
+			name:    "ipv4 block is null",
+			body:    strings.Replace(cpYAML, "    ipv4:\n      subnet: 192.168.80.0/24\n      dhcpRange: 192.168.80.50,192.168.80.100\n      gateway: 192.168.80.2\n      dns: 223.5.5.5\n", "    ipv4:\n", 1),
+			wantErr: "spec.networking.ipv4 must be a mapping",
+		},
+		{
+			name:    "ipv4 block is not a mapping",
+			body:    strings.Replace(cpYAML, "  networking:\n    interface: enp3s0\n", "  networking:\n    interface: enp3s0\n    ipv4: not-a-mapping\n", 1),
+			wantErr: "spec.networking.ipv4 must be a mapping",
+		},
+		{
+			name:    "ipv4 missing gateway",
+			body:    strings.Replace(cpYAML, "      gateway: 192.168.80.2\n", "", 1),
+			wantErr: "spec.networking.ipv4.gateway",
+		},
+		{
+			name:    "ipv4 unknown field",
+			body:    strings.Replace(cpYAML, "      dns: 223.5.5.5\n", "      dns: 223.5.5.5\n      extra: 1\n", 1),
+			wantErr: "spec.networking.ipv4.extra: unknown field",
+		},
+		{
+			name:    "ipv4 loopback subnet",
+			body:    strings.Replace(cpYAML, "192.168.80.0/24", "127.0.0.0/24", 1),
+			wantErr: "loopback",
+		},
+		{
+			name:    "ipv4 link-local subnet",
+			body:    strings.Replace(cpYAML, "192.168.80.0/24", "169.254.0.0/16", 1),
+			wantErr: "link-local",
+		},
+		{
+			name:    "ipv4 multicast subnet",
+			body:    strings.Replace(cpYAML, "192.168.80.0/24", "224.0.0.0/24", 1),
+			wantErr: "multicast",
+		},
+		{
+			name:    "ipv4 subnet overlaps loopback",
+			body:    strings.Replace(cpYAML, "192.168.80.0/24", "0.0.0.0/1", 1),
+			wantErr: "loopback",
+		},
+		{
+			name:    "ipv4 subnet overlaps unspecified",
+			body:    strings.Replace(cpYAML, "192.168.80.0/24", "0.0.0.0/8", 1),
+			wantErr: "unspecified",
+		},
+		{
+			name:    "ipv4 gateway is network address",
+			body:    strings.Replace(cpYAML, "192.168.80.2", "192.168.80.0", 1),
+			wantErr: "network or broadcast",
+		},
+		{
+			name:    "ipv4 gateway is broadcast address",
+			body:    strings.Replace(cpYAML, "192.168.80.2", "192.168.80.255", 1),
+			wantErr: "network or broadcast",
+		},
+		{
+			name:    "ipv4 gateway loopback",
+			body:    strings.Replace(cpYAML, "192.168.80.2", "127.0.0.1", 1),
+			wantErr: "loopback",
+		},
+		{
+			name:    "ipv4 dns unspecified",
+			body:    strings.Replace(cpYAML, "223.5.5.5", "0.0.0.0", 1),
+			wantErr: "unspecified",
+		},
+		{
+			name:    "IPv6 subnet in IPv4 field",
+			body:    strings.Replace(cpYAML, "192.168.80.0/24", "fd00:80::/64", 1),
+			wantErr: "spec.networking.ipv4.subnet",
+		},
+		{
+			name:    "IPv6 gateway in IPv4 field",
+			body:    strings.Replace(cpYAML, "192.168.80.2", "fd00:80::2", 1),
+			wantErr: "spec.networking.ipv4.gateway",
+		},
+		{
+			name:    "IPv6 dns in IPv4 field",
+			body:    strings.Replace(cpYAML, "223.5.5.5", "fd00:80::1", 1),
+			wantErr: "spec.networking.ipv4.dns",
+		},
+		{
+			name:    "IPv6 dhcpRange in IPv4 field",
+			body:    strings.Replace(cpYAML, "192.168.80.50,192.168.80.100", "fd00:80::100,fd00:80::200", 1),
+			wantErr: "spec.networking.ipv4.dhcpRange",
+		},
+		{
+			name:    "IPv4 dhcpRange outside IPv4 subnet",
+			body:    strings.Replace(cpYAML, "192.168.80.50,192.168.80.100", "10.0.0.10,10.0.0.20", 1),
+			wantErr: "spec.networking.ipv4.dhcpRange",
+		},
+		{
+			name:    "IPv4 dhcpRange reversed",
+			body:    strings.Replace(cpYAML, "192.168.80.50,192.168.80.100", "192.168.80.100,192.168.80.50", 1),
+			wantErr: "spec.networking.ipv4.dhcpRange",
+		},
+		{
+			name:    "IPv4 subnet in IPv6 block",
+			body:    strings.Replace(cpYAMLIPv6, "fd00:80::/64", "192.168.80.0/24", 1),
+			wantErr: "spec.networking.ipv6.subnet",
+		},
+		{
+			name:    "malformed IPv6 subnet",
+			body:    strings.Replace(cpYAMLIPv6, "fd00:80::/64", "not-a-cidr", 1),
+			wantErr: "spec.networking.ipv6.subnet",
+		},
+		{
+			name:    "IPv4 dns in IPv6 block",
+			body:    strings.Replace(cpYAMLIPv6, "dns: fd00:80::1", "dns: 223.5.5.5", 1),
+			wantErr: "spec.networking.ipv6.dns",
+		},
+		{
+			name:    "IPv4 dhcpRange in IPv6 block",
+			body:    strings.Replace(cpYAMLIPv6, "fd00:80::100,fd00:80::200", "192.168.80.50,192.168.80.100", 1),
+			wantErr: "spec.networking.ipv6.dhcpRange",
+		},
+		{
+			name:    "IPv6 dhcpRange reversed",
+			body:    strings.Replace(cpYAMLIPv6, "fd00:80::100,fd00:80::200", "fd00:80::200,fd00:80::100", 1),
+			wantErr: "spec.networking.ipv6.dhcpRange",
+		},
+		{
+			name:    "IPv6 dhcpRange outside subnet",
+			body:    strings.Replace(cpYAMLIPv6, "fd00:80::100,fd00:80::200", "fd00:81::10,fd00:81::20", 1),
+			wantErr: "spec.networking.ipv6.dhcpRange",
+		},
+		{
+			name:    "ipv6 block is not a mapping",
+			body:    strings.Replace(cpYAML, "      dns: 223.5.5.5\n", "      dns: 223.5.5.5\n    ipv6: not-a-mapping\n", 1),
+			wantErr: "spec.networking.ipv6",
+		},
+		{
+			name:    "ipv6 block is null",
+			body:    strings.Replace(cpYAML, "      dns: 223.5.5.5\n", "      dns: 223.5.5.5\n    ipv6:\n", 1),
+			wantErr: "spec.networking.ipv6",
+		},
+		{
+			name:    "ipv6 unknown gateway field",
+			body:    strings.Replace(cpYAMLIPv6, "      bootServerIp: fd00:80::2\n", "      bootServerIp: fd00:80::2\n      gateway: fd00:80::1\n", 1),
+			wantErr: "spec.networking.ipv6.gateway: unknown field",
+		},
+		{
+			name:    "IPv6 subnet loopback",
+			body:    strings.Replace(cpYAMLIPv6, "fd00:80::/64", "::1/128", 1),
+			wantErr: "loopback",
+		},
+		{
+			name:    "IPv6 subnet unspecified",
+			body:    strings.Replace(cpYAMLIPv6, "fd00:80::/64", "::/64", 1),
+			wantErr: "unspecified",
+		},
+		{
+			name:    "IPv6 subnet link-local",
+			body:    strings.Replace(cpYAMLIPv6, "fd00:80::/64", "fe80::/64", 1),
+			wantErr: "link-local",
+		},
+		{
+			name:    "IPv6 subnet multicast",
+			body:    strings.Replace(cpYAMLIPv6, "fd00:80::/64", "ff00::/8", 1),
+			wantErr: "multicast",
+		},
+		{
+			name:    "IPv6 dhcpRange mapped",
+			body:    strings.Replace(cpYAMLIPv6, "fd00:80::100,fd00:80::200", "::ffff:192.168.80.1,::ffff:192.168.80.2", 1),
+			wantErr: "IPv4-mapped",
+		},
+		{
+			name:    "IPv6 dhcpRange zone id",
+			body:    strings.Replace(cpYAMLIPv6, "fd00:80::100,fd00:80::200", "fd00:80::100,fd00:80::200%eth0", 1),
+			wantErr: "zone id",
+		},
+		{
+			name:    "IPv6 dhcpRange includes network address",
+			body:    strings.Replace(cpYAMLIPv6, "fd00:80::100,fd00:80::200", "fd00:80::,fd00:80::100", 1),
+			wantErr: "network address",
+		},
+		{
+			name:    "bootServerIp inside DHCP range",
+			body:    strings.Replace(cpYAMLIPv6, "bootServerIp: fd00:80::2", "bootServerIp: fd00:80::150", 1),
+			wantErr: "inside the DHCP range",
+		},
+		{
+			name:    "IPv4-mapped IPv6 subnet",
+			body:    strings.Replace(cpYAMLIPv6, "fd00:80::/64", "::ffff:0:0/96", 1),
+			wantErr: "spec.networking.ipv6.subnet",
+		},
+		{
+			name:    "IPv4-mapped IPv6 dns",
+			body:    strings.Replace(cpYAMLIPv6, "dns: fd00:80::1", "dns: ::ffff:192.168.80.1", 1),
+			wantErr: "spec.networking.ipv6.dns",
+		},
+		{
+			name:    "IPv6 dns with zone id",
+			body:    strings.Replace(cpYAMLIPv6, "dns: fd00:80::1", "dns: fd00:80::1%eth0", 1),
+			wantErr: "spec.networking.ipv6.dns",
+		},
+		{
+			name:    "IPv6 dns loopback",
+			body:    strings.Replace(cpYAMLIPv6, "dns: fd00:80::1", `dns: "::1"`, 1),
+			wantErr: "spec.networking.ipv6.dns",
+		},
+		{
+			name:    "IPv6 dns unspecified",
+			body:    strings.Replace(cpYAMLIPv6, "dns: fd00:80::1", `dns: "::"`, 1),
+			wantErr: "spec.networking.ipv6.dns",
+		},
+		{
+			name:    "IPv6 dns link-local",
+			body:    strings.Replace(cpYAMLIPv6, "dns: fd00:80::1", `dns: "fe80::1"`, 1),
+			wantErr: "spec.networking.ipv6.dns",
+		},
+		{
+			name:    "IPv6 dns multicast",
+			body:    strings.Replace(cpYAMLIPv6, "dns: fd00:80::1", `dns: "ff02::1"`, 1),
+			wantErr: "spec.networking.ipv6.dns",
+		},
+		{
+			name:    "ipv6 block missing subnet",
+			body:    strings.Replace(cpYAMLIPv6, "      subnet: fd00:80::/64\n", "", 1),
+			wantErr: "spec.networking.ipv6.subnet",
+		},
+		{
+			name:    "ipv6 block missing dns",
+			body:    strings.Replace(cpYAMLIPv6, "      dns: fd00:80::1\n", "", 1),
+			wantErr: "spec.networking.ipv6.dns",
+		},
+		{
+			name:    "ipv6 block missing bootServerIp",
+			body:    strings.Replace(cpYAMLIPv6, "      bootServerIp: fd00:80::2\n", "", 1),
+			wantErr: "spec.networking.ipv6.bootServerIp",
+		},
+		{
+			name:    "bootServerIp IPv4 literal",
+			body:    strings.Replace(cpYAMLIPv6, "bootServerIp: fd00:80::2", `bootServerIp: "192.168.80.2"`, 1),
+			wantErr: "spec.networking.ipv6.bootServerIp",
+		},
+		{
+			name:    "bootServerIp CIDR",
+			body:    strings.Replace(cpYAMLIPv6, "bootServerIp: fd00:80::2", `bootServerIp: "fd00:80::2/64"`, 1),
+			wantErr: "spec.networking.ipv6.bootServerIp",
+		},
+		{
+			name:    "bootServerIp with zone id",
+			body:    strings.Replace(cpYAMLIPv6, "bootServerIp: fd00:80::2", `bootServerIp: "fd00:80::2%eth0"`, 1),
+			wantErr: "zone id",
+		},
+		{
+			name:    "bootServerIp IPv4-mapped",
+			body:    strings.Replace(cpYAMLIPv6, "bootServerIp: fd00:80::2", `bootServerIp: "::ffff:192.168.80.2"`, 1),
+			wantErr: "IPv4-mapped",
+		},
+		{
+			name:    "bootServerIp link-local",
+			body:    strings.Replace(cpYAMLIPv6, "bootServerIp: fd00:80::2", `bootServerIp: "fe80::2"`, 1),
+			wantErr: "link-local",
+		},
+		{
+			name:    "bootServerIp unspecified",
+			body:    strings.Replace(cpYAMLIPv6, "bootServerIp: fd00:80::2", `bootServerIp: "::"`, 1),
+			wantErr: "unspecified",
+		},
+		{
+			name:    "bootServerIp multicast",
+			body:    strings.Replace(cpYAMLIPv6, "bootServerIp: fd00:80::2", `bootServerIp: "ff02::1"`, 1),
+			wantErr: "multicast",
+		},
+		{
+			name:    "bootServerIp loopback",
+			body:    strings.Replace(cpYAMLIPv6, "bootServerIp: fd00:80::2", `bootServerIp: "::1"`, 1),
+			wantErr: "loopback",
+		},
+		{
+			name:    "bootServerIp outside subnet",
+			body:    strings.Replace(cpYAMLIPv6, "bootServerIp: fd00:80::2", `bootServerIp: "fd00:81::2"`, 1),
+			wantErr: "outside subnet",
+		},
+		{
+			name:    "bootServerIp is subnet network address",
+			body:    strings.Replace(cpYAMLIPv6, "bootServerIp: fd00:80::2", `bootServerIp: "fd00:80::"`, 1),
+			wantErr: "network address",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateControlPlaneConfig([]byte(tc.body), "kurrent.yaml")
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("err = %v, want error containing %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestResolveControlPlaneDir(t *testing.T) {
 	repo, cp, _, _ := newFakeRepo(t)
 	// --dir 显式
@@ -458,11 +870,27 @@ func TestPrintInitDefaults(t *testing.T) {
 		t.Errorf("print init-defaults output differs from kurrent.yaml.example (edit the example first)")
 	}
 	for _, want := range []string{
-		"kind: ControlPlaneConfiguration", "interface:", "dhcpRange:", "bootstrapTokenTtlMinutes:",
+		"kind: ControlPlaneConfiguration", "interface:", "ipv4:", "dhcpRange:", "bootstrapTokenTtlMinutes:",
+		"# ipv6:", "bootServerIp:",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("print init-defaults is missing %q", want)
 		}
+	}
+	for _, banned := range []string{"host.docker.internal"} {
+		if strings.Contains(got, banned) {
+			t.Errorf("print init-defaults still contains %q", banned)
+		}
+	}
+	// 模板默认把 serverCert.san 留空，由声明的地址族推导生效 SAN；不含旧平铺 IPv4 字段。
+	if !strings.Contains(got, "\n    san: \"\"\n") {
+		t.Error("print init-defaults must leave serverCert.san empty so the SAN is derived from networking")
+	}
+	if strings.Contains(got, "IP:127.0.0.1") {
+		t.Error("print init-defaults hardcodes an explicit SAN; the default SAN is derived from networking")
+	}
+	if err := validateControlPlaneConfig([]byte(got), "template"); err != nil {
+		t.Errorf("print init-defaults output does not pass the structural pre-check: %v", err)
 	}
 }
 
@@ -477,9 +905,15 @@ func TestPrintNodeDefaults(t *testing.T) {
 	}
 	for _, want := range []string{
 		"kind: NodeConfiguration", "backend:", "diskDir:", "nqnBase:", "controlPlane:",
+		"https://[fd00:80::2]", "https://[fd00:80::10]:4840",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("print node-defaults is missing %q", want)
+		}
+	}
+	for _, banned := range []string{"host.docker.internal", "127.0.0.1", "localhost"} {
+		if strings.Contains(got, banned) {
+			t.Errorf("print node-defaults still contains %q", banned)
 		}
 	}
 }

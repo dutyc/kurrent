@@ -39,6 +39,7 @@ kind: NodeConfiguration
 spec:
   agent:
     backend: nvmet
+    storagerIp: 192.168.1.10
     advertiseUrl: "https://127.0.0.1:4840"
     diskDir: {_STATE / "disks"}
     nqnBase: nqn.2026-07.com.test
@@ -78,9 +79,10 @@ def fake_host():
         def __init__(self):
             self.calls: list = []
             self.ports: dict = {
-                DEFAULT_PORT: {"port_id": DEFAULT_PORT, "trsvcid": "4421",
-                               "traddr": "0.0.0.0", "adrfam": "ipv4",
-                               "tsas": "tls1.3", "subsystems": set()},
+                DEFAULT_PORT: {"port_id": DEFAULT_PORT, "trtype": "tcp",
+                               "trsvcid": "4421", "traddr": "0.0.0.0",
+                               "adrfam": "ipv4", "tsas": "tls1.3",
+                               "ready": True, "subsystems": set()},
             }
             self.subsystems: dict = {}
             self.hosts: dict = {}
@@ -107,18 +109,23 @@ def fake_host():
 
         def capabilities(self):
             self._check()
-            return {"backend": "nvmet", "cd": False,
-                    "port": {"port_id": DEFAULT_PORT, "trsvcid": "4421",
-                             "traddr": "0.0.0.0", "adrfam": "ipv4",
-                             "tsas": "tls1.3"}}
+            port = self.ports.get(DEFAULT_PORT)
+            return {"backend": "nvmet", "cd": False, "port": ({
+                "port_id": port["port_id"], "trtype": port.get("trtype", "tcp"),
+                "adrfam": port["adrfam"], "traddr": port["traddr"],
+                "trsvcid": port["trsvcid"], "tsas": port["tsas"],
+                "ready": self.tls_ready,
+            } if port else None)}
 
         def topology(self):
             self._check()
             return {
                 "ports": [{
-                    "port_id": p["port_id"], "trsvcid": p["trsvcid"],
-                    "traddr": p["traddr"], "adrfam": p["adrfam"],
-                    "tsas": p["tsas"], "subsystems": sorted(p["subsystems"]),
+                    "port_id": p["port_id"], "trtype": p.get("trtype", "tcp"),
+                    "trsvcid": p["trsvcid"], "traddr": p["traddr"],
+                    "adrfam": p["adrfam"], "tsas": p["tsas"],
+                    "ready": p.get("ready", True),
+                    "subsystems": sorted(p["subsystems"]),
                     "protected": p["port_id"] == DEFAULT_PORT,
                 } for p in self.ports.values()],
                 "subsystems": [{
@@ -145,9 +152,11 @@ def fake_host():
             if port_id in self.ports:
                 raise NvmetHostError(409, "port exists")
             self.calls.append(("create_port", port_id))
-            self.ports[port_id] = {"port_id": port_id, "trsvcid": str(trsvcid),
+            self.ports[port_id] = {"port_id": port_id, "trtype": "tcp",
+                                   "trsvcid": str(trsvcid),
                                    "traddr": traddr, "adrfam": adrfam,
-                                   "tsas": "tls1.3", "subsystems": set()}
+                                   "tsas": "tls1.3", "ready": True,
+                                   "subsystems": set()}
             return {"port_id": port_id}
 
         def delete_port(self, port_id):

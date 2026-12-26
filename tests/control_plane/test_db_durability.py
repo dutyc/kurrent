@@ -39,9 +39,10 @@ def test_uncommitted_write_does_not_survive_crash(tmp_path):
     conf = tmp_path / "kurrent.yaml"
     conf.write_text(
         "apiVersion: kurrent.io/v1\nkind: ControlPlaneConfiguration\nmetadata:\n  name: db-test\n"
-        "spec:\n  networking:\n    interface: eth-test0\n    subnet: 192.168.80.0/24\n"
-        "    dhcpRange: 192.168.80.50,192.168.80.100\n    gateway: 192.168.80.2\n"
-        "    dns: 223.5.5.5\n",
+        "spec:\n  networking:\n    interface: eth-test0\n    ipv4:\n"
+        "      subnet: 192.168.80.0/24\n"
+        "      dhcpRange: 192.168.80.50,192.168.80.100\n      gateway: 192.168.80.2\n"
+        "      dns: 223.5.5.5\n",
         encoding="utf-8",
     )
     env = {**os.environ, "KURRENT_CONFIG_FILE": str(conf)}

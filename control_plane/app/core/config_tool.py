@@ -54,7 +54,12 @@ def run(cmd: str, raw: str) -> int:
     else:
         # 人类可读摘要；哈希用于与运行态 /config 对照
         net = cfg.spec.networking
-        print(f"ok: {cfg.metadata.name} network={net.subnet} dhcp={net.dhcp_range} "
+        families = []
+        if net.ipv4 is not None:
+            families.append(f"ipv4={net.ipv4.subnet} dhcp={net.ipv4.dhcp_range}")
+        if net.ipv6 is not None:
+            families.append(f"ipv6={net.ipv6.subnet} dhcp={net.ipv6.dhcp_range}")
+        print(f"ok: {cfg.metadata.name} network={' '.join(families)} "
               f"configHash={config_hash(cfg)}")
     return 0
 

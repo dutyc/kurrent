@@ -40,6 +40,7 @@ def _valid_node() -> dict:
         "spec": {
             "agent": {
                 "backend": "nvmet",
+                "storagerIp": "192.168.1.10",
                 "advertiseUrl": "https://10.0.0.1:4840",
                 "diskDir": "/data/storager_img",
                 "nqnBase": "nqn.2026-07.com.kurrent",
@@ -55,23 +56,69 @@ CORPUS = [
     {**_valid_node(), "kind": "Other"},
     {**_valid_node(), "metadata": {"name": "3f2a9c1d8b7e"}},
     {**_valid_node(), "metadata": {"remark": "production storage"}},
-    {**_valid_node(), "spec": {"agent": {"diskDir": "/x", "nqnBase": "nqn.2026-07.com.x"}}},
-    {**_valid_node(), "spec": {"agent": {"diskDir": "relative", "nqnBase": "nqn.2026-07.com.x"},
+    {**_valid_node(), "spec": {"agent": {"storagerIp": "192.168.1.10",
+                                        "diskDir": "/x", "nqnBase": "nqn.2026-07.com.x"}}},
+    {**_valid_node(), "spec": {"agent": {"storagerIp": "192.168.1.10",
+                                        "diskDir": "relative", "nqnBase": "nqn.2026-07.com.x"},
                               "controlPlane": {"url": "https://10.0.0.1"}}},
-    {**_valid_node(), "spec": {"agent": {"diskDir": "/x", "nqnBase": "bad"},
+    {**_valid_node(), "spec": {"agent": {"storagerIp": "192.168.1.10",
+                                        "diskDir": "/x", "nqnBase": "bad"},
                               "controlPlane": {"url": "https://10.0.0.1"}}},
-    {**_valid_node(), "spec": {"agent": {"diskDir": "/x", "nqnBase": "nqn.2026-07.com.x",
+    {**_valid_node(), "spec": {"agent": {"storagerIp": "192.168.1.10",
+                                        "diskDir": "/x", "nqnBase": "nqn.2026-07.com.x",
                                         "unknownField": 1},
                               "controlPlane": {"url": "https://10.0.0.1"}}},
-    {**_valid_node(), "spec": {"agent": {"diskDir": "/x", "nqnBase": "nqn.2026-07.com.x"},
+    {**_valid_node(), "spec": {"agent": {"storagerIp": "192.168.1.10",
+                                        "diskDir": "/x", "nqnBase": "nqn.2026-07.com.x"},
                               "controlPlane": {"url": "ftp://10.0.0.1"}}},
-    {**_valid_node(), "spec": {"agent": {"diskDir": "/x", "nqnBase": "nqn.2026-07.com.x",
-                                        "storagerIp": "192.168.1.10"},
+    {**_valid_node(), "spec": {"agent": {"storagerIp": "host.docker.internal",
+                                        "diskDir": "/x", "nqnBase": "nqn.2026-07.com.x"},
                               "controlPlane": {"url": "https://10.0.0.1"}}},
-    {**_valid_node(), "spec": {"agent": {"diskDir": "/x", "nqnBase": "nqn.2026-07.com.x",
-                                        "storagerIp": "host.docker.internal"},
+    {**_valid_node(), "spec": {"agent": {"diskDir": "/x", "nqnBase": "nqn.2026-07.com.x"},
+                              "controlPlane": {"url": "https://10.0.0.1"}}},
+    {**_valid_node(), "spec": {"agent": {"backend": "stgt", "diskDir": "/x",
+                                        "nqnBase": "nqn.2026-07.com.x"},
+                              "controlPlane": {"url": "https://10.0.0.1"}}},
+    {**_valid_node(), "spec": {"agent": {"backend": "lio", "diskDir": "/x",
+                                        "nqnBase": "nqn.2026-07.com.x"},
+                              "controlPlane": {"url": "https://10.0.0.1"}}},
+    {**_valid_node(), "spec": {"agent": {"storagerIp": "fe80::1%eth0",
+                                        "diskDir": "/x", "nqnBase": "nqn.2026-07.com.x"},
+                              "controlPlane": {"url": "https://10.0.0.1"}}},
+    {**_valid_node(), "spec": {"agent": {"storagerIp": "::ffff:192.168.1.10",
+                                        "diskDir": "/x", "nqnBase": "nqn.2026-07.com.x"},
+                              "controlPlane": {"url": "https://10.0.0.1"}}},
+    {**_valid_node(), "spec": {"agent": {"storagerIp": "2001:db8::10",
+                                        "diskDir": "/x", "nqnBase": "nqn.2026-07.com.x"},
+                              "controlPlane": {"url": "https://10.0.0.1"}}},
+    {**_valid_node(), "spec": {"agent": {"storagerIp": "fd00::10",
+                                        "diskDir": "/x", "nqnBase": "nqn.2026-07.com.x"},
+                              "controlPlane": {"url": "https://10.0.0.1"}}},
+    {**_valid_node(), "spec": {"agent": {"storagerIp": "::",
+                                        "diskDir": "/x", "nqnBase": "nqn.2026-07.com.x"},
+                              "controlPlane": {"url": "https://10.0.0.1"}}},
+    {**_valid_node(), "spec": {"agent": {"storagerIp": "::1",
+                                        "diskDir": "/x", "nqnBase": "nqn.2026-07.com.x"},
+                              "controlPlane": {"url": "https://10.0.0.1"}}},
+    {**_valid_node(), "spec": {"agent": {"storagerIp": "fe80::1",
+                                        "diskDir": "/x", "nqnBase": "nqn.2026-07.com.x"},
+                              "controlPlane": {"url": "https://10.0.0.1"}}},
+    {**_valid_node(), "spec": {"agent": {"storagerIp": "ff02::1",
+                                        "diskDir": "/x", "nqnBase": "nqn.2026-07.com.x"},
                               "controlPlane": {"url": "https://10.0.0.1"}}},
 ]
+
+for _bad_url in (
+    "https://[fd00:80::2]:",
+    "https://host?x=1", "https://host#frag",
+    "https://bad_host!", "https://0.0.0.0", "https://224.0.0.1",
+):
+    _node = _valid_node()
+    _node["spec"]["controlPlane"]["url"] = _bad_url
+    CORPUS.append(_node)
+    _node = _valid_node()
+    _node["spec"]["agent"]["advertiseUrl"] = _bad_url
+    CORPUS.append(_node)
 
 
 def _outcome(model, data: dict):
@@ -119,3 +166,36 @@ def test_validation_outcomes_identical(schemas):
     for data in CORPUS:
         assert _outcome(agent.NodeConfiguration, data) == \
             _outcome(nvmet.NodeConfiguration, data), data
+
+
+def test_node_and_control_plane_yaml_examples_validate(schemas):
+    agent, nvmet = schemas
+    node_doc = yaml.safe_load((ROOT / "storager" / "kurrent.yaml.example").read_text(encoding="utf-8"))
+    assert _outcome(agent.NodeConfiguration, node_doc) == ("ok", [])
+    assert _outcome(nvmet.NodeConfiguration, node_doc) == ("ok", [])
+
+    from control_plane.app.core.config_schema import ControlPlaneConfiguration
+    cp_doc = yaml.safe_load(
+        (ROOT / "control_plane" / "kurrent.yaml.example").read_text(encoding="utf-8"))
+    cp = ControlPlaneConfiguration.model_validate(cp_doc)
+    assert cp.spec.networking.interface == "enp3s0"
+    assert cp.spec.networking.ipv4 is not None
+    assert cp.spec.networking.ipv6 is None
+
+    cp_doc["spec"]["networking"]["ipv6"] = {
+        "subnet": "fd00:80::/64",
+        "dhcpRange": " fd00:80::100 , fd00:80::200\n",
+        "dns": "fd00:80::1",
+        "bootServerIp": "fd00:80::2",
+    }
+    dual = ControlPlaneConfiguration.model_validate(cp_doc)
+    assert dual.spec.networking.ipv6 is not None
+    assert dual.spec.networking.ipv6.dhcp_range == "fd00:80::100,fd00:80::200"
+
+    cp_doc["spec"]["networking"].pop("ipv4")
+    ipv6_only = ControlPlaneConfiguration.model_validate(cp_doc)
+    assert ipv6_only.spec.networking.ipv4 is None
+
+    cp_doc["spec"]["networking"]["interface"] = " enp3s0 "
+    with pytest.raises(ValidationError):
+        ControlPlaneConfiguration.model_validate(cp_doc)

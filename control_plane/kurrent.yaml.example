@@ -12,12 +12,19 @@ spec:
   # PXE deployment network declaration:
   # the control plane renders dnsmasq.conf from this block at startup (the YAML is authoritative;
   # the conf is derived). Do not edit dnsmasq.conf by hand.
+  # interface is required; declare ipv4, ipv6, or both (at least one).
   networking:
     interface: enp3s0                  # Bind interface (dnsmasq interface= + bind-interfaces)
-    subnet: 192.168.80.0/24            # Service subnet (CIDR; the netmask is derived)
-    dhcpRange: 192.168.80.50,192.168.80.100   # DHCP pool start/end
-    gateway: 192.168.80.2              # dhcp-option=3
-    dns: 223.5.5.5                     # dhcp-option=6
+    ipv4:                              # DHCPv4 network on the declared interface
+      subnet: 192.168.80.0/24          # Service subnet (CIDR; the netmask is derived)
+      dhcpRange: 192.168.80.50,192.168.80.100   # DHCP pool start/end
+      gateway: 192.168.80.2            # dhcp-option=3
+      dns: 223.5.5.5                   # dhcp-option=6
+    # ipv6:                            # DHCPv6 pool + router advertisements on the same interface
+    #   subnet: fd00:80::/64           # IPv6 prefix (prefix length derived from the CIDR)
+    #   dhcpRange: fd00:80::100,fd00:80::200   # DHCPv6 pool start/end
+    #   dns: fd00:80::1                # DHCPv6 option6:dns-server
+    #   bootServerIp: fd00:80::2       # Control-plane IPv6 address (added to the server certificate SAN)
   # Component PKI policy (three root CAs users/nodes/control, agent_id-bound bootstrap
   # tokens, and certificate rotation)
   pki:
@@ -30,7 +37,9 @@ spec:
   # TOFU boot-chain server certificate (self-signed, generated idempotently at startup;
   # nginx mounts state/certs read-only)
   serverCert:
-    san: "IP:127.0.0.1,DNS:localhost"
+    # Empty san derives the effective SAN from networking (IPv4 default loopback/localhost
+    # plus ipv6.bootServerIp when declared); set explicit IP:/DNS: entries to override.
+    san: ""
     days: 3650
     # Re-issue when the declaration changes (default false: report drift only; re-issuing
     # changes the TOFU fingerprint)

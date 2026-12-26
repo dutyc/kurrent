@@ -20,9 +20,9 @@ Kurrent 把物理设备、存储节点与控制面组织成一套可启动、可
 Controller 是管理中枢，决定谁能启动、启动哪块盘、盘放在哪里。
 
 - 控制面 HTTP 服务只监听容器内的 unix socket（本机进程间通信套接字），不直接暴露网络端口；nginx 以 443 端口作为统一管理入口，提供 WebUI 与管理面 API。
-- 签名固件的引导请求走独立的 4443 端口，nginx 在这个入口只转发 `/boot-vars`、`/devices/report`、`/devices/challenge` 三个引导端点，把引导流量与管理流量隔开。
+- 签名固件的引导请求走独立的 4443 端口，nginx 在这个入口只转发 `/boot/phase`、`/devices/enroll-report`、`/boot-vars`、`/devices/report`、`/devices/challenge` 五个引导端点，把引导流量与管理流量隔开。
 - 80 端口只做一件事：把 HTTP 请求重定向到 HTTPS。
-- dnsmasq 以 host 网络模式运行，提供 DHCP、TFTP 与引导文件分发，是设备开机后最先接触到的服务。
+- 控制面、nginx、dnsmasq 与存储节点组件统一使用宿主网络并直接监听宿主端口；管理/引导端口的监听地址族由 `spec.networking` 声明决定。dnsmasq 提供 DHCP/DHCPv6、RA、TFTP/TFTPv6 与引导文件分发，是设备开机后最先接触到的服务。
 
 控制面台账、会话、用户与审计持久化在仓库外状态根下的 `control-plane/state/kurrent.db`（SQLite，WAL、0600）；CA 私钥以 AES-256-GCM 密文保存在状态根内，由状态根之外的主密钥解密；`control-plane/dnsmasq/` 等派生文件仍在磁盘。系统状态根为 `/var/lib/kurrent`，系统主密钥为 `/etc/kurrent/ca-master.key`（root 0400）。控制面声明是唯一的权威输入，`dnsmasq.conf` 等派生文件在启动时按声明渲染，不手工维护。
 
@@ -99,7 +99,7 @@ NQN（NVMe Qualified Name）是 NVMe 子系统的全局唯一名称，系统盘�
 
 ## 引导链路
 
-设备启动从 DHCP 与 TFTP 开始：设备先取得 iPXE 引导程序与脚本指针，再经 HTTPS 取回后续配置。
+设备启动从 DHCP/DHCPv6 与 TFTP/TFTPv6 首跳开始：设备先取得 iPXE 引导程序与脚本入口，再经 HTTPS 取回后续配置。
 
 设备身份来自 TPM 2.0 芯片内一把不可导出的证明密钥（AK）。每次引导，固件用这把密钥对 PCR 0/2/4/7 生成 quote，证明自己运行在预期的平台上。PCR 是记录固件与启动配置的平台寄存器，quote 是 TPM 对这些寄存器当前值的签名报告。未知 MAC 只有在部署注册窗口开启、携带有效 AK 且 Secure Boot 开启时才进入设备池。
 
@@ -156,12 +156,13 @@ NQN（NVMe Qualified Name）是 NVMe 子系统的全局唯一名称，系统盘�
 | --- | --- | --- |
 | 53 | UDP/TCP | dnsmasq DNS |
 | 67 / 69 | UDP | DHCP / TFTP |
+| 547 | UDP | DHCPv6（启用 `spec.networking.ipv6` 时） |
 | 80 | TCP | 仅 301 升级到 443 |
-| 443 | TCP | 管理入口：WebUI、管理面 API 与未签名调试脚本 |
-| 4443 | TCP | 引导 HTTPS：`/boot-vars`、`/devices/report`、`/devices/challenge`，只对引导网段放通 |
+| 443 | TCP | 管理入口：WebUI、管理面 API、未签名调试脚本与 IPv6 首跳脚本 `/boot/ipxe` |
+| 4443 | TCP | 引导 HTTPS：`/boot/phase`、`/devices/enroll-report`、`/boot-vars`、`/devices/report`、`/devices/challenge`，只对引导网段放通 |
 | — | unix socket | 控制面管理面；nginx 与健康检查访问 |
 
-控制面进程本身不监听 TCP 端口，也不挂载 `docker.sock`。
+控制面进程本身不监听 TCP 端口，也不挂载 `docker.sock`。启用控制面 IPv6 网络声明时，80/443/4443 增加 `[::]` 监听（`ipv6only=on`），dnsmasq 增加 DHCPv6/RA；数据面 4421 的监听地址族按存储节点 `storagerIp` 选择。存储节点声明中的 `storagerIp`、`advertiseUrl` 或 `controlPlane.url` 含 IPv6 字面量时，Agent 4840 绑定双栈 `::` 同时监听 IPv4 与 IPv6；否则绑定 `0.0.0.0`。
 
 ### 存储节点
 
@@ -176,7 +177,7 @@ NQN（NVMe Qualified Name）是 NVMe 子系统的全局唯一名称，系统盘�
 
 ### 设备
 
-设备只需要能访问 DHCP、TFTP、HTTPS 与存储节点的数据面端口，不直接访问控制面管理面。
+设备只需要能访问 DHCP、DHCPv6、TFTP、HTTPS 与存储节点的数据面端口，不直接访问控制面管理面。
 
 ## 故障域
 
@@ -186,14 +187,14 @@ NQN（NVMe Qualified Name）是 NVMe 子系统的全局唯一名称，系统盘�
 | --- | --- |
 | 控制面停止 | 新开通、新引导、配置修改与审计停止；已建立的 NVMe/TCP I/O 继续 |
 | nginx 停止 | 管理面与引导链 HTTPS 不可用；数据面不受影响 |
-| dnsmasq 停止 | 新设备无法 DHCP/TFTP 引导；已运行系统不受影响 |
+| dnsmasq 停止 | 新设备无法 DHCP/DHCPv6 与 TFTP/TFTPv6 引导；已运行系统不受影响 |
 | 单个存储节点停止 | 该节点上的盘无法启动或 I/O 中断；其他节点不受影响 |
 | 控制面宿主损坏 | 需要从状态根与主密钥备份恢复；丢失 PKI/证书会导致组件重新 enroll、设备重新信任，丢失主密钥无法解密 CA 私钥 |
 | 设备损坏 | 换绑到新设备；系统盘与 Worker 身份保留 |
 
 ## 协议演进
 
-数据面已从 iSCSI 迁移到 NVMe-oF（NVMe/TCP）。固件主分支包含完整补丁集（`0001`–`0011`），整机冷启动已在多个发行版通过验收。
+数据面已从 iSCSI 迁移到 NVMe-oF（NVMe/TCP）。固件主分支包含完整补丁集（`0001`–`0014`），整机冷启动已在多个发行版通过验收。
 
 这次迁移没有改变架构语义：无状态计算、盘机解耦、从 MAC 到引导的身份链都不依赖具体传输协议。存储后端差异已由 Agent 抽象，更换传输层不触碰上层设计。iSCSI 在主分支已无存活的引导路径，历史实现保留在 `iscsi-classic` 分支。
 
@@ -203,7 +204,7 @@ NQN（NVMe Qualified Name）是 NVMe 子系统的全局唯一名称，系统盘�
 - 引导菜单、超时与默认盘由控制面投影，不写入盘内，因此调整启动行为不需要改盘。
 - 固件由独立仓库按补丁构建，可在上游基线上重建。
 
-后续方向（高可用、IPv6、ARM、数据盘）见[路线图](../../about/roadmap.md)。
+后续方向（高可用、ARM、数据盘）见[路线图](../../about/roadmap.md)。
 
 当前架构是现有约束下作出的取舍，会随约束变化继续调整。目标是计算、存储与身份不再绑定单机，系统可以整体调度、迁移与重建；组件划分、协议与部署方式都可以随约束更换。
 

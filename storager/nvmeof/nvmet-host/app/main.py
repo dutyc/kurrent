@@ -7,7 +7,8 @@ docker-default AppArmor 会拒绝 configfs 写入，容器需豁免 AppArmor（�
 直接操作内核 configfs（/sys/kernel/config/nvmet）——subsystem/namespace/port/hosts(dhchap_key)。
 数据面默认端口：NVMe/TCP TLS 1.3（默认 4421，`addr_tsas=tls1.3`，内核同时把 `treq` 置
 required）——默认全链路加密，固件段（iPXE sanboot）与内核段（GRUB 之后）共用本口；
-该端口受保护并由启动流程确保；附加端口经 API 创建，同样强制 TLS 1.3 且拒绝明文。
+该端口受保护并由启动流程确保；监听地址族由节点声明 `spec.agent.storagerIp` 决定
+（IPv4 → `ipv4`/`0.0.0.0`，IPv6 → `ipv6`/`::`）。附加端口经 API 创建，同样强制 TLS 1.3 且拒绝明文。
 历史明文口（4420）已撤除，升级时由启动清理收敛。
 TLS 端不需要 configfs 侧密钥配置，只需把 psk key 注入内核全局 `.nvme` keyring（见 NvmePskKeyring）。
 Agent 是唯一调用方（持有 nodes CA 签发的 client cert，经共享卷 UDS 访问）。
@@ -40,17 +41,35 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, model_validator
 
 from .config import (  # noqa: E402
     CONFIG, DEFAULT_BOOTSTRAP_TOKEN_FILE, DEFAULT_HOST_DISK_DIR,
-    DEFAULT_HOST_SOCKET, DEFAULT_PKI_DIR, NODE_ID,
+    DEFAULT_HOST_SOCKET, DEFAULT_PKI_DIR, NODE_ID, _parse_data_plane_ip,
 )
 from .pki_client import build_client, ensure_pki
 from .ownership import align_tree
 from . import security
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+
+
+def _derive_data_plane_addr(storager_ip: str) -> tuple[str, str]:
+    """由节点 storagerIp 推导受保护数据面端口的地址族与通配监听地址（单族，fail-closed）。"""
+    raw = (storager_ip or "").strip() if isinstance(storager_ip, str) else ""
+    if not raw:
+        raise RuntimeError(
+            "invalid node configuration: spec.agent.storagerIp is required "
+            "to derive the data-plane listen address")
+    try:
+        ip = _parse_data_plane_ip(raw, "spec.agent.storagerIp")
+    except ValueError as exc:
+        raise RuntimeError(f"invalid node configuration: {exc}") from None
+    return ("ipv6", "::") if ip.version == 6 else ("ipv4", "0.0.0.0")
+
+
+# 数据面地址族由 storagerIp 决定（单族）：缺失/非法在启动阶段阻断，不回退 IPv4
+TLS_ADRFAM, TLS_TRADDR = _derive_data_plane_addr(CONFIG.spec.agent.storager_ip)
 
 # 组件 PKI 引导/轮换：证书未就绪抛错阻断启动（与 storager-agent 同语义）
 ensure_pki()
@@ -141,10 +160,14 @@ def _safe_addr(adrfam: str, traddr: str) -> tuple[str, str]:
     addr = (traddr or "").strip() if isinstance(traddr, str) else ""
     if fam not in ("ipv4", "ipv6"):
         raise InvalidInput("invalid adrfam")
+    if "%" in addr:
+        raise InvalidInput("invalid traddr")
     try:
         ip = ipaddress.ip_address(addr)
     except ValueError:
         raise InvalidInput("invalid traddr") from None
+    if ip.version == 6 and ip.ipv4_mapped is not None:
+        raise InvalidInput("invalid traddr")
     if (fam == "ipv4" and ip.version != 4) or (fam == "ipv6" and ip.version != 6):
         raise InvalidInput("traddr does not match adrfam")
     return fam, str(ip)
@@ -212,7 +235,7 @@ class NvmePskKeyring:
       只要把 psk key 放进去；tlshd 握手时用 ClientHello 里的 identity 在 keyring 里搜同名 key。
     - 一条 psk key：**description == PSK identity**，**payload == PSK 字节**（两端共用同一条）。
     - identity = `NVMe0R01 <hostnqn> <subsysnqn>`：ver 0 不带 digest，内核按**前缀**匹配，
-      省掉 digest 计算（发起端用同一条，见 initramfs-nbft）。
+      省掉 digest 计算（发起端用同一条，见 initramfs-nvmeof）。
     - `.nvme` 是**独立 keyring、不挂任何 session**（按名字搜不到），只能读 /proc/keys 取 serial；
       `add_key`/`keyctl` 无 libkeyutils 也可，直接内核 syscall。
 
@@ -371,12 +394,14 @@ class NvmetManager:
 
     def __init__(self, root: str = CONFIGFS_NVMET, tls_port_id: str = TLS_PORT_ID,
                  tls_trsvcid: str = TLS_TRSVCID,
+                 tls_adrfam: str = "ipv4", tls_traddr: str = "0.0.0.0",
                  legacy_plain_port_id: str = LEGACY_PLAIN_PORT_ID,
                  legacy_plain_trsvcid: str = LEGACY_PLAIN_TRSVCID,
                  keyring: "NvmePskKeyring | None" = None):
         self.root = root
         self.tls_port_id = tls_port_id
         self.tls_trsvcid = tls_trsvcid
+        self.tls_adrfam, self.tls_traddr = _safe_addr(tls_adrfam, tls_traddr)
         self.legacy_plain_port_id = legacy_plain_port_id
         self.legacy_plain_trsvcid = legacy_plain_trsvcid
         self.keyring = keyring if keyring is not None else NvmePskKeyring()
@@ -474,13 +499,19 @@ class NvmetManager:
             raise
         return self._read_port_attrs(port_id)
 
-    def create_port(self, port_id: str, trsvcid: str, traddr: str = "0.0.0.0",
+    def create_port(self, port_id: str, trsvcid: str, traddr: str | None = None,
                     adrfam: str = "ipv4") -> dict[str, Any]:
         """创建附加 TLS 1.3 TCP 端口（同属性幂等，不同属性 409，默认端口受保护）。"""
         pid = _safe_port_id(port_id)
         if self.tls_port_id and pid == self.tls_port_id:
             raise Conflict(f"port {pid} is the protected data-plane port")
         trsvcid = _safe_trsvcid(trsvcid)
+        fam = adrfam.strip().lower() if isinstance(adrfam, str) else ""
+        if not (traddr or "").strip():
+            if fam == "ipv4":
+                traddr = "0.0.0.0"
+            elif fam == "ipv6":
+                traddr = "::"
         adrfam, traddr = _safe_addr(adrfam, traddr)
         desired = {"trtype": "tcp", "adrfam": adrfam, "traddr": traddr,
                    "trsvcid": trsvcid, "tsas": "tls1.3"}
@@ -556,7 +587,7 @@ class NvmetManager:
         pid = _safe_port_id(self.tls_port_id)
         trsvcid = _safe_trsvcid(self.tls_trsvcid)
         port = self._port_path(pid)
-        desired = {"trtype": "tcp", "adrfam": "ipv4", "traddr": "0.0.0.0",
+        desired = {"trtype": "tcp", "adrfam": self.tls_adrfam, "traddr": self.tls_traddr,
                    "trsvcid": trsvcid, "tsas": "tls1.3"}
         if os.path.isdir(port):
             actual = self._read_port_attrs(pid)
@@ -564,11 +595,12 @@ class NvmetManager:
                 if actual != desired:
                     log.warning("protected port %s has unexpected attributes %s; "
                                 "replacing with TLS 1.3", pid, actual)
-                    self._replace_protected_port(pid, trsvcid, "0.0.0.0", "ipv4")
+                    self._replace_protected_port(
+                        pid, trsvcid, self.tls_traddr, self.tls_adrfam)
             else:
-                self._configure_tls_port(pid, trsvcid, "0.0.0.0", "ipv4")
+                self._configure_tls_port(pid, trsvcid, self.tls_traddr, self.tls_adrfam)
         else:
-            self._configure_tls_port(pid, trsvcid, "0.0.0.0", "ipv4")
+            self._configure_tls_port(pid, trsvcid, self.tls_traddr, self.tls_adrfam)
         actual = self._read_port_attrs(pid)
         self.tls_ready = True
         return {
@@ -1110,7 +1142,7 @@ class NvmetManager:
             return None
 
 
-manager = NvmetManager()
+manager = NvmetManager(tls_adrfam=TLS_ADRFAM, tls_traddr=TLS_TRADDR)
 
 
 # ============================ 请求模型 + 鉴权 ============================
@@ -1121,10 +1153,20 @@ class PortCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     port_id: str
     trsvcid: str
-    traddr: str = "0.0.0.0"
+    traddr: str | None = None
     adrfam: str = "ipv4"
     tsas: str | None = None
     plaintext: bool | None = None
+
+    @model_validator(mode="after")
+    def _derive_traddr(self) -> "PortCreate":
+        if not (self.traddr or "").strip():
+            fam = self.adrfam.strip().lower() if isinstance(self.adrfam, str) else ""
+            if fam == "ipv4":
+                self.traddr = "0.0.0.0"
+            elif fam == "ipv6":
+                self.traddr = "::"
+        return self
 
 
 class SubsystemCreate(BaseModel):
@@ -1221,6 +1263,7 @@ def capabilities():
         "topology": True,
         "port": ({
             "port_id": manager.tls_port_id, "trtype": "tcp",
+            "adrfam": manager.tls_adrfam, "traddr": manager.tls_traddr,
             "trsvcid": manager.tls_trsvcid, "tsas": "tls1.3",
             "ready": manager.tls_ready,
         } if manager.tls_enabled else None),

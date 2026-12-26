@@ -6,9 +6,8 @@ NVMET_CONFIGFS 重定向到临时目录（mock configfs），PKI 引导跳过（
 import .config 即加载，不再读 NVMET_HOST_*/KURRENT_* 业务 env）；
 模块以独立名字 nvmet_host_main 加载，避免与 Agent 的 app 包名冲突。
 main.py 顶层 `from .config import CONFIG` / `from .pki_client import ensure_pki`
-相对导入无 parent package：预注册 app 包 + 本目录 config/pki_client——无论 Agent
-测试是否先行占用 sys.modules["app"]，此处都覆盖 app.config / app.pki_client 为
-本组件实现（同一组件 PKI 客户端，行为一致）。
+相对导入无 parent package：预注册独立包 nvmet_host_app + 本目录 config/pki_client，
+不占用 Agent 测试使用的 `app` 包名，两个测试目录可在同一进程内任意顺序加载。
 """
 
 import importlib.util
@@ -46,6 +45,7 @@ kind: NodeConfiguration
 spec:
   agent:
     backend: nvmet
+    storagerIp: 192.168.1.10
     diskDir: /tmp/disks
     nqnBase: nqn.2026-07.com.test
   controlPlane:
@@ -57,28 +57,28 @@ os.environ["KURRENT_CONFIG_FILE"] = str(_CONF_FILE)
 os.environ["NVMET_CONFIGFS"] = str(_STATE / "configfs-nvmet")
 
 # main.py 顶层相对导入 .config/.pki_client：spec 加载的模块无 parent package，
-# 预注册 app 包 + 本目录 config/pki_client（覆盖 Agent 测试先行导入的同名模块）
-if "app" not in sys.modules:
-    _app_pkg = types.ModuleType("app")
-    _app_pkg.__path__ = []
-    sys.modules["app"] = _app_pkg
+# 预注册独立包（避免占用 Agent 测试的 `app` 包名）并载入本目录模块。
+_PKG = "nvmet_host_app"
+_app_pkg = types.ModuleType(_PKG)
+_app_pkg.__path__ = []
+sys.modules[_PKG] = _app_pkg
 for _name in ("node_id", "config", "pki_client", "ownership", "security"):
     _spec = importlib.util.spec_from_file_location(
-        f"app.{_name}", _SPEC_DIR / f"{_name}.py")
+        f"{_PKG}.{_name}", _SPEC_DIR / f"{_name}.py")
     _mod = importlib.util.module_from_spec(_spec)
-    sys.modules[f"app.{_name}"] = _mod
+    sys.modules[f"{_PKG}.{_name}"] = _mod
     _spec.loader.exec_module(_mod)
 # 容器内路径/凭据常量重定向到测试状态目录：pki/cp-ca/引导凭据属部署清单 compose 职责，
 # 测试环境不依赖宿主挂载（ensure_pki 走 ready 分支，不实际使用 cp-ca/token）
-sys.modules["app.config"].DEFAULT_PKI_DIR = str(_PKI_DIR)
-sys.modules["app.config"].DEFAULT_CP_CA = str(_STATE / "cp-ca.crt")
-sys.modules["app.config"].DEFAULT_BOOTSTRAP_TOKEN_FILE = str(_STATE / "bootstrap-token")
+sys.modules[f"{_PKG}.config"].DEFAULT_PKI_DIR = str(_PKI_DIR)
+sys.modules[f"{_PKG}.config"].DEFAULT_CP_CA = str(_STATE / "cp-ca.crt")
+sys.modules[f"{_PKG}.config"].DEFAULT_BOOTSTRAP_TOKEN_FILE = str(_STATE / "bootstrap-token")
 
 _spec = importlib.util.spec_from_file_location(
     "nvmet_host_main", _SPEC_DIR / "main.py")
 main = importlib.util.module_from_spec(_spec)
 sys.modules["nvmet_host_main"] = main
-main.__package__ = "app"  # 相对导入 .pki_client 的父包上下文
+main.__package__ = _PKG  # 相对导入 .pki_client 的父包上下文
 _spec.loader.exec_module(main)
 
 

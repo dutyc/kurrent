@@ -1,6 +1,7 @@
-"""引导链端点（不鉴权）：healthz / boot/phase / boot-vars / devices/report /
+"""引导链端点（不鉴权）：healthz / boot/phase / boot/ipxe / boot-vars / devices/report /
 devices/enroll-report / devices/challenge 及注入投影逻辑。"""
 
+import ipaddress
 import logging
 from typing import Any
 
@@ -14,7 +15,9 @@ from ..core.models import MENU_ITEMS
 from ..auth.principal import PrincipalRouter, principal
 
 from ..boot.dnsmasq import DnsmasqHosts
+from ..core import config as core_config
 from ..core.config import settings
+from ..core.netaddr import parse_bare_ip, reserved_reason
 from ..core.ops import record
 from ..fleet.registry import registry as agents
 from ..storage import credentials as credentials_repo
@@ -70,6 +73,38 @@ def boot_phase(request: Request):
         "sbenroll\n"
         "chain --autofree ${https-url}devices/enroll-report"
         "?mac=${netX/mac}&result=${sbenroll-result} ||\n"
+    )
+    return Response(script, media_type="text/plain")
+
+
+@router.get("/boot/ipxe")
+@principal("anonymous")
+def boot_ipxe(request: Request):
+    """IPv6 首跳引导脚本（不鉴权、限速）：地址与端口只来自声明与 KURRENT_HTTPS_PORT。
+
+    由 DHCPv6 option 59 下发给 iPXE 用户类；预置 controller_ip（裸 IPv6）、
+    https-port 与 https-url（[addr] 形式）后直接 chain boot.ipxe.cfg，不经过 TFTP
+    的 boot.ipxe 指针。未配置 spec.networking.ipv6（含 bootServerIp）时返回 404。
+    """
+    _enforce_rate("boot_ipxe", request, route="/boot/ipxe")
+    ipv6 = core_config.CONFIG.spec.networking.ipv6
+    if ipv6 is None:
+        raise HTTPException(404, "ipv6 boot is not configured")
+    addr = _parse_ip_literal(getattr(ipv6, "boot_server_ip", None))
+    if (addr is None or addr.version != 6
+            or reserved_reason(addr) is not None):
+        log.warning("boot: invalid ipv6.bootServerIp; refusing /boot/ipxe script")
+        raise HTTPException(404, "ipv6 boot is not configured")
+    port = settings.https_port
+    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+        port = 443
+    script = (
+        "#!ipxe\n"
+        f"set controller_ip {addr}\n"
+        f"set https-port {port}\n"
+        f"set https-url https://[{addr}]:{port}/\n"
+        "chain --autofree ${https-url}tftp/boot.ipxe.cfg ||\n"
+        "isset ${menu-url} && chain --replace --autofree ${menu-url} ||\n"
     )
     return Response(script, media_type="text/plain")
 
@@ -352,7 +387,7 @@ def _boot_vars_payload(
                 return {}  # 第 4 条不通过 → 拒绝下发
             payload = _worker_boot_payload(match, include_credentials=verified)
             # NVMe-oF 凭据注入审计（C2，不记密钥本体，只记 injected/verified 布尔）
-            injected = bool(payload.get("nbft_secret"))
+            injected = bool(payload.get("nvmeof_secret"))
             record("boot_vars.credential", "ok", mac=mac or "", hostname=hostname or "",
                    worker_id=match[0], injected=injected, verified=verified)
             audit.boot_credential_observed(injected=injected, verified=verified,
@@ -441,6 +476,9 @@ def _worker_boot_payload(
         payload["storager_ip"] = storager_ip
         if backend in {"stgt", "lio"}:
             payload["iscsi_sep"] = ":::1:" if backend == "stgt" else "::::"
+            projection = _storager_ip_projection(storager_ip)
+            if projection is not None:
+                payload["data_plane_adrfam"], payload["storager_uri_host"] = projection
         # Host NQN 注入：nvmet 从系统归属资源解析 host/grant/port_link；
         # stgt/lio 继续按盘 NQN 前缀派生。
         if backend == "nvmet" and nqn:
@@ -453,11 +491,11 @@ def _worker_boot_payload(
         elif base_nqn:
             payload["hostnqn"] = _host_nqn_for(base_nqn, worker_id)
     # NVMe-oF 认证密钥注入（C2，按 Worker 跟盘裁定）：绑定 worker 在密钥库有条目时注入。
-    # 固件侧消费：menu 拼 nvme://...?secret=${nbft-secret}（C3 已启用，secret 条件化拼装）；
+    # 固件侧消费：menu 拼 nvme://...?secret=${nvmeof-secret}（C3 已启用，secret 条件化拼装）；
     # 无条目 → 不注入，固件走明文连接（兼容未启用认证的 target）。
     secret = _credential_secret_for(worker_id) if include_credentials else None
     if secret:
-        payload["nbft_secret"] = secret
+        payload["nvmeof_secret"] = secret
     # NVMe/TCP 传输加密（默认全链路，无明文回退）：PSK 是认证密钥的纯函数
     # （workers._derive_tls_psk 域分离派生，轮换认证密钥即同时轮换 PSK，故此处现算，
     # 不新增存储字段）；端口取 Agent 上报的数据面端口（能力即真相，与 _backend_for 同源）。
@@ -467,14 +505,24 @@ def _worker_boot_payload(
         if not include_credentials:
             deny("unverified", "boot_vars.encryption")
             return {}
-        tls_port = _nvmet_data_port_for(agent_id)
-        if not (secret and tls_port):
+        projection = _storager_ip_projection(storager_ip)
+        if projection is None:
+            deny("invalid_storager_ip", "boot_vars.encryption")
+            return {}
+        adrfam, uri_host = projection
+        port = _nvmet_data_port_info_for(agent_id)
+        if not (secret and port):
             deny("no_credential" if not secret else "port_not_ready", "boot_vars.encryption")
+            return {}
+        if port["adrfam"] != adrfam:
+            deny("data_plane_family_mismatch", "boot_vars.encryption")
             return {}
         from ..fleet.credentials import _derive_tls_psk
 
-        payload["nbft_tls_psk"] = _derive_tls_psk(secret)
-        payload["nbft_tls_port"] = tls_port
+        payload["data_plane_adrfam"] = adrfam
+        payload["storager_uri_host"] = uri_host
+        payload["nvmeof_tls_psk"] = _derive_tls_psk(secret)
+        payload["nvmeof_tls_port"] = port["trsvcid"]
     return payload
 
 
@@ -486,18 +534,18 @@ def worker_boot_diagnostic(worker_id: str, record_: dict[str, Any]) -> dict[str,
     denials: list[str] = []
     payload = _worker_boot_payload((worker_id, record_), include_credentials=True,
                                    record_denials=False, denials=denials)
-    has_secret = bool(payload.get("nbft_secret"))
-    has_psk = bool(payload.get("nbft_tls_psk"))
+    has_secret = bool(payload.get("nvmeof_secret"))
+    has_psk = bool(payload.get("nvmeof_tls_psk"))
     redacted = dict(payload)
     if has_secret:
-        redacted["nbft_secret"] = _REDACTED
+        redacted["nvmeof_secret"] = _REDACTED
     if has_psk:
-        redacted["nbft_tls_psk"] = _REDACTED
+        redacted["nvmeof_tls_psk"] = _REDACTED
     result = dict(redacted)
     result["available"] = bool(payload)
     result["denial_reason"] = denials[-1] if denials else None
-    result["nbft_secret_configured"] = has_secret
-    result["nbft_tls_psk_configured"] = has_psk
+    result["nvmeof_secret_configured"] = has_secret
+    result["nvmeof_tls_psk_configured"] = has_psk
     result["ipxe"] = (_boot_vars_ipxe(redacted) if payload
                       else "#!ipxe\n# no per-worker boot vars found\n")
     return result
@@ -559,31 +607,64 @@ def _nvmet_system_hostnqn(agent_id: str, worker_id: str, nqn: str) -> str:
     return hostnqn
 
 
-def _nvmet_data_port_for(agent_id: str) -> str:
-    """返回 Agent 上报的 NVMe/TCP 数据面端口（`/capabilities.port.trsvcid`）。
+def _parse_ip_literal(value: Any) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """解析裸 IPv4/IPv6 字面量；拒绝主机名、方括号、空白、CIDR、zone id 与 mapped。"""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return parse_bare_ip(value, field="address")
+    except ValueError:
+        return None
+
+
+def _storager_ip_projection(storager_ip: str) -> tuple[str, str] | None:
+    """由裸 IP 地址推导 (data_plane_adrfam, storager_uri_host)；保留地址返回 None。
+
+    IPv4 主机为 str(ip)；IPv6 主机为方括号形式 [str(ip)]，供 nvme:// URI 拼装。
+    """
+    ip = _parse_ip_literal(storager_ip)
+    if ip is None or reserved_reason(ip) is not None:
+        return None
+    if ip.version == 4:
+        return "ipv4", str(ip)
+    return "ipv6", f"[{ip}]"
+
+
+def _nvmet_data_port_info_for(agent_id: str) -> dict[str, str] | None:
+    """返回 Agent 上报的 NVMe/TCP 数据面端口信息（trsvcid/adrfam/traddr）。
 
     数据面端口即 TLS 1.3 端口（默认全链路加密，无明文口）。与 `_backend_for` 同源
     （能力即真相）：端口是节点运行事实，不从登记信息推导。端口未启用/未就绪
-    （`ready` 为假）或查询失败 → 返回空串，调用方据此拒绝引导。
+    （`ready` 为假）、trsvcid 非法、adrfam 缺失或 traddr 非 IP 字面量，或查询失败
+    → 返回 None，调用方据此拒绝引导。
     """
     try:
         agent = agents.get(agent_id)
     except KeyError:
-        return ""
+        return None
     try:
         caps = agents.client(agent).capabilities()
     except Exception:
-        return ""
+        return None
     port = caps.get("port") or {}
     if not isinstance(port, dict) or not port.get("ready"):
-        return ""
+        return None
     raw = str(port.get("trsvcid") or "").strip()
-    # 端口直接进 iPXE 的 `set nbft-tls-port`：只接受 ASCII 十进制数字，且落在 1..65535
+    # 端口直接进 iPXE 的 `set nvmeof-tls-port`：只接受 ASCII 十进制数字，且落在 1..65535
     if not (raw.isascii() and raw.isdigit() and 1 <= int(raw) <= 65535):
         log.warning("boot: agent %s reported invalid trsvcid %r; refusing boot projection",
                     agent_id, raw)
-        return ""
-    return raw
+        return None
+    raw_adrfam = port.get("adrfam")
+    adrfam = raw_adrfam.strip().lower() if isinstance(raw_adrfam, str) else ""
+    traddr_ip = _parse_ip_literal(port.get("traddr"))
+    expected_version = {"ipv4": 4, "ipv6": 6}.get(adrfam)
+    if expected_version is None or traddr_ip is None or traddr_ip.version != expected_version:
+        log.warning("boot: agent %s reported invalid nvmet data port address "
+                    "adrfam=%r traddr=%r; refusing boot projection",
+                    agent_id, raw_adrfam, port.get("traddr"))
+        return None
+    return {"trsvcid": raw, "adrfam": adrfam, "traddr": str(traddr_ip)}
 
 
 def _boot_vars_ipxe(payload: dict[str, Any]) -> str:
@@ -599,14 +680,18 @@ def _boot_vars_ipxe(payload: dict[str, Any]) -> str:
         lines.append(f"set base-iqn {payload['base_iqn']}")
     if payload.get("storager_ip"):
         lines.append(f"set storager-ip {payload['storager_ip']}")
+    if payload.get("data_plane_adrfam"):
+        lines.append(f"set data-plane-adrfam {payload['data_plane_adrfam']}")
+    if payload.get("storager_uri_host"):
+        lines.append(f"set storager-uri-host {payload['storager_uri_host']}")
     if payload.get("iscsi_sep"):
         lines.append(f"set iscsi-sep {payload['iscsi_sep']}")
-    if payload.get("nbft_secret"):
-        lines.append(f"set nbft-secret {payload['nbft_secret']}")
-    if payload.get("nbft_tls_psk"):
-        lines.append(f"set nbft-tls-psk {payload['nbft_tls_psk']}")
-    if payload.get("nbft_tls_port"):
-        lines.append(f"set nbft-tls-port {payload['nbft_tls_port']}")
+    if payload.get("nvmeof_secret"):
+        lines.append(f"set nvmeof-secret {payload['nvmeof_secret']}")
+    if payload.get("nvmeof_tls_psk"):
+        lines.append(f"set nvmeof-tls-psk {payload['nvmeof_tls_psk']}")
+    if payload.get("nvmeof_tls_port"):
+        lines.append(f"set nvmeof-tls-port {payload['nvmeof_tls_port']}")
     if payload.get("hostnqn"):
         lines.append(f"set hostnqn {payload['hostnqn']}")
     if payload.get("os"):
@@ -625,24 +710,29 @@ def _boot_vars_ipxe(payload: dict[str, Any]) -> str:
 def _boot_vars_json(payload: dict[str, Any]) -> dict[str, Any]:
     if not payload:
         return {}
-    result: dict[str, Any] = {
-        "menu_default": payload["menu_default"],
-        "menu_timeout": payload["menu_timeout"],
-    }
+    result: dict[str, Any] = {}
+    if payload.get("worker_id"):
+        result["worker_id"] = payload["worker_id"]
+    result["menu_default"] = payload["menu_default"]
+    result["menu_timeout"] = payload["menu_timeout"]
     if payload.get("disk_nqn"):
         result["disk_nqn"] = payload["disk_nqn"]
     if payload.get("base_iqn"):
         result["base_iqn"] = payload["base_iqn"]
     if payload.get("storager_ip"):
         result["storager_ip"] = payload["storager_ip"]
+    if payload.get("data_plane_adrfam"):
+        result["data_plane_adrfam"] = payload["data_plane_adrfam"]
+    if payload.get("storager_uri_host"):
+        result["storager_uri_host"] = payload["storager_uri_host"]
     if payload.get("iscsi_sep"):
         result["iscsi_sep"] = payload["iscsi_sep"]
-    if payload.get("nbft_secret"):
-        result["nbft_secret"] = payload["nbft_secret"]
-    if payload.get("nbft_tls_psk"):
-        result["nbft_tls_psk"] = payload["nbft_tls_psk"]
-    if payload.get("nbft_tls_port"):
-        result["nbft_tls_port"] = payload["nbft_tls_port"]
+    if payload.get("nvmeof_secret"):
+        result["nvmeof_secret"] = payload["nvmeof_secret"]
+    if payload.get("nvmeof_tls_psk"):
+        result["nvmeof_tls_psk"] = payload["nvmeof_tls_psk"]
+    if payload.get("nvmeof_tls_port"):
+        result["nvmeof_tls_port"] = payload["nvmeof_tls_port"]
     if payload.get("hostnqn"):
         result["hostnqn"] = payload["hostnqn"]
     if payload.get("os"):

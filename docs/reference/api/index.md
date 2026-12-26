@@ -63,6 +63,7 @@ title: "API 参考"
 | `DELETE` | `/sessions/{session_id}` | 逐个吊销会话（管理员，见[身份与 PKI](./identity.md)） |
 | `DELETE` | `/sessions` | 全部下线：清空登记并递增 epoch（管理员，见[身份与 PKI](./identity.md)） |
 | `GET` | `/boot/phase` | 平台注册阶段脚本：窗口开启下发密钥注册流程，不鉴权（见[引导链](./boot.md)） |
+| `GET` | `/boot/ipxe` | IPv6 首跳引导脚本（DHCPv6 option 59 下发，不鉴权、限速，见[引导链](./boot.md)） |
 | `GET` | `/boot-vars` | iPXE 启动变量动态注入，不鉴权（见[引导与设备准入](./boot.md)） |
 | `GET` | `/devices/report` | iPXE 设备信息上报（不鉴权，11 字段指纹 + TPM AK，见[设备池](./devices.md)） |
 | `GET` | `/devices/enroll-report` | 平台密钥注册结果上报（不鉴权，限速，见[引导链](./boot.md)） |

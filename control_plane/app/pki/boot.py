@@ -26,7 +26,8 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
-from ..auth.cert_bootstrap import parse_san
+from ..auth.cert_bootstrap import cert_san_entries, parse_san
+from ..core.config_schema import parse_san_entries
 from . import keyvault
 from .common import _write_private
 
@@ -124,14 +125,17 @@ def _leaf_signed_by(leaf: x509.Certificate, ca_cert: x509.Certificate) -> bool:
         return False
 
 
-def _leaf_usable(leaf: x509.Certificate, ca_cert: x509.Certificate, now) -> bool:
-    """已存在叶证书能否继续使用：仍归当前 CA 签发，且剩余有效期高于续签阈值。
+def _leaf_usable(leaf: x509.Certificate, ca_cert: x509.Certificate,
+                 san_spec: str, now) -> bool:
+    """已存在叶证书能否继续使用：仍归当前 CA 签发、剩余有效期高于续签阈值，且 SAN 与生效声明一致。
 
-    只比签名归属不够——叶证书 1 年有效，控制面重启若不看有效期就永远不会续签，
-    到期后固定 CA 的签名固件会直接拒绝握手（引导失败），而续签不需要重刷固件。"""
+    设备只信任构建时内嵌的 boot CA，不 pin 叶证书；生效 SAN 变化（如开启 IPv6 或修改
+    bootServerIp）必须自动用原 CA 重签，否则新地址上的 TLS 握手会因 SAN 不匹配失败。"""
     if leaf.not_valid_after_utc <= now + _dt.timedelta(days=BOOT_RENEW_BEFORE_DAYS):
         return False
-    return _leaf_signed_by(leaf, ca_cert)
+    if not _leaf_signed_by(leaf, ca_cert):
+        return False
+    return cert_san_entries(leaf) == sorted(parse_san_entries(san_spec))
 
 
 def _ensure_server_cert(
@@ -140,18 +144,22 @@ def _ensure_server_cert(
     ca_key,
     san_spec: str,
     days: int,
-) -> tuple[x509.Certificate, bool]:
+) -> tuple[x509.Certificate, bool, bool]:
     cert_dir.mkdir(parents=True, exist_ok=True)
     cert_path = cert_dir / SERVER_CERT_FILENAME
     key_path = cert_dir / SERVER_KEY_FILENAME
+    had_existing = cert_path.exists() or key_path.exists()
     if cert_path.exists() and key_path.exists():
         try:
             existing = _load_cert(cert_path)
         except (OSError, ValueError):
             existing = None
-        if existing is not None and _leaf_usable(existing, ca_cert,
-                                                _dt.datetime.now(_dt.timezone.utc)):
-            return existing, False
+        if existing is not None and _leaf_usable(
+                existing, ca_cert, san_spec, _dt.datetime.now(_dt.timezone.utc)):
+            return existing, False, False
+        if existing is not None:
+            log.warning("boot-pki: reissuing %s (SAN or validity changed, CA unchanged)",
+                        SERVER_CERT_FILENAME)
 
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     now = _dt.datetime.now(_dt.timezone.utc)
@@ -187,7 +195,7 @@ def _ensure_server_cert(
     _write_key(key_path, key)
     cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
     log.info("boot-pki: issued %s (SAN=%s)", SERVER_CERT_FILENAME, san_spec)
-    return cert, True
+    return cert, True, had_existing
 
 
 def _sha256_hex(data: bytes) -> str:
@@ -200,11 +208,14 @@ def ensure_boot_pki(
     san_spec: str,
     cert_days: int = BOOT_CERT_DAYS,
 ) -> dict:
-    """幂等生成 boot CA 与引导叶证书，返回状态（不改动组件 PKI）。"""
+    """幂等生成 boot CA 与引导叶证书，返回状态（不改动组件 PKI）。
+
+    `cert_created` 表示本次写入新叶证书；`cert_reissued` 表示替换了已有证书文件，
+    调用方据此触发 nginx reload。"""
     pki_dir = Path(pki_dir)
     cert_dir = Path(cert_dir)
     ca_cert, ca_key, ca_created = _ensure_ca(pki_dir)
-    server_cert, server_created = _ensure_server_cert(
+    server_cert, server_created, server_reissued = _ensure_server_cert(
         cert_dir, ca_cert, ca_key, san_spec, cert_days
     )
     ca_pem = ca_cert.public_bytes(serialization.Encoding.PEM)
@@ -221,6 +232,7 @@ def ensure_boot_pki(
         ),
         "ca_created": ca_created,
         "cert_created": server_created,
+        "cert_reissued": server_reissued,
         "ca_pem": ca_pem,
         "cert_pem": cert_pem,
     }

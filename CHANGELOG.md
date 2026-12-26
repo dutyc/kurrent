@@ -13,6 +13,23 @@
 
 ---
 
+## 2026-12-25
+
+### 新增
+
+- **控制面网络声明与引导配置**：`spec.networking` 支持对称的 `ipv4` / `ipv6` 块（至少声明一个地址族），`ipv6` 声明 `subnet`、`dhcpRange`、`dns`、`bootServerIp`；dnsmasq 按地址族渲染 DHCPv4、RA/DHCPv6、RDNSS 与 DHCPv6 option 59，nginx 按地址族生成监听片段。管理证书与引导证书 SAN、`admin.conf` 默认入口按声明派生。
+- **IPv6 引导链与固件契约**：`/boot/ipxe`、引导脚本与控制面引导资产支持 IPv6-only、双栈与 IPv4-only；Secure Boot 清单 v2 支持动态/固定控制面端点、`controller_url_host` 与 no-shell 产物校验；CLI、WebUI 与 `kurrent host check` 适配地址族与 IPv6 方括号语法。
+- **数据面对称地址族**：Agent 与 nvmet-host 按节点 `storagerIp` / 声明选择监听地址族与 NVMe-oF 端口地址族，`/boot-vars` 校验 `storager_ip` 与端口 `adrfam` 一致。
+
+### 变更
+
+- **配置与部署契约**：移除 `spec.networking` 旧平铺 IPv4 字段，改为必填 `interface` 加 `ipv4` / `ipv6` 块；`spec.serverCert.san` 默认为空串并在运行时派生；控制面、dnsmasq、nginx 与 nvmeof 存储节点（Agent/nvmet-host）统一使用 host 网络，移除 Compose 端口映射与 `host.docker.internal` 依赖。
+
+### 修复
+
+- **默认管理入口切换**：声明在 IPv4-only 与 IPv6-only 之间切换时刷新 `admin.conf` 的默认 `server`，保留手改的外部管理入口，修复旧默认地址导致的 `kurrent init` 自检失败。
+- **节点加入命令补全数据面地址**：`kurrent token create` 支持 `--storager-ip` 并把数据面地址写入输出的 join 命令，WebUI 加入与恢复存储节点流程收集并拼接 `--storager-ip`，同步文档与提示文案。
+
 ## 2026-12-16
 
 ### 新增

@@ -128,12 +128,26 @@ class AgentRegistry:
             return list(pool.map(self._public_with_probe, loaded))
 
     def storager_ip_for(self, agent_id: str) -> str:
-        from urllib.parse import urlparse
+        import ipaddress
+
+        from ..core.netaddr import parse_http_url, validate_data_plane_ip
+
         agent = self.get(agent_id)
         if agent.storager_ip:
             return agent.storager_ip
-        parsed = urlparse(agent.base_url)
-        return parsed.hostname or agent.base_url.removeprefix("http://").removeprefix("https://").split(":", 1)[0]
+        try:
+            host = parse_http_url(agent.base_url, field="agent base_url").host
+        except ValueError as exc:
+            raise ValueError(f"agent {agent.id} base_url is invalid: {exc}") from None
+        try:
+            ipaddress.ip_address(host)
+        except ValueError:
+            return host
+        try:
+            return validate_data_plane_ip(host, field="storager_ip")
+        except ValueError as exc:
+            raise ValueError(
+                f"agent {agent.id} has no usable data-plane address: {exc}") from None
 
 
 registry = AgentRegistry(timeout=settings.agent_timeout)

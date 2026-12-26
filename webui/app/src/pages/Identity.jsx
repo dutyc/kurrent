@@ -25,6 +25,8 @@ import {
 } from '../api/certs'
 import {
   agentLabels,
+  buildJoinCommand,
+  controlPlaneUrlFromOrigin,
   nodeName,
   splitSessions,
   splitTokens,
@@ -98,9 +100,6 @@ const formatTs = (ts) => {
   const date = new Date(ts)
   return Number.isNaN(date.getTime()) ? String(ts) : date.toLocaleString()
 }
-
-const joinCommand = (cpUrl, token, agentId) =>
-  `kurrent join ${String(cpUrl || '').trim().replace(/\/+$/, '')} --token ${token} --agent-id ${agentId}`
 
 function CaRootsPanel({ authority, t, busy, onAction }) {
   if (!authority) return null
@@ -186,11 +185,13 @@ export default function Identity() {
 
   const [recoverTarget, setRecoverTarget] = useState(null)
   const [recoverCpUrl, setRecoverCpUrl] = useState('')
+  const [recoverStoragerIp, setRecoverStoragerIp] = useState('')
   const [recoverIssued, setRecoverIssued] = useState(null)
   const [recoverIssuing, setRecoverIssuing] = useState(false)
 
   const [addNodeOpen, setAddNodeOpen] = useState(false)
   const [addNodeCpUrl, setAddNodeCpUrl] = useState('')
+  const [addNodeStoragerIp, setAddNodeStoragerIp] = useState('')
   const [addNodeIssued, setAddNodeIssued] = useState(null)
   const [addNodeIssuing, setAddNodeIssuing] = useState(false)
 
@@ -397,7 +398,8 @@ export default function Identity() {
 
   const openRecovery = (row) => {
     setRecoverTarget(row)
-    setRecoverCpUrl(window.location.origin)
+    setRecoverCpUrl(controlPlaneUrlFromOrigin(window.location.origin))
+    setRecoverStoragerIp('')
     setRecoverIssued(null)
     setCopiedKey('')
   }
@@ -422,7 +424,8 @@ export default function Identity() {
   }
 
   const openAddNode = () => {
-    setAddNodeCpUrl(window.location.origin)
+    setAddNodeCpUrl(controlPlaneUrlFromOrigin(window.location.origin))
+    setAddNodeStoragerIp('')
     setAddNodeIssued(null)
     setCopiedKey('')
     setAddNodeOpen(true)
@@ -431,6 +434,10 @@ export default function Identity() {
   const issueAddNodeToken = async () => {
     if (!addNodeCpUrl.trim()) {
       setToast({ tone: 'error', message: t('identity.cpUrlRequired') })
+      return
+    }
+    if (!addNodeStoragerIp.trim()) {
+      setToast({ tone: 'error', message: t('identity.storagerIpRequired') })
       return
     }
     setAddNodeIssuing(true)
@@ -502,10 +509,20 @@ export default function Identity() {
 
   const recoverCommand =
     recoverTarget && recoverIssued
-      ? joinCommand(recoverCpUrl, recoverIssued.token, recoverTarget.agentId)
+      ? buildJoinCommand({
+        cpUrl: recoverCpUrl,
+        token: recoverIssued.token,
+        agentId: recoverTarget.agentId,
+        storagerIp: recoverStoragerIp,
+      })
       : ''
   const addNodeCommand = addNodeIssued
-    ? joinCommand(addNodeCpUrl, addNodeIssued.token, addNodeIssued.agent_id)
+    ? buildJoinCommand({
+      cpUrl: addNodeCpUrl,
+      token: addNodeIssued.token,
+      agentId: addNodeIssued.agent_id,
+      storagerIp: addNodeStoragerIp,
+    })
     : ''
 
   const showInitialLoading =
@@ -1169,6 +1186,14 @@ export default function Identity() {
             value={recoverCpUrl}
             onChange={(event) => setRecoverCpUrl(event.target.value)}
           />
+          <Input
+            label={t('identity.storagerIp')}
+            name="ident-recover-storager-ip"
+            value={recoverStoragerIp}
+            onChange={(event) => setRecoverStoragerIp(event.target.value)}
+            placeholder={t('identity.storagerIpPlaceholder')}
+          />
+          <p className="ident-hint">{t('identity.storagerIpHint')}</p>
           <div className="ident-modal-action">
             <Button variant="primary" onClick={issueRecoveryToken} disabled={recoverIssuing}>
               {recoverIssuing
@@ -1220,6 +1245,15 @@ export default function Identity() {
             value={addNodeCpUrl}
             onChange={(event) => setAddNodeCpUrl(event.target.value)}
           />
+          <Input
+            label={t('identity.storagerIp')}
+            name="ident-add-node-storager-ip"
+            value={addNodeStoragerIp}
+            onChange={(event) => setAddNodeStoragerIp(event.target.value)}
+            placeholder={t('identity.storagerIpPlaceholder')}
+            required
+          />
+          <p className="ident-hint">{t('identity.storagerIpHint')}</p>
           <div className="ident-modal-action">
             <Button variant="primary" onClick={issueAddNodeToken} disabled={addNodeIssuing}>
               {addNodeIssuing ? t('identity.issuingToken') : t('identity.issueNodeToken')}

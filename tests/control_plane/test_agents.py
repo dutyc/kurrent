@@ -53,6 +53,32 @@ class TestAgentCrud:
         res = client.post("/agents", json=agent_payload, headers=auth_headers)
         assert res.status_code == 400
 
+    @pytest.mark.parametrize("bad_url", [
+        "https://fd00:80::10:4840",       # 未加方括号的 IPv6
+        "https://[fe80::1%25eth0]:4840",  # zone id
+        "https://[::ffff:192.168.80.10]:4840",  # IPv4-mapped IPv6
+        "https://user@192.168.80.10:4840",  # userinfo
+        "https://192.168.80.10:4840?x=1",  # query
+        "https://192.168.80.10:4840#frag",  # fragment
+        "https://192.168.80.10:70000",     # 越界端口
+    ])
+    def test_create_invalid_base_url_shapes_400(
+            self, client, auth_headers, agent_payload, bad_url):
+        agent_payload["base_url"] = bad_url
+        res = client.post("/agents", json=agent_payload, headers=auth_headers)
+        assert res.status_code == 400, res.text
+
+    @pytest.mark.parametrize("bad_ip", [
+        "fe80::1%eth0", "::ffff:192.168.80.10", "::", "::1", "fe80::1", "ff02::1",
+        "127.0.0.1", "169.254.1.1", "224.0.0.1", "0.0.0.0",
+    ])
+    def test_create_invalid_storager_ip_400(
+            self, client, auth_headers, agent_payload, bad_ip):
+        agent_payload["storager_ip"] = bad_ip
+        res = client.post("/agents", json=agent_payload, headers=auth_headers)
+        assert res.status_code == 400
+        assert "invalid storager_ip" in res.json()["detail"]
+
     def test_update_agent(self, client, auth_headers, agent_payload):
         client.post("/agents", json=agent_payload, headers=auth_headers)
         res = client.put("/agents/a1b2c3d4e5f6", json={
@@ -371,6 +397,82 @@ class TestMasters:
         assert failed["masters"] == []
         assert failed["error"] == "boom"
 
+    def test_masters_reserved_fallback_is_per_agent_failure(
+            self, client, auth_headers, monkeypatch):
+        from types import SimpleNamespace
+
+        from control_plane.app.fleet.registry import registry as agents
+
+        def fake_client(agent):
+            return SimpleNamespace(list_masters=lambda: {
+                "masters": [{"name": "ubuntu-24.04-master", "size": "20G",
+                              "path": f"/srv/{agent.id}/x.img"}],
+            })
+        monkeypatch.setattr(agents, "client", fake_client)
+        for aid, url in (("a1b2c3d4e5f6", "https://127.0.0.1:4840"),
+                         ("b2c3d4e5f601", "https://b2c3d4e5f601:4840")):
+            res = client.post("/agents", json={
+                "id": aid, "base_url": url,
+                "role": {"disk": True, "cd": False},
+            }, headers=auth_headers)
+            assert res.status_code == 201, res.text
+        res = client.get("/masters", headers=auth_headers)
+        assert res.status_code == 200
+        body = res.json()
+        failed = next(e for e in body["agents"] if e["agent"] == "a1b2c3d4e5f6")
+        assert failed["masters"] == []
+        assert failed["storager_ip"] is None
+        assert "storager_ip" in failed["error"]
+        assert "127.0.0.1" in failed["error"]
+        ok = next(e for e in body["agents"] if e["agent"] == "b2c3d4e5f601")
+        assert ok["storager_ip"] == "b2c3d4e5f601"
+        assert ok["masters"][0]["name"] == "ubuntu-24.04-master"
+        assert "error" not in ok
+
+    @pytest.mark.parametrize("base_url,address", [
+        ("https://127.0.0.1:4840", "127.0.0.1"),
+        ("https://[::1]:4840", "::1"),
+    ])
+    def test_masters_reserved_fallback_all_failed_502(
+            self, client, auth_headers, base_url, address):
+        res = client.post("/agents", json={
+            "id": "a1b2c3d4e5f6", "base_url": base_url,
+            "role": {"disk": True, "cd": False},
+        }, headers=auth_headers)
+        assert res.status_code == 201, res.text
+        res = client.get("/masters", headers=auth_headers)
+        assert res.status_code == 502
+        detail = res.json()["detail"]
+        assert detail["error"] == "all agents failed"
+        assert len(detail["agents"]) == 1
+        entry = detail["agents"][0]
+        assert entry["agent"] == "a1b2c3d4e5f6"
+        assert entry["storager_ip"] is None
+        assert entry["masters"] == []
+        assert "storager_ip" in entry["error"]
+        assert address in entry["error"]
+
+    def test_masters_explicit_storager_ip_overrides_loopback_base_url(
+            self, client, auth_headers, monkeypatch):
+        from types import SimpleNamespace
+
+        from control_plane.app.fleet.registry import registry as agents
+
+        monkeypatch.setattr(agents, "client", lambda agent: SimpleNamespace(
+            list_masters=lambda: {"masters": [{"name": "ubuntu-24.04-master"}]}))
+        res = client.post("/agents", json={
+            "id": "a1b2c3d4e5f6", "base_url": "https://127.0.0.1:4840",
+            "storager_ip": "192.168.80.10",
+            "role": {"disk": True, "cd": False},
+        }, headers=auth_headers)
+        assert res.status_code == 201, res.text
+        res = client.get("/masters", headers=auth_headers)
+        assert res.status_code == 200
+        entry = res.json()["agents"][0]
+        assert entry["storager_ip"] == "192.168.80.10"
+        assert entry["masters"][0]["name"] == "ubuntu-24.04-master"
+        assert "error" not in entry
+
 
 class TestMasterTags:
     """母盘标签登记（控制面台账，备注性质）：登记/覆盖/清除/聚合合并/404。"""
@@ -464,7 +566,9 @@ class TestMasterTags:
 class TestStoragerIpValidation:
     """storager_ip 直接进 iPXE 启动脚本：只接受 IP 或点分主机名。"""
 
-    @pytest.mark.parametrize("value", ["10.0.0.5", "2001:db8::1", "storage-01.example.com"])
+    @pytest.mark.parametrize("value", [
+        "10.0.0.5", "fd00:80::10", "2001:db8::10", "storage-01.example.com",
+    ])
     def test_accepts_ip_or_hostname(self, client, auth_headers, agent_payload, value):
         res = client.post("/agents", json={**agent_payload, "storager_ip": value},
                           headers=auth_headers)

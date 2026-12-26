@@ -20,7 +20,8 @@ def _valid() -> dict:
         "apiVersion": "kurrent.io/v1",
         "kind": "NodeConfiguration",
         "spec": {
-            "agent": {"diskDir": "/tmp/disks", "nqnBase": "nqn.2026-07.com.test"},
+            "agent": {"storagerIp": "192.168.1.10", "diskDir": "/tmp/disks",
+                      "nqnBase": "nqn.2026-07.com.test"},
             "controlPlane": {"url": "https://127.0.0.1"},
         },
     }
@@ -48,7 +49,7 @@ bootstrap）属部署清单 compose 职责，不在 yml 声明。"""
     spec = _load(tmp_path, _valid()).spec
     assert spec.agent.backend == "nvmet"
     assert spec.agent.advertise_url == ""
-    assert spec.agent.storager_ip == ""
+    assert spec.agent.storager_ip == "192.168.1.10"
 
 
 def test_storager_ip_accepts_address(tmp_path):
@@ -57,12 +58,96 @@ def test_storager_ip_accepts_address(tmp_path):
     assert _load(tmp_path, data).spec.agent.storager_ip == "192.168.1.10"
 
 
+def test_storager_ip_accepts_ipv6_address(tmp_path):
+    data = _valid()
+    data["spec"]["agent"]["storagerIp"] = "2001:db8::10"
+    assert _load(tmp_path, data).spec.agent.storager_ip == "2001:db8::10"
+
+
 def test_storager_ip_rejects_hostname(tmp_path):
     """数据面地址必须可路由：主机名在声明阶段就拒绝。"""
     data = _valid()
     data["spec"]["agent"]["storagerIp"] = "host.docker.internal"
-    with pytest.raises(RuntimeError, match="storagerIp must be an IP address"):
+    with pytest.raises(RuntimeError, match="storagerIp must be an IPv4 or IPv6 address literal"):
         _load(tmp_path, data)
+
+
+def test_storager_ip_rejects_zone_id_and_mapped_ipv6(tmp_path):
+    for bad in ("fe80::1%eth0", "::ffff:192.168.1.10"):
+        data = _valid()
+        data["spec"]["agent"]["storagerIp"] = bad
+        with pytest.raises(RuntimeError, match="invalid node configuration"):
+            _load(tmp_path, data)
+
+
+def test_storager_ip_rejects_special_ipv6(tmp_path):
+    """数据面 IPv6 地址不得是未指定、回环、链路本地或组播地址。"""
+    for bad in ("::", "::1", "fe80::1", "ff02::1"):
+        data = _valid()
+        data["spec"]["agent"]["storagerIp"] = bad
+        with pytest.raises(RuntimeError, match="invalid node configuration"):
+            _load(tmp_path, data)
+
+
+def test_storager_ip_rejects_reserved_ipv4(tmp_path):
+    """数据面 IPv4 地址同样不得是未指定、回环、链路本地或组播地址。"""
+    for bad in ("0.0.0.0", "127.0.0.1", "169.254.1.1", "224.0.0.1"):
+        data = _valid()
+        data["spec"]["agent"]["storagerIp"] = bad
+        with pytest.raises(RuntimeError, match="invalid node configuration"):
+            _load(tmp_path, data)
+
+
+def test_urls_accept_bracketed_ipv6(tmp_path):
+    """controlPlane.url 与 advertiseUrl 接受方括号 IPv6（含端口/路径）。"""
+    data = _valid()
+    data["spec"]["controlPlane"]["url"] = "https://[fd00:80::2]:443/api/cp"
+    data["spec"]["agent"]["advertiseUrl"] = "https://[fd00:80::10]:4840"
+    node = _load(tmp_path, data)
+    assert node.spec.control_plane.url == "https://[fd00:80::2]:443/api/cp"
+    assert node.spec.agent.advertise_url == "https://[fd00:80::10]:4840"
+
+
+@pytest.mark.parametrize("bad_url,needle", [
+    ("https://fd00:80::2", "bracket"),
+    ("https://fd00:80::2:4840", "bracket"),
+    ("https://[fe80::1%eth0]", "zone id"),
+    ("https://[::ffff:192.168.1.10]", "IPv4-mapped"),
+    ("https://user:pass@host", "userinfo"),
+    ("https://host:notaport", "port"),
+    ("https://[fd00:80::2]:", "port"),
+    ("https://host?x=1", "query"),
+    ("https://host#frag", "fragment"),
+    ("https://bad_host!", "host"),
+    ("https://0.0.0.0", "unspecified"),
+    ("https://224.0.0.1", "multicast"),
+    ("https://[192.168.1.10]", "IPv6 hosts must be bracketed"),
+])
+def test_urls_reject_invalid_host_syntax(tmp_path, bad_url, needle):
+    for path in ("controlPlane.url", "agent.advertiseUrl"):
+        data = _valid()
+        if path == "controlPlane.url":
+            data["spec"]["controlPlane"]["url"] = bad_url
+        else:
+            data["spec"]["agent"]["advertiseUrl"] = bad_url
+        with pytest.raises(RuntimeError, match="invalid node configuration") as exc:
+            _load(tmp_path, data)
+        assert needle in str(exc.value), (path, bad_url, str(exc.value))
+
+
+def test_nvmet_requires_storager_ip(tmp_path):
+    data = _valid()
+    del data["spec"]["agent"]["storagerIp"]
+    with pytest.raises(RuntimeError, match="storagerIp is required when backend is nvmet"):
+        _load(tmp_path, data)
+
+
+def test_iscsi_backend_allows_empty_storager_ip(tmp_path):
+    for backend in ("stgt", "lio"):
+        data = _valid()
+        data["spec"]["agent"]["backend"] = backend
+        del data["spec"]["agent"]["storagerIp"]
+        assert _load(tmp_path, data).spec.agent.storager_ip == ""
 
 
 def test_metadata_rejected(tmp_path):
@@ -154,6 +239,7 @@ def test_join_generated_shape(tmp_path):
         "spec": {
             "agent": {
                 "backend": "nvmet",
+                "storagerIp": "10.0.0.1",
                 "advertiseUrl": "https://10.0.0.1:4840",
                 "diskDir": "/data/storager_img",
                 "nqnBase": "nqn.2026-07.com.kurrent",

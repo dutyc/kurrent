@@ -30,7 +30,7 @@ RUN pip install --no-cache-dir \
 
 COPY app ./app
 
-# 前台跑 HTTPS 服务（mTLS），监听 8080：
+# 前台跑 HTTPS 服务（mTLS），host 网络直接监听宿主 4840（按节点声明可达地址族绑定）：
 # serving cert = 本组件 TLS 服务端证书；control CA 只信控制面客户端（CERT_REQUIRED）；
 # 应用层再从 peer cert 校 issuer/CN 与 control CRL（可热更新），见 app/security.py。
 # 入口用 python -m app.serve：uvicorn CLI 无法注入自定义 SSLContext 与 peer cert hook。

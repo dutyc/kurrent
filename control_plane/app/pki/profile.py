@@ -23,6 +23,11 @@ _TLS_CIPHERS = (
 )
 _SNIPPETS = {"management": "tls-management.conf", "boot": "tls-boot.conf"}
 _HTTP_REDIRECT_SNIPPET = "http-redirect.conf"
+_LISTEN_SNIPPET_FILES = {
+    "http": "listen-http.conf",
+    "https": "listen-https.conf",
+    "boot": "listen-boot.conf",
+}
 
 
 def _crypto():
@@ -124,6 +129,48 @@ def deprecation_warnings(now: _dt.date | None = None) -> list[str]:
                 f"algorithm {entry.algorithm} passed its deprecation date {entry.at} "
                 "and is still in spec.crypto allowlists")
     return warnings
+
+
+def render_listen_snippet(port: int, ssl: bool, *, ipv4: bool, ipv6: bool) -> str:
+    """按声明的地址族渲染 nginx listen 片段；仅输出已声明族的监听行。"""
+    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+        raise ValueError("listen port must be an integer in 1..65535")
+    if not ipv4 and not ipv6:
+        raise ValueError("at least one address family must be declared")
+    suffix = " ssl" if ssl else ""
+    lines = ["# generated from spec.networking address families; do not edit"]
+    if ipv4:
+        lines.append(f"listen {port}{suffix};")
+    if ipv6:
+        lines.append(f"listen [::]:{port}{suffix} ipv6only=on;")
+    return "\n".join(lines) + "\n"
+
+
+def write_listen_snippets(pki_dir: Path) -> dict[str, Path]:
+    """原子写入 http/https/boot 三个 listen 片段（仅包含声明的地址族）。"""
+    from ..core.config import CONFIG, settings
+
+    networking = CONFIG.spec.networking
+    ipv4 = networking.ipv4 is not None
+    ipv6 = networking.ipv6 is not None
+    specs = (
+        ("http", 80, False),
+        ("https", settings.https_port, True),
+        ("boot", settings.boot_https_port, True),
+    )
+    target_dir = Path(pki_dir) / "nginx"
+    target_dir.mkdir(parents=True, exist_ok=True)
+    written: dict[str, Path] = {}
+    for key, port, ssl in specs:
+        path = target_dir / _LISTEN_SNIPPET_FILES[key]
+        tmp = path.with_suffix(".conf.tmp")
+        tmp.write_text(render_listen_snippet(port, ssl, ipv4=ipv4, ipv6=ipv6),
+                       encoding="utf-8")
+        os.chmod(tmp, 0o644)
+        _align_owner(tmp)
+        os.replace(tmp, path)
+        written[key] = path
+    return written
 
 
 def render_http_redirect_snippet(san: str, https_port: int) -> str:

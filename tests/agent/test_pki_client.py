@@ -90,6 +90,15 @@ def test_renew_payload_without_bearer(monkeypatch, pki_dir, captured):
     assert captured["auth"] is None
 
 
+def test_enroll_bracketed_ipv6_control_plane_url(monkeypatch, pki_dir, captured):
+    """IPv6 控制面入口按方括号 URL 原样请求，不破坏主机/端口解析。"""
+    c = _client(monkeypatch, pki_dir, captured, cp_base="https://[fd00:80::2]:4840/",
+                bootstrap_token="tok.123")
+    c._enroll(renew=False)
+    assert captured["url"] == "https://[fd00:80::2]:4840/api/cp/enroll"
+    assert captured["auth"] == "Bearer tok.123"
+
+
 def test_no_token_and_no_cert_raises(monkeypatch, pki_dir, captured):
     """无 bootstrap token 且无 client cert → 拒绝引导（阻断启动）。"""
     c = _client(monkeypatch, pki_dir, captured, bootstrap_token=None)

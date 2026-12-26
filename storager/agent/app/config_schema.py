@@ -23,21 +23,109 @@ from urllib.parse import urlparse
 
 import yaml
 from pydantic import (BaseModel, ConfigDict, Field, ValidationError,
-                      field_validator)
+                      field_validator, model_validator)
 
 CONFIG_API_VERSION = "kurrent.io/v1"
 
 _NQN_BASE_RE = re.compile(r"^nqn\.[0-9]{4}-[0-9]{2}\.[A-Za-z0-9][A-Za-z0-9.-]{0,222}$")
+_HOSTNAME_LABEL_RE = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+_HOSTNAME_RE = re.compile(rf"^(?:{_HOSTNAME_LABEL_RE}\.)*{_HOSTNAME_LABEL_RE}\.?$")
 
 BackendType = Literal["nvmet", "stgt", "lio"]
 
 
+def _parse_data_plane_ip(
+    value: str, field: str = "storagerIp",
+) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
+    """校验节点数据面/上报地址字面量（拒绝 zone id、mapped 与保留地址）。"""
+    raw = value.strip()
+    if "%" in raw:
+        raise ValueError(f"{field} must not include a zone id")
+    try:
+        addr = ipaddress.ip_address(raw)
+    except ValueError:
+        raise ValueError(
+            f"{field} must be an IPv4 or IPv6 address literal, e.g. 192.168.1.10",
+        ) from None
+    if addr.version == 6 and addr.ipv4_mapped is not None:
+        raise ValueError(f"{field} must not be an IPv4-mapped IPv6 address")
+    if addr.is_loopback:
+        raise ValueError(f"{field} must not be the loopback address")
+    if addr.is_unspecified:
+        raise ValueError(f"{field} must not be the unspecified address")
+    if addr.is_link_local:
+        raise ValueError(f"{field} must not be a link-local address")
+    if addr.is_multicast:
+        raise ValueError(f"{field} must not be a multicast address")
+    return addr
+
+
 def _check_url(value: str, field: str) -> str:
-    parsed = urlparse(value)
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
-        raise ValueError(f"{field} must be an http(s) URL with a host, e.g. https://192.168.1.10")
-    if any(ch.isspace() for ch in value):
+    """校验绝对 http(s) URL：必须有主机；拒绝 userinfo/query/fragment/空端口/非法主机名/zone/mapped。"""
+    if any(ch.isspace() or ord(ch) < 0x20 for ch in value):
         raise ValueError(f"{field} must not contain whitespace")
+    try:
+        parsed = urlparse(value)
+    except ValueError:
+        raise ValueError(
+            f"{field} must be an http(s) URL with a host; IPv6 hosts must be bracketed, "
+            "e.g. https://[fd00:80::2]") from None
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError(
+            f"{field} must be an http(s) URL with a host, e.g. https://192.168.1.10")
+    netloc = parsed.netloc
+    if "@" in netloc or parsed.username is not None or parsed.password is not None:
+        raise ValueError(f"{field} must not include userinfo")
+    if parsed.query or parsed.fragment:
+        raise ValueError(f"{field} must not contain a query string or fragment")
+    bracketed = netloc.startswith("[")
+    if bracketed:
+        end = netloc.find("]")
+        if end < 0:
+            raise ValueError(f"{field} must use a bracketed IPv6 host literal")
+        host = netloc[1:end]
+        suffix = netloc[end + 1:]
+        if suffix and not suffix.startswith(":"):
+            raise ValueError(f"{field} must use a bracketed IPv6 host literal")
+        if suffix == ":":
+            raise ValueError(f"{field} has an invalid port: ''")
+        port_text = suffix[1:] if suffix else ""
+        if "%" in host:
+            raise ValueError(f"{field} must not include a zone id")
+        try:
+            addr = ipaddress.ip_address(host)
+        except ValueError:
+            raise ValueError(f"{field} must use a bracketed IPv6 host literal") from None
+        if addr.version != 6:
+            raise ValueError(f"{field} must use a bracketed IPv6 host literal")
+        if addr.ipv4_mapped is not None:
+            raise ValueError(f"{field} must not use an IPv4-mapped IPv6 address")
+    else:
+        if "[" in netloc or "]" in netloc:
+            raise ValueError(f"{field} must use a bracketed IPv6 host literal")
+        if netloc.count(":") > 1:
+            raise ValueError(
+                f"{field} must bracket IPv6 host literals, e.g. https://[fd00:80::2]")
+        host_text, sep, port_text = netloc.partition(":")
+        if not host_text:
+            raise ValueError(
+                f"{field} must be an http(s) URL with a host, e.g. https://192.168.1.10")
+        if "%" in host_text:
+            raise ValueError(f"{field} must not include a zone id")
+        try:
+            addr = ipaddress.ip_address(host_text)
+        except ValueError:
+            if not _HOSTNAME_RE.fullmatch(host_text) or len(host_text.rstrip(".")) > 253:
+                raise ValueError(f"{field} has an invalid host: {host_text}") from None
+        else:
+            if addr.version == 6:
+                raise ValueError(
+                    f"{field} must bracket IPv6 host literals, e.g. https://[fd00:80::2]")
+            if addr.is_unspecified or addr.is_multicast:
+                raise ValueError(f"{field} host must not be the unspecified or multicast address")
+    if port_text:
+        if not port_text.isascii() or not port_text.isdigit() or not 1 <= int(port_text) <= 65535:
+            raise ValueError(f"{field} has an invalid port")
     return value
 
 
@@ -63,13 +151,14 @@ class AgentSpec(BaseModel):
         value = value.strip()
         if not value:
             return value
-        try:
-            ipaddress.ip_address(value)
-        except ValueError:
-            raise ValueError(
-                "storagerIp must be an IP address, e.g. 192.168.1.10",
-            ) from None
+        _parse_data_plane_ip(value, "storagerIp")
         return value
+
+    @model_validator(mode="after")
+    def _check_backend_address(self) -> "AgentSpec":
+        if self.backend == "nvmet" and not self.storager_ip:
+            raise ValueError("storagerIp is required when backend is nvmet")
+        return self
 
     @field_validator("disk_dir")
     @classmethod
