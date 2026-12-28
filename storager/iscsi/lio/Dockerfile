@@ -1,4 +1,4 @@
-FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
 
 # 换阿里云源。bookworm 源在 deb822 格式的 debian.sources（URIs 字段），
 # 老镜像才在 sources.list；只替换域名，协议和路径不动，两种格式都覆盖。
