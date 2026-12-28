@@ -1,16 +1,19 @@
+import { useId } from 'react'
 import './Input.css'
 
 export default function Input({ label, value, onChange, placeholder, type = 'text', required, disabled, readOnly, error, name, style, min, max, ariaLabel }) {
+  const autoId = useId()
+  const inputId = name || autoId
   return (
     <div className="field" style={style}>
       {label && (
-        <label className="field-label" htmlFor={name}>
+        <label className="field-label" htmlFor={inputId}>
           {label}
           {required && <span className="field-required"> *</span>}
         </label>
       )}
       <input
-        id={name}
+        id={inputId}
         name={name}
         type={type}
         className={`field-input${error ? ' field-input-error' : ''}`}

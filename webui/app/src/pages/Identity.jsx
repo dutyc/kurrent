@@ -222,8 +222,10 @@ export default function Identity() {
       setSessions(await getSessions().catch(() => []))
       setAgents(await getAgents(false).catch(() => []))
       setAuthorities(await getCaAuthorities().catch(() => []))
+      return true
     } catch (e) {
       setError(e.message)
+      return false
     } finally {
       setLoading(false)
     }
@@ -280,8 +282,8 @@ export default function Identity() {
   }
 
   const refresh = async () => {
-    await load()
-    setToast({ tone: 'ok', message: t('identity.refreshed') })
+    const ok = await load()
+    if (ok) setToast({ tone: 'ok', message: t('identity.refreshed') })
   }
 
   const copy = async (key, text) => {
@@ -406,6 +408,10 @@ export default function Identity() {
 
   const issueRecoveryToken = async () => {
     if (!recoverTarget) return
+    if (!recoverCpUrl.trim()) {
+      setToast({ tone: 'error', message: t('identity.cpUrlRequired') })
+      return
+    }
     setRecoverIssuing(true)
     try {
       setRecoverIssued(await issueBootstrapToken(recoverTarget.agentId))
@@ -1027,6 +1033,7 @@ export default function Identity() {
       {revokeTarget && (
         <Modal
           title={t('identity.revokeCertTitle')}
+          closable={!revoking}
           onClose={() => {
             setRevokeTarget(null)
             setRevokePhrase('')
@@ -1107,6 +1114,7 @@ export default function Identity() {
                 ? t('identity.caActivateTitle')
                 : t('identity.caDecommissionTitle')
           }
+          closable={!caBusy}
           onClose={() => !caBusy && setCaAction(null)}
           footer={
             <>
@@ -1156,10 +1164,11 @@ export default function Identity() {
         <Modal
           title={t('identity.recoverTitle')}
           width="580px"
+          closable={!recoverIssuing}
           onClose={() => setRecoverTarget(null)}
           footer={
             <>
-              <Button variant="ghost" onClick={() => setRecoverTarget(null)}>
+              <Button variant="ghost" onClick={() => setRecoverTarget(null)} disabled={recoverIssuing}>
                 {t('identity.close')}
               </Button>
               <Button
@@ -1231,9 +1240,10 @@ export default function Identity() {
         <Modal
           title={t('identity.addNodeTitle')}
           width="580px"
+          closable={!addNodeIssuing}
           onClose={() => setAddNodeOpen(false)}
           footer={
-            <Button variant="ghost" onClick={() => setAddNodeOpen(false)}>
+            <Button variant="ghost" onClick={() => setAddNodeOpen(false)} disabled={addNodeIssuing}>
               {t('identity.close')}
             </Button>
           }
@@ -1286,6 +1296,7 @@ export default function Identity() {
       {tokenTarget && (
         <Modal
           title={t('identity.tokenRevokeTitle')}
+          closable={!revokingToken}
           onClose={() => setTokenTarget(null)}
           footer={
             <>
@@ -1307,6 +1318,7 @@ export default function Identity() {
       {sessionTarget && (
         <Modal
           title={t('identity.sessionRevokeTitle')}
+          closable={!revokingSession}
           onClose={() => setSessionTarget(null)}
           footer={
             <>
@@ -1329,6 +1341,7 @@ export default function Identity() {
         <Modal
           title={t('identity.managementTitle')}
           width="560px"
+          closable={!mgmtIssuing}
           onClose={() => setMgmtOpen(false)}
           footer={
             mgmtIssued ? (

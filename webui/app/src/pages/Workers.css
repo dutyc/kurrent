@@ -87,6 +87,7 @@
 
 .workers-filter {
   flex: 1;
+  min-width: 0;
   font-family: var(--font-mono);
   font-size: 13px;
   padding: 9px 14px;
@@ -401,10 +402,6 @@
 .wr-check input {
   cursor: pointer;
   margin: 0;
-}
-
-.wr-check input {
-  pointer-events: none;
 }
 
 .wr-id {

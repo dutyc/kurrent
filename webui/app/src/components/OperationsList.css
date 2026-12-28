@@ -1,0 +1,138 @@
+/* ===== Entry (compact audit rows, details on demand) ===== */
+.ops-list {
+  border: 1px solid var(--border);
+}
+
+.ops-list-head,
+.ops-entry-header {
+  display: grid;
+  grid-template-columns: 56px 168px minmax(0, 1fr) 120px 100px 24px;
+  gap: 14px;
+  align-items: center;
+  padding: 9px 16px;
+}
+
+.ops-list-head {
+  background: var(--gray-25);
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+  color: var(--gray-600);
+}
+
+.ops-entry {
+  border-bottom: 1px solid var(--border-light);
+  background: var(--white);
+}
+
+.ops-entry:last-child {
+  border-bottom: none;
+}
+
+.ops-entry-header {
+  width: 100%;
+  border: none;
+  background: var(--white);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  color: var(--gray-700);
+  transition: background var(--transition);
+}
+
+.ops-entry-header:hover,
+.ops-entry.expanded .ops-entry-header {
+  background: var(--gray-25);
+}
+
+.ops-entry-header:focus-visible {
+  outline: 2px solid var(--black);
+  outline-offset: -2px;
+}
+
+.oe-id {
+  color: var(--gray-500);
+  font-size: 12px;
+}
+
+.oe-ts {
+  color: var(--gray-600);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.oe-op {
+  color: var(--black);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.oe-actor {
+  color: var(--gray-600);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.oe-status {
+  white-space: nowrap;
+}
+
+.oe-chev {
+  color: var(--gray-500);
+  font-size: 11px;
+  text-align: right;
+}
+
+.ops-entry-detail {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 8px 18px;
+  padding: 11px 16px 13px 86px;
+  border-top: 1px solid var(--border-light);
+  background: var(--gray-25);
+}
+
+.oed-item {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.oed-key {
+  color: var(--gray-600);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.oed-val {
+  color: var(--gray-700);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  word-break: break-all;
+}
+
+@media (max-width: 900px) {
+  .ops-list-head,
+  .ops-entry-header {
+    grid-template-columns: 48px 140px minmax(0, 1fr) 84px 24px;
+    gap: 10px;
+  }
+
+  .ops-list-head .oe-actor,
+  .oe-actor {
+    display: none;
+  }
+
+  .ops-entry-detail {
+    padding-left: 16px;
+  }
+}

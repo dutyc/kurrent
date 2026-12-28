@@ -767,9 +767,11 @@ export default function WorkerDetail() {
                     key={d.iqn || `disk-${i}`}
                     className={`disk-card${expanded ? ' expanded' : ''}`}
                   >
-                    <div
+                    <button
+                      type="button"
                       className="disk-card-head"
                       onClick={() => setExpandedDisk(expanded ? null : d.os_tag)}
+                      aria-expanded={expanded}
                     >
                       <span className="dc-os">{diskLabel(d)}</span>
                       <span className="dc-source">
@@ -779,7 +781,7 @@ export default function WorkerDetail() {
                         {masterSize ? ` · ${formatSize(masterSize)}` : ''}
                       </span>
                       <span className="dc-arrow">{expanded ? '▾' : '▸'}</span>
-                    </div>
+                    </button>
                     {expanded && (
                       <div className="disk-card-body">
                         {(() => {
@@ -873,7 +875,8 @@ export default function WorkerDetail() {
             <Modal
               title={t('workerDetail.createDisk')}
               width="640px"
-              onClose={() => setDiskModalOpen(false)}
+              closable={!creatingDisk}
+              onClose={() => !creatingDisk && setDiskModalOpen(false)}
               footer={
                 <>
                   <Button type="submit" form="worker-disk-create" disabled={creatingDisk}>

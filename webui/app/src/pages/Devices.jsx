@@ -115,6 +115,8 @@ export default function Devices() {
   const [openWindowModal, setOpenWindowModal] = useState(false)
   const [windowBusy, setWindowBusy] = useState(false)
   const [windowError, setWindowError] = useState(null)
+  const [regWindowLoadError, setRegWindowLoadError] = useState(null)
+  const [enforcementLoadError, setEnforcementLoadError] = useState(null)
   const [ttlChoice, setTtlChoice] = useState('30')
   const [maxChoice, setMaxChoice] = useState('') // 放行额度（台），'' = 不限
   const [countdown, setCountdown] = useState(0) // 本地逐秒递减的剩余秒数（以服务端 remaining_seconds 为基准）
@@ -127,6 +129,7 @@ export default function Devices() {
   const windowLimits = regWindow?.limits || {}
   const maxDevicesUpper = windowLimits.max_devices ?? DEFAULT_MAX_DEVICES_UPPER
   const maxTtlMinutes = windowLimits.ttl_minutes_max ?? DEFAULT_MAX_TTL_MINUTES
+  const windowStatusError = windowError || regWindowLoadError || enforcementLoadError
   const ttlValues = TTL_VALUES(maxTtlMinutes)
   const ttlValue = ttlValues.includes(Number(ttlChoice)) ? ttlChoice : String(ttlValues[ttlValues.length - 1])
 
@@ -184,20 +187,28 @@ export default function Devices() {
         : allocDevSel.length > 0 || allocWkSel.length > 0))
   const allocNeed = wizardMode === 'graphical' ? Math.max(0, allocDevSel.length - allocWkSel.length) : 0
 
+  const devicesSeq = useRef(0)
+  const bindingsSeq = useRef(0)
+
   const fetchDevices = useCallback(async () => {
+    const seq = ++devicesSeq.current
     try {
       const data = await getDevices(stateFilter)
+      if (seq !== devicesSeq.current) return
       setDevices(Array.isArray(data) ? data : [])
       setError(null)
     } catch (e) {
-      setError(e.message)
+      if (seq === devicesSeq.current) setError(e.message)
     } finally {
-      setLoading(false)
+      if (seq === devicesSeq.current) setLoading(false)
     }
   }, [stateFilter])
 
   useEffect(() => {
     fetchDevices()
+    return () => {
+      ++devicesSeq.current
+    }
   }, [fetchDevices])
 
   const fetchRegistrationWindow = useCallback(async () => {
@@ -205,8 +216,9 @@ export default function Devices() {
       const res = await getEnrollmentWindow()
       setRegWindow(res)
       setCountdown(res.open ? res.remaining_seconds : 0)
+      setRegWindowLoadError(null)
     } catch (e) {
-      setWindowError(e.message)
+      setRegWindowLoadError(e.message)
     }
   }, [])
 
@@ -214,8 +226,9 @@ export default function Devices() {
     try {
       const res = await getEnforcement()
       setEnforcementState(res.enabled)
+      setEnforcementLoadError(null)
     } catch (e) {
-      setWindowError(e.message)
+      setEnforcementLoadError(e.message)
     }
   }, [])
 
@@ -242,6 +255,7 @@ export default function Devices() {
 
   // 绑定记录：按事件类型过滤后取最新一页（desc 为最新在前），避免被其它审计挤出窗口
   const fetchBindings = useCallback(async (mac) => {
+    const seq = ++bindingsSeq.current
     setBindings(null)
     setBindingsError(null)
     try {
@@ -249,11 +263,12 @@ export default function Devices() {
         getOperations(0, 500, mac, 'desc', { op: 'device.bind' }),
         getOperations(0, 500, mac, 'desc', { op: 'device.unbind' }),
       ])
+      if (seq !== bindingsSeq.current) return
       const entries = [...(binds.entries || []), ...(unbinds.entries || [])]
         .sort((a, b) => Number(b.id) - Number(a.id))
       setBindings(entries)
     } catch (e) {
-      setBindingsError(e.message)
+      if (seq === bindingsSeq.current) setBindingsError(e.message)
     }
   }, [])
 
@@ -378,6 +393,7 @@ export default function Devices() {
   }
 
   const closeDrawer = () => {
+    ++bindingsSeq.current
     setExpanded(null)
     setBindings(null)
     setBindingsError(null)
@@ -1119,6 +1135,7 @@ export default function Devices() {
         <Modal
           title={t('devices.registerTitle')}
           width="600px"
+          closable={!registering}
           onClose={() => !registering && setShowRegister(false)}
           footer={
             <>
@@ -1187,6 +1204,7 @@ export default function Devices() {
         <Modal
           title={t('devices.importTitle')}
           width="600px"
+          closable={!importing}
           onClose={() => !importing && setShowImport(false)}
           footer={
             <>
@@ -1780,8 +1798,8 @@ export default function Devices() {
           </div>
           <span className="enforce-hint">{t('devices.regWindow.enforceShort')}</span>
         </div>
-        {windowError && !openWindowModal && (
-          <span className="workers-toolbar-error reg-window-error">{windowError}</span>
+        {windowStatusError && !openWindowModal && (
+          <span className="workers-toolbar-error reg-window-error">{windowStatusError}</span>
         )}
       </div>
 
@@ -1789,6 +1807,7 @@ export default function Devices() {
         <Modal
           title={t('devices.regWindow.title')}
           width="540px"
+          closable={!windowBusy}
           onClose={() => !windowBusy && setOpenWindowModal(false)}
           footer={
             <>
@@ -1822,7 +1841,7 @@ export default function Devices() {
             />
           </div>
           <p className="create-hint">{t('devices.regWindow.quotaHint')}</p>
-          {windowError && <p className="create-error">{windowError}</p>}
+          {windowStatusError && <p className="create-error">{windowStatusError}</p>}
         </Modal>
       )}
 

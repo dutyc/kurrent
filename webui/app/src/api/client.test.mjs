@@ -8,11 +8,13 @@ import {
   generateWorkerCredential,
   getWorkerDiskStatus,
   batchDeleteWorkerDisks,
+  batchDeleteWorkers,
   batchSetWorkerDefaultBoot,
   issueBootstrapToken,
   revokeComponentCert,
   revokeUserCert,
   getOperations,
+  getAgentNvmeofOperations,
   getControlPlaneStatus,
   getBootChecks,
   createWorker,
@@ -281,6 +283,17 @@ test('getOperations：before 透传到查询串', async () => {
   assert.equal(calls[0].url, '/api/cp/operations?since=0&limit=50&order=desc&before=120&status=failed')
 })
 
+test('getAgentNvmeofOperations：筛选与 q 透传到查询串', async () => {
+  const calls = await captureRequest(() =>
+    getAgentNvmeofOperations('a1b2c3d4e5f6', {
+      status: 'failed', resource_kind: 'volume', q: 'needle', order: 'desc', limit: 200,
+    }))
+  assert.equal(
+    calls[0].url,
+    '/api/cp/agents/a1b2c3d4e5f6/nvmeof/operations?status=failed&resource_kind=volume&q=needle&order=desc&limit=200',
+  )
+})
+
 test('getControlPlaneStatus：发送 If-None-Match 并处理 304', async () => {
   const calls = []
   const originalFetch = globalThis.fetch
@@ -420,6 +433,26 @@ test('batchDeleteWorkerDisks：POST /workers/luns/disk/batch-delete', async () =
   assert.equal(calls[0].options.method, 'POST')
   assert.equal(calls[0].url, '/api/cp/workers/luns/disk/batch-delete')
   assert.deepEqual(JSON.parse(calls[0].options.body), { workers: ['w1'], delete_file: true })
+})
+
+test('batchDeleteWorkers：默认不清理缺失挂载且不删盘', async () => {
+  const calls = await captureRequest(() => batchDeleteWorkers(['w1']))
+  assert.equal(calls[0].options.method, 'POST')
+  assert.equal(calls[0].url, '/api/cp/workers/delete/batch')
+  assert.deepEqual(JSON.parse(calls[0].options.body), {
+    worker_ids: ['w1'],
+    delete_disk: false,
+    ignore_missing_target: false,
+  })
+})
+
+test('batchDeleteWorkers：显式选项透传', async () => {
+  const calls = await captureRequest(() => batchDeleteWorkers(['w1', 'w2'], true, true))
+  assert.deepEqual(JSON.parse(calls[0].options.body), {
+    worker_ids: ['w1', 'w2'],
+    delete_disk: true,
+    ignore_missing_target: true,
+  })
 })
 
 test('batchSetWorkerDefaultBoot：PUT /workers/default-disk/batch', async () => {

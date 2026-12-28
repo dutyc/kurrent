@@ -300,10 +300,11 @@ export default function Workers() {
     setAnchor(workerId)
   }
 
-  // 全部退出用 Esc：先关贴层，再退计划
+  // 全部退出用 Esc：叠层打开时交给弹层自己处理，避免误退计划
   useEffect(() => {
     const onKey = (e) => {
       if (e.key !== 'Escape') return
+      if (document.querySelector('.confirm-overlay, .modal-overlay')) return
       if (createOpen) {
         setCreateOpen(false)
         return
@@ -342,7 +343,7 @@ export default function Workers() {
     setDeleteError(null)
     setDeleteResult(null)
     try {
-      const res = await batchDeleteWorkers(selected, extra.delete_disk, extra.ignore_missing)
+      const res = await batchDeleteWorkers(selected, Boolean(extra.delete_disk), Boolean(extra.ignore_missing))
       setDeleteResult(res)
       setSelected([])
       setAnchor(null)
@@ -670,7 +671,8 @@ export default function Workers() {
         <Modal
           title={t('workers.bulkDisk.setDefaultTitle')}
           width="440px"
-          onClose={() => setDefOpen(false)}
+          closable={!defBusy}
+          onClose={() => !defBusy && setDefOpen(false)}
           footer={
             <>
               <Button type="submit" form="batch-default-form" disabled={defBusy}>
@@ -684,9 +686,9 @@ export default function Workers() {
         >
           <form id="batch-default-form" onSubmit={handleBatchSetDefault}>
             <p className="create-hint">{t('workers.bulkDisk.hint', { count: selected.length })}</p>
-            <Input label={t('workers.bulkDisk.os')} value={defOs}
+            <Input label={t('workers.bulkDisk.os')} name="batch-default-os" value={defOs}
               onChange={(e) => setDefOs(e.target.value)} required />
-            <Input label={t('workers.bulkDisk.osVersion')} value={defOsVersion}
+            <Input label={t('workers.bulkDisk.osVersion')} name="batch-default-os-version" value={defOsVersion}
               onChange={(e) => setDefOsVersion(e.target.value)} />
             {defError && <p className="form-error">{defError}</p>}
           </form>
@@ -874,16 +876,13 @@ export default function Workers() {
             const checked = selected.includes(w.worker_id)
             const cells = (
               <>
-                <span
-                  className="wr-check"
-                  title={t('workers.sel.selectAll')}
-                  onClick={(e) => {
-                    e.preventDefault()
-                    e.stopPropagation()
-                    toggleOne(w.worker_id, e.shiftKey, filtered)
-                  }}
-                >
-                  <input type="checkbox" checked={checked} readOnly tabIndex={-1} />
+                <span className="wr-check" onClick={(e) => e.stopPropagation()}>
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={(e) => toggleOne(w.worker_id, Boolean(e.nativeEvent?.shiftKey), filtered)}
+                    aria-label={t('workers.sel.selectWorker', { id: w.worker_id })}
+                  />
                 </span>
                 <span className="wr-id">{w.worker_id}</span>
                 <span className="wr-dim">{w.hostname || '—'}</span>
@@ -926,6 +925,7 @@ export default function Workers() {
         <Modal
           title={t('workers.newWorker')}
           width="560px"
+          closable={!creating}
           onClose={closeCreate}
           footer={
             <>
