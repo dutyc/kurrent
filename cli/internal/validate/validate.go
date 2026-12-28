@@ -119,6 +119,9 @@ func validateURLAuthority(label, raw, authority string) error {
 		host = authority
 		if i := strings.IndexByte(authority, ':'); i >= 0 {
 			host, port = authority[:i], authority[i+1:]
+			if port == "" {
+				return fmt.Errorf("%s has an invalid port: %q", label, raw)
+			}
 		}
 		if host == "" {
 			return fmt.Errorf("%s must include a host: %q", label, raw)

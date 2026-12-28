@@ -139,7 +139,11 @@ func TestTLSSnippetCheck(t *testing.T) {
 	if got := tlsSnippetCheck(env); got.Status != checkFail {
 		t.Fatalf("missing snippets: status=%s detail=%s", got.Status, got.Detail)
 	}
-	for _, name := range []string{"tls-management.conf", "tls-boot.conf"} {
+	snippets := []string{
+		"tls-management.conf", "tls-boot.conf", "http-redirect.conf",
+		"listen-http.conf", "listen-https.conf", "listen-boot.conf",
+	}
+	for _, name := range snippets {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("ssl_protocols TLSv1.3;\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -152,6 +156,20 @@ func TestTLSSnippetCheck(t *testing.T) {
 	}
 	if got := tlsSnippetCheck(env); got.Status != checkFail {
 		t.Fatalf("writable snippet: status=%s detail=%s", got.Status, got.Detail)
+	}
+	if err := os.Chmod(filepath.Join(dir, "tls-management.conf"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"http-redirect.conf", "listen-http.conf", "listen-https.conf", "listen-boot.conf"} {
+		if err := os.Remove(filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+		if got := tlsSnippetCheck(env); got.Status != checkFail || !strings.Contains(got.Detail, name) {
+			t.Fatalf("missing %s: status=%s detail=%s", name, got.Status, got.Detail)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("listen 80;\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -825,6 +843,34 @@ func TestFirewallIPv6OnlyUsesIP6Tables(t *testing.T) {
 	}
 	if !strings.Contains(c.Detail, "IPv6") {
 		t.Fatalf("firewall detail = %q, want IPv6 evidence", c.Detail)
+	}
+}
+
+func TestFirewallUfwActiveRequiresIPv6EnabledForIPv6(t *testing.T) {
+	root := t.TempDir()
+	writeHostDeclaration(t, root, hostIPv6OnlyDeclaration)
+	env := hostIPv6Env(root, []string{"ufw"}, map[string]string{
+		commandKey("ufw", "status"): "Status: active\n",
+	})
+	env.readFile = func(path string) ([]byte, error) {
+		if path == "/etc/default/ufw" {
+			return []byte("IPV6=no\n"), nil
+		}
+		return os.ReadFile(path)
+	}
+	c := checkByID(RunHostChecks(env, root, RoleControl), "host.firewall")
+	if c.Status != checkWarn || !strings.Contains(c.Detail, "IPv6 disabled") {
+		t.Fatalf("ufw with IPv6 disabled = %s (%s), want warn", c.Status, c.Detail)
+	}
+	env.readFile = func(path string) ([]byte, error) {
+		if path == "/etc/default/ufw" {
+			return []byte("IPV6=yes\n"), nil
+		}
+		return os.ReadFile(path)
+	}
+	c = checkByID(RunHostChecks(env, root, RoleControl), "host.firewall")
+	if c.Status != checkOK || !strings.Contains(c.Detail, "IPv6: ufw active") {
+		t.Fatalf("ufw with IPv6 enabled = %s (%s), want ok", c.Status, c.Detail)
 	}
 }
 

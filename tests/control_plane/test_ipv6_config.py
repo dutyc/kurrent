@@ -305,9 +305,11 @@ def test_boot_probe_base_uses_declared_address(monkeypatch):
     assert "kurrent-nginx" not in config.settings.boot_probe_base
 
 
-def test_parse_http_url_rejects_empty_port_after_bracketed_ipv6():
+def test_parse_http_url_rejects_empty_port():
     from control_plane.app.core.netaddr import parse_http_url
 
-    with pytest.raises(ValueError, match="port"):
-        parse_http_url("https://[fd00:80::2]:")
+    for raw in ("https://[fd00:80::2]:", "https://example.com:", "https://example.com:/x",
+                "https://192.168.1.1:"):
+        with pytest.raises(ValueError, match="port"):
+            parse_http_url(raw)
     assert parse_http_url("https://[fd00:80::2]:443").port == 443

@@ -33,7 +33,7 @@ os.environ["KURRENT_COMPONENT_INSECURE"] = "1"
 os.environ["KURRENT_PKI_SELF_CHECK"] = "0"
 
 _STATE = Path(tempfile.mkdtemp(prefix="nvmet-host-test-"))
-_PKI_DIR = gen_pki_dir(_STATE / "pki")
+_PKI_DIR = gen_pki_dir(_STATE / "pki", serving_sans=("kurrent-nvmet-host",))
 _NODE_ID_FILE = _STATE / "state" / "agent.id"
 _NODE_ID_FILE.parent.mkdir(parents=True, exist_ok=True)
 _NODE_ID_FILE.write_text("0123456789af\n", encoding="utf-8")

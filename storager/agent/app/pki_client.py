@@ -26,6 +26,7 @@ import ssl
 import urllib.error
 import urllib.request
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -159,6 +160,29 @@ def _cert_key_pair_ready(cert_path: Path, key_path: Path, threshold: float) -> b
             and _cert_key_matches(cert_path, key_path))
 
 
+def _serving_san_matches(cert_path: Path, expected: list[str]) -> bool:
+    """serving 证书的 SAN 是否覆盖当前期望的身份（空期望表示不约束）。"""
+    if not expected:
+        return True
+    try:
+        cert = x509.load_pem_x509_certificate(Path(cert_path).read_bytes())
+        san = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+    except (OSError, ValueError, x509.ExtensionNotFound):
+        return False
+    dns_names = {name.lower() for name in san.get_values_for_type(x509.DNSName)}
+    ip_addrs = set(san.get_values_for_type(x509.IPAddress))
+    for value in expected:
+        try:
+            addr = ipaddress.ip_address(value)
+        except ValueError:
+            if value.lower() not in dns_names:
+                return False
+        else:
+            if addr not in ip_addrs:
+                return False
+    return True
+
+
 class PkiClient:
     """组件证书引导/轮换客户端。cp_base 为控制面 nginx 入口（按声明填写可达管理地址，IPv6 带方括号）。"""
 
@@ -183,13 +207,25 @@ class PkiClient:
         # 随 enroll/renew 响应下发，本组件写入供 nvmet-host 容器引导（compose 共享目录）
         self.derived_token_file = Path(derived_token_file) if derived_token_file else None
 
+    def _expected_serving_sans(self) -> list[str]:
+        """控制面按登记的 base_url 主机名签发 serving SAN；这里以声明地址作本地基线。"""
+        if not self.advertise_url:
+            return []
+        try:
+            host = urlsplit(self.advertise_url).hostname or ""
+        except ValueError:
+            host = ""
+        return [host] if host else []
+
     def ready(self) -> bool:
-        """四件套存在、可解析、证书/私钥配对且剩余生命周期高于阈值，并有两个信任锚。"""
+        """四件套存在、可解析、证书/私钥配对且剩余生命周期高于阈值，SAN 匹配当前身份，并有两个信任锚。"""
         threshold = _renew_threshold(self.pki_dir)
         return (_cert_key_pair_ready(self.pki_dir / "client.crt",
                                      self.pki_dir / "client.key", threshold)
                 and _cert_key_pair_ready(self.pki_dir / "serving.crt",
                                          self.pki_dir / "serving.key", threshold)
+                and _serving_san_matches(self.pki_dir / "serving.crt",
+                                         self._expected_serving_sans())
                 and (self.pki_dir / "ca-control.crt").is_file()
                 and (self.pki_dir / "ca-nodes.crt").is_file())
 

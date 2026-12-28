@@ -107,6 +107,8 @@ def _check_url(value: str, field: str) -> str:
             raise ValueError(
                 f"{field} must bracket IPv6 host literals, e.g. https://[fd00:80::2]")
         host_text, sep, port_text = netloc.partition(":")
+        if sep and not port_text:
+            raise ValueError(f"{field} has an invalid port: ''")
         if not host_text:
             raise ValueError(
                 f"{field} must be an http(s) URL with a host, e.g. https://192.168.1.10")
