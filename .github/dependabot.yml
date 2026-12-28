@@ -107,30 +107,6 @@ updates:
         patterns: ["*"]
     open-pull-requests-limit: 5
 
-  - package-ecosystem: docker
-    directory: /storager/iscsi/lio
-    schedule:
-      interval: weekly
-      day: monday
-      time: "04:00"
-      timezone: Etc/UTC
-    groups:
-      iscsi-images:
-        patterns: ["*"]
-    open-pull-requests-limit: 5
-
-  - package-ecosystem: docker
-    directory: /storager/iscsi/stgt
-    schedule:
-      interval: weekly
-      day: monday
-      time: "04:00"
-      timezone: Etc/UTC
-    groups:
-      iscsi-images:
-        patterns: ["*"]
-    open-pull-requests-limit: 5
-
   - package-ecosystem: github-actions
     directory: /
     schedule:
