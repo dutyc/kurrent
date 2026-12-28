@@ -266,6 +266,24 @@ def test_unreachable_node_stale_retry_and_audit(client, auth_headers, nvmet_agen
     assert older["entries"] and older["entries"][0]["id"] < paged["entries"][0]["id"]
 
 
+def test_agent_operations_text_search_is_scoped_to_agent(client, auth_headers):
+    from control_plane.app.storage import operations
+
+    operations.record("agent.op.one", "ok", agent_id=AGENT_ID,
+                      resource_kind="volume", resource_id="needle-alpha")
+    operations.record("agent.op.two", "ok", agent_id="b2c3d4e5f601",
+                      resource_kind="volume", resource_id="needle-beta")
+    res = client.get(f"{_path()}/operations", params={"q": "NEEDLE"},
+                     headers=auth_headers)
+    assert res.status_code == 200, res.text
+    entries = res.json()["entries"]
+    assert entries and all(e.get("agent_id") == AGENT_ID for e in entries)
+    assert all("needle-alpha" in json.dumps(e) for e in entries)
+    miss = client.get(f"{_path()}/operations", params={"q": "no-such-needle"},
+                      headers=auth_headers)
+    assert miss.status_code == 200 and miss.json()["entries"] == []
+
+
 def test_disk_delete_removes_system_resources(client, auth_headers, nvmet_agent_client):
     _agent(client, auth_headers)
     worker_id = _create_worker(client, auth_headers)

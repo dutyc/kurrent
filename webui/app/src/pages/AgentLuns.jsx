@@ -111,6 +111,14 @@ export default function AgentLuns() {
     setLuns(Array.isArray(data) ? data : [])
   }, [id])
 
+  const refreshAfterWrite = useCallback(async () => {
+    try {
+      await refresh()
+    } catch (err) {
+      setToast({ tone: 'error', message: t('agentLuns.refreshFailed', { error: err.message }) })
+    }
+  }, [refresh, t])
+
   const refreshAgent = useCallback(async () => {
     const targetId = id
     const [agents, mastersData] = await Promise.all([
@@ -153,7 +161,7 @@ export default function AgentLuns() {
     async function load() {
       try {
         const [agents, mastersData, ownershipData] = await Promise.all([
-          getAgents(true).catch(() => null),
+          getAgents(true),
           getMasters().catch(() => null), // 聚合端点失败时母盘标签区块置空即可
           getAgentLunsOwnership(id).catch((err) => ({ __error: err.message || String(err) })),
         ])
@@ -226,14 +234,15 @@ export default function AgentLuns() {
     }
     try {
       await createAgentDiskLun(id, body)
-      setShowDiskForm(false)
-      setDiskForm({ iqn: '', kind: 'empty', master: '', size: '40G' })
-      await refresh()
     } catch (err) {
       setCreateError(err.message)
+      return
     } finally {
       setCreating(false)
     }
+    setShowDiskForm(false)
+    setDiskForm({ iqn: '', kind: 'empty', master: '', size: '40G' })
+    await refreshAfterWrite()
   }
 
   const handleCreateCd = async (e) => {
@@ -244,14 +253,15 @@ export default function AgentLuns() {
     if (cdForm.iqn.trim()) body.iqn = cdForm.iqn.trim()
     try {
       await createAgentCdLun(id, body)
-      setShowCdForm(false)
-      setCdForm({ iso: '', iqn: '' })
-      await refresh()
     } catch (err) {
       setCreateError(err.message)
+      return
     } finally {
       setCreating(false)
     }
+    setShowCdForm(false)
+    setCdForm({ iso: '', iqn: '' })
+    await refreshAfterWrite()
   }
 
   const refreshMasters = useCallback(async () => {
@@ -307,7 +317,7 @@ export default function AgentLuns() {
           skipped: result.skipped?.length || 0,
         }),
       })
-      await refresh()
+      await refreshAfterWrite()
     } catch (err) {
       setToast({ tone: 'error', message: err.message })
     } finally {
@@ -318,20 +328,22 @@ export default function AgentLuns() {
   const handleDelete = (iqn) => async (extra) => {
     try {
       await deleteAgentLun(id, iqn, extra.delete_file)
-      await refresh()
     } catch (err) {
       setToast({ tone: 'error', message: err.message })
+      return
     }
+    await refreshAfterWrite()
   }
 
   // 删除母盘：摘除 target + 删除镜像文件（克隆产物独立，不受影响）
   const handleDeleteMaster = async (nqn) => {
     try {
       await deleteAgentLun(id, nqn, true)
-      await Promise.all([refresh(), refreshMasters()])
     } catch (err) {
       setToast({ tone: 'error', message: err.message })
+      return
     }
+    await Promise.all([refreshAfterWrite(), refreshMasters()])
   }
 
   if (loading) return <p className="page-loading">{t('common.loading')}</p>
@@ -540,6 +552,7 @@ export default function AgentLuns() {
             return (
               <Modal
                 title={t('agentLuns.editTagTitle', { name: masterTagEdit })}
+                closable={!savingTag}
                 onClose={() => setMasterTagEdit(null)}
                 footer={
                   <>

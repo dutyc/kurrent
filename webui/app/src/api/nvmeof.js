@@ -93,10 +93,10 @@ export function operationSteps(entry) {
 
 export function operationSummary(entry) {
   const steps = operationSteps(entry)
-  if (!steps.length) return ''
+  if (!steps.length) return null
   const ok = steps.filter((s) => s.status === 'ok').length
   const failed = steps.filter((s) => s.status === 'failed').length
-  return `${ok}/${steps.length} ok${failed ? `, ${failed} failed` : ''}`
+  return { ok, failed, total: steps.length }
 }
 
 export const NVMEOF_KINDS = KINDS

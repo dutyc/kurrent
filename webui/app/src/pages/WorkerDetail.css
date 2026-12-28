@@ -167,6 +167,12 @@
 
 /* 卡片头：默认收起时的核心属性（系统 / 来源 / 大小），点击展开 */
 .disk-card-head {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
   display: grid;
   grid-template-columns: 1.6fr 1.2fr auto;
   gap: 16px;
@@ -179,6 +185,11 @@
 
 .disk-card-head:hover {
   background: var(--gray-25);
+}
+
+.disk-card-head:focus-visible {
+  outline: 2px solid var(--black);
+  outline-offset: -2px;
 }
 
 .dc-os {
@@ -198,6 +209,8 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+
 
 .dc-arrow {
   font-size: 12px;

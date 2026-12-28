@@ -588,13 +588,13 @@ export function deleteWorker(workerId, deleteDisk = false, ignoreMissing = false
   });
 }
 
-export function batchDeleteWorkers(workerIds, deleteDisk = false, ignoreMissing = true) {
+export function batchDeleteWorkers(workerIds, deleteDisk = false, ignoreMissing = false) {
   return request('/workers/delete/batch', {
     method: 'POST',
     body: {
       worker_ids: workerIds,
-      delete_disk: deleteDisk,
-      ignore_missing_target: ignoreMissing,
+      delete_disk: Boolean(deleteDisk),
+      ignore_missing_target: Boolean(ignoreMissing),
     },
   });
 }

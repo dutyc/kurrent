@@ -48,6 +48,9 @@ import ConfirmAction from '../components/ConfirmAction'
 import EmptyState from '../components/EmptyState'
 import ErrorBanner from '../components/ErrorBanner'
 import Toast, { ToastStack } from '../components/Toast'
+import OperationsToolbar from '../components/OperationsToolbar'
+import '../components/OperationsList.css'
+import { statusLabel } from '../statusLabels'
 
 function formatBytes(bytes) {
   if (bytes == null) return '—'
@@ -67,6 +70,27 @@ function formatTs(ts) {
   const d = new Date(ts)
   return Number.isNaN(d.getTime()) ? String(ts) : d.toLocaleString()
 }
+
+function formatOpValue(value, t) {
+  if (value === null || value === undefined) return '—'
+  if (typeof value === 'boolean') {
+    return value ? t('agentNvmeof.opValueYes') : t('agentNvmeof.opValueNo')
+  }
+  if (typeof value === 'object') return JSON.stringify(value)
+  return String(value)
+}
+
+const OP_FIELD_LABEL_KEYS = {
+  host_count: 'agentNvmeof.opFieldHostCount',
+  injected: 'agentNvmeof.opFieldInjected',
+  sub_count: 'agentNvmeof.opFieldSubCount',
+  worker_id: 'agentNvmeof.opFieldWorkerId',
+}
+
+const OP_DETAIL_EXCLUDE = new Set([
+  'id', 'ts', 'op', 'status', 'actor', 'operation_id',
+  'resource_kind', 'resource_id', 'trigger', 'error', 'change', 'steps', 'agent_id',
+])
 
 function stateVariant(state) {
   const map = {
@@ -178,10 +202,12 @@ export default function AgentNvmeof({ agentId, agent, masters = [], onRefresh })
   const [opsLoading, setOpsLoading] = useState(false)
   const [opsError, setOpsError] = useState(null)
   const [opsHasMore, setOpsHasMore] = useState(false)
-  const [opFilter, setOpFilter] = useState({
+  const emptyOpFilters = () => ({
     operation_id: '', resource_kind: '', resource_id: '', actor: '', status: '', op: '',
   })
-  const appliedOpFilter = useRef(opFilter)
+  const [opFilters, setOpFilters] = useState(emptyOpFilters)
+  const [opQuery, setOpQuery] = useState('')
+  const [openOpIds, setOpenOpIds] = useState({})
   const agentIdRef = useRef(agentId)
   agentIdRef.current = agentId
   const loadSeq = useRef(0)
@@ -208,7 +234,7 @@ export default function AgentNvmeof({ agentId, agent, masters = [], onRefresh })
     }
   }, [agentId])
 
-  const loadOps = useCallback(async (filters, { before = null, append = false } = {}) => {
+  const loadOps = useCallback(async (filters, query = '', { before = null, append = false } = {}) => {
     const targetId = agentId
     if (agentIdRef.current !== targetId) return
     const seq = ++opsSeq.current
@@ -216,6 +242,7 @@ export default function AgentNvmeof({ agentId, agent, masters = [], onRefresh })
     setOpsError(null)
     try {
       const params = { ...filters, order: 'desc', limit: 200 }
+      if (query.trim()) params.q = query.trim()
       if (before != null) params.before = before
       const data = await getAgentNvmeofOperations(targetId, params)
       if (seq !== opsSeq.current || agentIdRef.current !== targetId) return
@@ -239,26 +266,37 @@ export default function AgentNvmeof({ agentId, agent, masters = [], onRefresh })
     setOpsError(null)
     setOpsLoading(false)
     setOpsHasMore(false)
-    setOpFilter({ operation_id: '', resource_kind: '', resource_id: '', actor: '', status: '', op: '' })
-    appliedOpFilter.current = { operation_id: '', resource_kind: '', resource_id: '', actor: '', status: '', op: '' }
+    setOpFilters(emptyOpFilters())
+    setOpQuery('')
+    setOpenOpIds({})
     load()
   }, [load])
 
   useEffect(() => {
-    if (tab === 'operations') loadOps(appliedOpFilter.current)
-  }, [tab, loadOps])
+    if (tab !== 'operations') return undefined
+    ++opsSeq.current
+    setOps([])
+    setOpsHasMore(false)
+    setOpsError(null)
+    setOpsLoading(true)
+    const timer = setTimeout(() => loadOps(opFilters, opQuery), 250)
+    return () => {
+      clearTimeout(timer)
+      ++opsSeq.current
+    }
+  }, [tab, opFilters, opQuery, loadOps])
 
   const loadMoreOps = () => {
-    if (!ops.length || opsLoading) return
+    if (!ops.length || opsLoading || !opsHasMore) return
     const oldest = ops[ops.length - 1]?.id
     if (oldest == null) return
-    loadOps(appliedOpFilter.current, { before: oldest, append: true })
+    loadOps(opFilters, opQuery, { before: oldest, append: true })
   }
 
   const refreshCurrent = useCallback(() => {
     load()
-    if (tab === 'operations') loadOps(appliedOpFilter.current)
-  }, [load, loadOps, tab])
+    if (tab === 'operations') loadOps(opFilters, opQuery)
+  }, [load, tab, loadOps, opFilters, opQuery])
 
   const runAction = async (fn, successKey) => {
     try {
@@ -544,20 +582,22 @@ export default function AgentNvmeof({ agentId, agent, masters = [], onRefresh })
                     )}
                   </div>
                   {nsList.length === 0 ? <p className="page-muted">{t('agentNvmeof.noNamespaces')}</p> : (
-                    <table className="nvmeof-table">
-                      <thead><tr><th>NSID</th><th>{t('agentNvmeof.volume')}</th><th>{t('agentNvmeof.state')}</th><th /></tr></thead>
-                      <tbody>
-                        {nsList.map((ns) => (
-                          <tr key={`${ns.owner}-${ns.id}`}>
-                            <td>{ns.spec?.nsid}</td>
-                            <td>{ns.spec?.volume || '—'}</td>
-                            <td><ResourceMeta resource={ns} t={t} /></td>
-                            <td><ResourceActions resource={ns} view={view} ctx={viewCtx} t={t}
-                              onAction={runAction} onAdopt={handleAdopt} onDiscard={handleDiscard} /></td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                    <div className="nvmeof-table-wrap">
+                      <table className="nvmeof-table">
+                        <thead><tr><th>NSID</th><th>{t('agentNvmeof.volume')}</th><th>{t('agentNvmeof.state')}</th><th /></tr></thead>
+                        <tbody>
+                          {nsList.map((ns) => (
+                            <tr key={`${ns.owner}-${ns.id}`}>
+                              <td>{ns.spec?.nsid}</td>
+                              <td>{ns.spec?.volume || '—'}</td>
+                              <td><ResourceMeta resource={ns} t={t} /></td>
+                              <td><ResourceActions resource={ns} view={view} ctx={viewCtx} t={t}
+                                onAction={runAction} onAdopt={handleAdopt} onDiscard={handleDiscard} /></td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   )}
                 </div>
                 <div className="nvmeof-subsection">
@@ -759,39 +799,41 @@ export default function AgentNvmeof({ agentId, agent, masters = [], onRefresh })
             <div className="nvmeof-subhead"><span>{t('agentNvmeof.masters')}</span></div>
             <p className="page-muted">{t('agentNvmeof.mastersHint')}</p>
             {masters.length === 0 ? <p className="page-muted">{t('agentLuns.noMasters')}</p> : (
-              <table className="nvmeof-table">
-                <thead><tr><th>{t('agentNvmeof.masterName')}</th><th>{t('agentNvmeof.volumeSize')}</th><th>{t('agentNvmeof.masterTag')}</th><th>{t('agentNvmeof.state')}</th><th /></tr></thead>
-                <tbody>
-                  {masters.map((m) => (
-                    <tr key={m.name}>
-                      <td>{m.name}</td>
-                      <td>{formatBytes(m.size)}</td>
-                      <td>{[m.os, m.os_version].filter(Boolean).join(' ') || t('agentLuns.masterUntagged')}</td>
-                      <td>{m.gpt === '512' ? <Badge variant="degraded">{t('agentLuns.masterGpt512')}</Badge> : '—'}</td>
-                      <td className="nvmeof-actions">
-                        {canWrite && (
-                          <>
-                            <Button variant="ghost"
-                              onClick={() => setModal({
-                                type: 'masterTag', name: m.name, os: m.os || '',
-                                os_version: m.os_version || '', remark: m.remark || '',
-                              })}>
-                              {m.os ? t('agentLuns.editTag') : t('agentLuns.tag')}
-                            </Button>
-                            {m.os && (
-                              <ConfirmAction
-                                trigger={<Button variant="danger">{t('agentLuns.clearTag')}</Button>}
-                                message={t('agentNvmeof.clearMasterTagConfirm', { name: m.name })}
-                                onConfirm={() => handleClearMasterTag(m.name)}
-                              />
-                            )}
-                          </>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <div className="nvmeof-table-wrap">
+                <table className="nvmeof-table">
+                  <thead><tr><th>{t('agentNvmeof.masterName')}</th><th>{t('agentNvmeof.volumeSize')}</th><th>{t('agentNvmeof.masterTag')}</th><th>{t('agentNvmeof.state')}</th><th /></tr></thead>
+                  <tbody>
+                    {masters.map((m) => (
+                      <tr key={m.name}>
+                        <td>{m.name}</td>
+                        <td>{formatBytes(m.size)}</td>
+                        <td>{[m.os, m.os_version].filter(Boolean).join(' ') || t('agentLuns.masterUntagged')}</td>
+                        <td>{m.gpt === '512' ? <Badge variant="degraded">{t('agentLuns.masterGpt512')}</Badge> : '—'}</td>
+                        <td className="nvmeof-actions">
+                          {canWrite && (
+                            <>
+                              <Button variant="ghost"
+                                onClick={() => setModal({
+                                  type: 'masterTag', name: m.name, os: m.os || '',
+                                  os_version: m.os_version || '', remark: m.remark || '',
+                                })}>
+                                {m.os ? t('agentLuns.editTag') : t('agentLuns.tag')}
+                              </Button>
+                              {m.os && (
+                                <ConfirmAction
+                                  trigger={<Button variant="danger">{t('agentLuns.clearTag')}</Button>}
+                                  message={t('agentNvmeof.clearMasterTagConfirm', { name: m.name })}
+                                  onConfirm={() => handleClearMasterTag(m.name)}
+                                />
+                              )}
+                            </>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )}
           </div>
         </>
@@ -799,90 +841,150 @@ export default function AgentNvmeof({ agentId, agent, masters = [], onRefresh })
 
       {tab === 'operations' && (
         <div className="nvmeof-ops">
-          <div className="create-form nvmeof-ops-filter">
-            <div className="create-form-grid nvmeof-ops-grid">
-              <Input label={t('agentNvmeof.opOperationId')} name="operation_id"
-                value={opFilter.operation_id}
-                onChange={(e) => setOpFilter((prev) => ({ ...prev, operation_id: e.target.value }))} />
-              <Select label={t('agentNvmeof.opResourceKind')} name="resource_kind"
-                value={opFilter.resource_kind}
-                onChange={(e) => setOpFilter((prev) => ({ ...prev, resource_kind: e.target.value }))}
-                options={[
-                  { value: '', label: t('agentNvmeof.all') },
-                  ...['volume', 'port', 'subsystem', 'namespace', 'host', 'grant', 'port_link']
-                    .map((k) => ({ value: k, label: k })),
-                ]} />
-              <Input label={t('agentNvmeof.opResourceId')} name="resource_id"
-                value={opFilter.resource_id}
-                onChange={(e) => setOpFilter((prev) => ({ ...prev, resource_id: e.target.value }))} />
-              <Input label={t('agentNvmeof.opActor')} name="actor" value={opFilter.actor}
-                onChange={(e) => setOpFilter((prev) => ({ ...prev, actor: e.target.value }))} />
-              <Select label={t('agentNvmeof.opStatus')} name="status" value={opFilter.status}
-                onChange={(e) => setOpFilter((prev) => ({ ...prev, status: e.target.value }))}
-                options={[
-                  { value: '', label: t('agentNvmeof.all') },
-                  ...['pending', 'ok', 'partial', 'failed', 'skipped'].map((s) => ({ value: s, label: s })),
-                ]} />
-              <Input label={t('agentNvmeof.opName')} name="op" value={opFilter.op}
-                onChange={(e) => setOpFilter((prev) => ({ ...prev, op: e.target.value }))} />
-            </div>
-            <div className="nvmeof-actions">
-              <Button onClick={() => {
-                appliedOpFilter.current = opFilter
-                loadOps(opFilter)
-              }} disabled={opsLoading}>
-                {opsLoading ? t('agentNvmeof.loading') : t('agentNvmeof.applyFilter')}
-              </Button>
-              <Button variant="ghost" onClick={() => {
-                const empty = { operation_id: '', resource_kind: '', resource_id: '', actor: '', status: '', op: '' }
-                setOpFilter(empty)
-                appliedOpFilter.current = empty
-                loadOps(empty)
-              }}>{t('agentNvmeof.clearFilter')}</Button>
-            </div>
-          </div>
-          {opsError && <p className="page-error">{opsError}</p>}
-          {ops.length === 0 ? <EmptyState message={t('agentNvmeof.noOperations')} /> : (
-            <div className="ops-list">
+          <OperationsToolbar
+            query={opQuery}
+            onQueryChange={setOpQuery}
+            searchPlaceholder={t('agentNvmeof.opSearchPlaceholder')}
+            filters={opFilters}
+            onFilterChange={(key, value) => setOpFilters((prev) => ({ ...prev, [key]: value }))}
+            statusOptions={['pending', 'ok', 'partial', 'failed', 'skipped']}
+            resourceKindOptions={['volume', 'port', 'subsystem', 'namespace', 'host', 'grant', 'port_link']}
+            extraFields={[
+              { key: 'operation_id', label: t('agentNvmeof.opOperationId'), name: 'agent_ops_operation_id' },
+              { key: 'op', label: t('agentNvmeof.opName'), name: 'agent_ops_op' },
+              { key: 'resource_id', label: t('agentNvmeof.opResourceId'), name: 'agent_ops_resource_id' },
+              { key: 'actor', label: t('agentNvmeof.opActor'), name: 'agent_ops_actor' },
+            ]}
+            onClearAll={() => {
+              setOpFilters(emptyOpFilters())
+              setOpQuery('')
+            }}
+          />
+          {opsError ? (
+            <ErrorBanner message={opsError} onRetry={() => loadOps(opFilters, opQuery)} />
+          ) : opsLoading && ops.length === 0 ? (
+            <p className="page-loading">{t('common.loading')}</p>
+          ) : ops.length === 0 ? (
+            <EmptyState message={t('agentNvmeof.noOperations')} />
+          ) : (
+            <div className="ops-list agent-ops-list">
+              <div className="ops-list-head" aria-hidden="true">
+                <span className="oe-id">{t('operations.colId')}</span>
+                <span className="oe-ts">{t('operations.colTime')}</span>
+                <span className="oe-op">{t('operations.filterOp')}</span>
+                <span className="oe-resource">{t('operations.colResource')}</span>
+                <span className="oe-actor">{t('operations.filterActor')}</span>
+                <span className="oe-status">{t('operations.filterStatus')}</span>
+                <span />
+              </div>
               {ops.map((entry) => {
                 const steps = operationSteps(entry)
+                const summary = operationSummary(entry)
+                const open = !!openOpIds[entry.id]
+                const toggle = () => setOpenOpIds((prev) => ({ ...prev, [entry.id]: !prev[entry.id] }))
+                const resourceLabel = entry.resource_kind || entry.resource_id
+                  ? [entry.resource_kind, entry.resource_id].filter(Boolean).join(': ')
+                  : '—'
+                const detailFields = []
+                if (entry.operation_id) detailFields.push([t('agentNvmeof.opOperationId'), entry.operation_id])
+                if (entry.trigger) detailFields.push([t('agentNvmeof.opTriggerLabel'), entry.trigger])
+                if (entry.resource_kind) detailFields.push([t('operations.filterResourceKind'), entry.resource_kind])
+                if (entry.resource_id) detailFields.push([t('operations.filterResourceId'), entry.resource_id])
+                if (entry.actor) detailFields.push([t('agentNvmeof.opActor'), entry.actor])
+                for (const [key, value] of Object.entries(entry)) {
+                  if (OP_DETAIL_EXCLUDE.has(key) || value === null || value === undefined || value === '') continue
+                  const labelKey = OP_FIELD_LABEL_KEYS[key]
+                  detailFields.push([labelKey ? t(labelKey) : key, formatOpValue(value, t)])
+                }
                 return (
-                  <div key={entry.id} className="ops-entry nvmeof-op-entry">
-                    <div className="ops-entry-header">
+                  <div key={entry.id} className={`ops-entry${open ? ' expanded' : ''}`}>
+                    <button
+                      type="button"
+                      className="ops-entry-header"
+                      onClick={toggle}
+                      aria-expanded={open}
+                      title={t('operations.toggleDetails')}
+                    >
                       <span className="oe-id">#{entry.id}</span>
                       <span className="oe-ts">{formatTs(entry.ts)}</span>
-                      <span className="oe-op">{entry.op}</span>
-                      <Badge>{entry.status}</Badge>
-                      {entry.operation_id && <span className="nvmeof-op-id">{entry.operation_id}</span>}
-                    </div>
-                    <div className="nvmeof-op-meta">
-                      {entry.resource_kind && <span>{entry.resource_kind}: {entry.resource_id}</span>}
-                      {entry.trigger && <span>{t('agentNvmeof.opTrigger', { trigger: entry.trigger })}</span>}
-                      {entry.actor && <span>{t('agentNvmeof.opActorValue', { actor: entry.actor })}</span>}
-                      {entry.error && <span className="nvmeof-error">{entry.error}</span>}
-                      {steps.length > 0 && <span>{operationSummary(entry)}</span>}
-                    </div>
-                    {entry.change && (
-                      <details className="nvmeof-op-details">
-                        <summary>{t('agentNvmeof.opChange')}</summary>
-                        <pre>{JSON.stringify(entry.change, null, 2)}</pre>
-                      </details>
-                    )}
-                    {steps.length > 0 && (
-                      <details className="nvmeof-op-details">
-                        <summary>{t('agentNvmeof.opSteps', { count: steps.length })}</summary>
-                        <table className="nvmeof-table">
-                          <thead><tr><th>{t('agentNvmeof.opStepKind')}</th><th>{t('agentNvmeof.opStepId')}</th><th>{t('agentNvmeof.opStepAction')}</th><th>{t('agentNvmeof.state')}</th><th>{t('agentNvmeof.opStepError')}</th></tr></thead>
-                          <tbody>
-                            {steps.map((s, i) => (
-                              <tr key={i}>
-                                <td>{s.kind}</td><td>{s.id}</td><td>{s.action}</td>
-                                <td><Badge>{s.status}</Badge></td><td>{s.error || '—'}</td>
-                              </tr>
+                      <span className="oe-op">
+                        <span className="oe-op-name" title={entry.op}>{entry.op}</span>
+                        {entry.operation_id && (
+                          <span className="oe-op-id" title={entry.operation_id}>{entry.operation_id}</span>
+                        )}
+                      </span>
+                      <span className="oe-resource" title={resourceLabel}>{resourceLabel}</span>
+                      <span className="oe-actor" title={entry.actor || '—'}>{entry.actor || '—'}</span>
+                      <span className="oe-status">
+                        <Badge>{statusLabel(t, entry.status)}</Badge>
+                      </span>
+                      <span className="oe-chev" aria-hidden="true">{open ? '▾' : '▸'}</span>
+                    </button>
+                    {open && (
+                      <div className="ops-entry-detail agent-ops-detail">
+                        {entry.error && <div className="nvmeof-error agent-ops-error">{entry.error}</div>}
+                        {detailFields.length > 0 && (
+                          <div className="agent-ops-fields">
+                            {detailFields.map(([label, value], index) => (
+                              <span key={`${label}-${index}`} className="oed-item">
+                                <span className="oed-key">{label}</span>
+                                <span className="oed-val">{value}</span>
+                              </span>
                             ))}
-                          </tbody>
-                        </table>
-                      </details>
+                          </div>
+                        )}
+                        {entry.change && (
+                          <section className="agent-ops-section">
+                            <h4 className="agent-ops-section-title">{t('agentNvmeof.opChange')}</h4>
+                            <pre className="agent-ops-json">{JSON.stringify(entry.change, null, 2)}</pre>
+                          </section>
+                        )}
+                        {steps.length > 0 && (
+                          <section className="agent-ops-section">
+                            <div className="agent-ops-section-head">
+                              <h4 className="agent-ops-section-title">{t('agentNvmeof.opSteps', { count: steps.length })}</h4>
+                              {summary && (
+                                <span className="agent-ops-summary">
+                                  {summary.failed
+                                    ? t('agentNvmeof.opSummaryFailed', {
+                                        ok: summary.ok,
+                                        total: summary.total,
+                                        failed: summary.failed,
+                                      })
+                                    : t('agentNvmeof.opSummary', {
+                                        ok: summary.ok,
+                                        total: summary.total,
+                                      })}
+                                </span>
+                              )}
+                            </div>
+                            <div className="agent-ops-table-wrap">
+                              <table className="nvmeof-table agent-ops-steps">
+                                <thead>
+                                  <tr>
+                                    <th scope="col">{t('agentNvmeof.opStepKind')}</th>
+                                    <th scope="col">{t('agentNvmeof.opStepId')}</th>
+                                    <th scope="col">{t('agentNvmeof.opStepAction')}</th>
+                                    <th scope="col">{t('agentNvmeof.state')}</th>
+                                    <th scope="col">{t('agentNvmeof.opStepError')}</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {steps.map((s, i) => (
+                                    <tr key={i}>
+                                      <td>{s.kind}</td>
+                                      <td className="agent-ops-step-id">{s.id}</td>
+                                      <td>{s.action}</td>
+                                      <td><Badge>{statusLabel(t, s.status)}</Badge></td>
+                                      <td>{s.error || '—'}</td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          </section>
+                        )}
+                      </div>
                     )}
                   </div>
                 )
@@ -902,7 +1004,8 @@ export default function AgentNvmeof({ agentId, agent, masters = [], onRefresh })
       {modal && (
         <Modal
           title={t(`agentNvmeof.modal_${modal.type}`)}
-          onClose={() => setModal(null)}
+          closable={!busy}
+          onClose={() => !busy && setModal(null)}
           footer={
             <>
               <Button type="submit" form="nvmeof-modal-form" disabled={busy}>

@@ -27,13 +27,15 @@ export default function ConfirmAction({
     if (!open) return
     const onKey = (e) => {
       if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
         setOpen(false)
         setExtra({})
         setPhrase('')
       }
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    document.addEventListener('keydown', onKey, true)
+    return () => document.removeEventListener('keydown', onKey, true)
   }, [open])
 
   // 按钮 disabled 时不弹窗（trigger 内 Button 可能带 disabled）

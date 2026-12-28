@@ -82,5 +82,10 @@ test('relation filters and operation summary', () => {
   const state = actualHostState(view, 'h')
   assert.equal(state.dhchap, true)
   assert.equal(state.grants[0].tls, false)
-  assert.equal(operationSummary({ steps: [{ status: 'ok' }, { status: 'failed' }] }), '1/2 ok, 1 failed')
+  assert.deepEqual(operationSummary({ steps: [{ status: 'ok' }, { status: 'failed' }] }), {
+    ok: 1,
+    failed: 1,
+    total: 2,
+  })
+  assert.equal(operationSummary({}), null)
 })

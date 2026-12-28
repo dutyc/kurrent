@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { Link } from 'react-router-dom'
 import { getAgents, issueBootstrapToken, probeAgent, updateAgent } from '../api/client'
 import { useI18n } from '../i18n'
@@ -164,34 +164,47 @@ function AgentForm({ agentId, initial, onClose, onSaved }) {
     enabled: initial?.enabled ?? true,
   }))
   const [probe, setProbe] = useState(null)
+  const [probedUrl, setProbedUrl] = useState('')
   // storager_ip 折叠框：默认折叠（编辑模式已有值时展开），探测成功后自动展开供确认/修改
   const [iscsiOpen, setIscsiOpen] = useState(() => Boolean(initial?.storager_ip))
   const [probing, setProbing] = useState(false)
   const [probeError, setProbeError] = useState(null)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState(null)
+  const probeSeq = useRef(0)
 
   const baselineUrl = initial?.base_url || ''
   const urlChanged = form.base_url.trim() !== baselineUrl
   const canSaveWithoutProbe = Boolean(initial) && !urlChanged
+  const probeValid = Boolean(probe && probedUrl === form.base_url.trim())
 
   const setField = (name) => (e) => {
     const value = e.target.type === 'checkbox' ? e.target.checked : e.target.value
     setForm((prev) => ({ ...prev, [name]: value }))
-    if (name === 'base_url') setProbe(null) // 地址变更后旧探测结果失效
+    if (name === 'base_url') {
+      probeSeq.current += 1
+      setProbe(null)
+      setProbedUrl('')
+      setProbeError(null)
+      setProbing(false)
+    }
   }
 
   const handleProbe = async (e) => {
     e.preventDefault()
+    const url = form.base_url.trim()
+    const seq = ++probeSeq.current
     setProbing(true)
     setProbeError(null)
     setSaveError(null)
     try {
       const result = await probeAgent({
-        base_url: form.base_url.trim(),
+        base_url: url,
         agent_id: agentId,
       })
+      if (seq !== probeSeq.current) return
       setProbe(result)
+      setProbedUrl(url)
       setIscsiOpen(true) // 探测推导了数据面地址（base_url 主机名），展开以便确认或改为 Worker 可达的局域网 IP
       setForm((prev) => ({
         ...prev,
@@ -200,16 +213,18 @@ function AgentForm({ agentId, initial, onClose, onSaved }) {
         tags: result.tags.join(', '),
       }))
     } catch (err) {
+      if (seq !== probeSeq.current) return
       setProbeError(err.message)
       setProbe(null)
+      setProbedUrl('')
     } finally {
-      setProbing(false)
+      if (seq === probeSeq.current) setProbing(false)
     }
   }
 
   const handleSubmit = async (e) => {
     e.preventDefault()
-    if (!probe && !canSaveWithoutProbe) {
+    if (!probeValid && !canSaveWithoutProbe) {
       setSaveError(t('agents.probeRequired'))
       return
     }
@@ -239,7 +254,7 @@ function AgentForm({ agentId, initial, onClose, onSaved }) {
       <div className="create-form-title">{t('agents.editTitle')}</div>
       <p className="create-hint">{t('agents.probeHint')}</p>
       <div className="create-form-grid">
-        <Input label={t('agents.idLabel')} value={agentId} disabled />
+        <Input label={t('agents.idLabel')} name="agent_id" value={agentId} disabled />
         <Input
           label={t('agents.baseUrl')}
           name="base_url"
@@ -299,7 +314,7 @@ function AgentForm({ agentId, initial, onClose, onSaved }) {
       </div>
       {probeError && <p className="create-error">{probeError}</p>}
       {saveError && <p className="create-error">{saveError}</p>}
-      {!probe && urlChanged && (
+      {!probeValid && urlChanged && (
         <p className="create-hint">{t('agents.probeRequired')}</p>
       )}
       <div className="create-actions">
@@ -311,7 +326,7 @@ function AgentForm({ agentId, initial, onClose, onSaved }) {
         >
           {probing ? t('agents.probing') : t('agents.probe')}
         </Button>
-        <Button type="submit" disabled={saving || (!probe && !canSaveWithoutProbe)}>
+        <Button type="submit" disabled={saving || (!probeValid && !canSaveWithoutProbe)}>
           {saving ? t('agents.saving') : t('agents.saveBtn')}
         </Button>
         <Button variant="ghost" type="button" onClick={onClose}>
@@ -319,7 +334,7 @@ function AgentForm({ agentId, initial, onClose, onSaved }) {
         </Button>
       </div>
 
-      {probe && (
+      {probe && probedUrl === form.base_url.trim() && (
         <div className="probe-result">
           <div className="probe-result-title">{t('agents.probeResult')}</div>
           <div className="probe-meta">
@@ -358,6 +373,10 @@ function JoinAgentModal({ onClose }) {
 
   const handleIssue = async (e) => {
     e.preventDefault()
+    if (!cpUrl.trim()) {
+      setError(t('agents.cpUrlRequired'))
+      return
+    }
     if (!storagerIp.trim()) {
       setError(t('agents.storagerIpRequired'))
       return
@@ -395,8 +414,9 @@ function JoinAgentModal({ onClose }) {
       title={t('agents.joinTitle')}
       onClose={onClose}
       width="640px"
+      closable={!issuing}
       footer={
-        <Button variant="primary" onClick={onClose}>
+        <Button variant="primary" onClick={onClose} disabled={issuing}>
           {t('agents.done')}
         </Button>
       }
@@ -406,9 +426,11 @@ function JoinAgentModal({ onClose }) {
         <div className="create-form-grid">
           <Input
             label={t('agents.cpUrlLabel')}
+            name="join-cp-url"
             value={cpUrl}
             onChange={(e) => setCpUrl(e.target.value)}
             placeholder={t('agents.cpUrlPlaceholder')}
+            required
           />
           <Input
             label={t('agents.storagerIpLabel')}
@@ -473,22 +495,28 @@ export default function Agents() {
   const [error, setError] = useState(null)
   const [showJoin, setShowJoin] = useState(false)
   const [editAgent, setEditAgent] = useState(null)
+  const fetchSeq = useRef(0)
 
   const fetch = async (liveMode) => {
+    const seq = ++fetchSeq.current
     setLoading(true)
     setError(null)
     try {
       const data = await getAgents(liveMode)
+      if (seq !== fetchSeq.current) return
       setAgents(Array.isArray(data) ? data : [])
     } catch (e) {
-      setError(e.message)
+      if (seq === fetchSeq.current) setError(e.message)
     } finally {
-      setLoading(false)
+      if (seq === fetchSeq.current) setLoading(false)
     }
   }
 
   useEffect(() => {
     fetch(live)
+    return () => {
+      ++fetchSeq.current
+    }
   }, [live])
 
   const closeForms = () => {
