@@ -6,8 +6,6 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 /bin/
-docs/.vitepress/cache/
-docs/.vitepress/dist/
 webui/app/dist/
 storager_img/
 

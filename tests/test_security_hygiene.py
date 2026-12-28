@@ -24,11 +24,13 @@ def test_security_workflow_concurrency_isolates_events_and_only_cancels_pr():
 def test_security_workflow_gate_includes_all_continue_on_error_scanners():
     workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     steps = workflow["jobs"]["dependencies"]["steps"]
-    by_id = {step["id"]: step for step in steps if "id" in step}
     by_name = {step["name"]: step for step in steps if "name" in step}
     gate = by_name["Enforce dependency gate"]["run"]
-    for step_id in ("osv", "npm_docs"):
-        assert by_id[step_id].get("continue-on-error") is True
+    continued = [step for step in steps if step.get("continue-on-error") is True]
+    assert continued
+    for step in continued:
+        step_id = step["id"]
+        assert step_id
         assert f"steps.{step_id}.outcome" in gate
 
 
