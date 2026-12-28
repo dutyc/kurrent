@@ -1,13 +1,12 @@
 <script setup>
 import { computed } from 'vue'
 import { useData } from 'vitepress'
-import HomeSearch from './HomeSearch.vue'
 
 const props = defineProps({
   lang: { type: String, default: 'zh' },
 })
 
-const { site, isDark } = useData()
+const { site } = useData()
 // 自定义首页的链接须自行拼 base 与 .html（Pages 构建关闭 cleanUrls）
 const docHref = (path) => {
   const suffix = __KURRENT_DOCS_CLEAN__ ? '' : (path.endsWith('/') ? 'index.html' : '.html')
@@ -18,13 +17,6 @@ const linkHref = (href) => (href.startsWith('http') ? href : docHref(href.replac
 const langHref = computed(() => (props.lang === 'en' ? site.value.base : `${site.value.base}en/`))
 const langLabel = props.lang === 'en' ? '中文' : 'English'
 const langHreflang = props.lang === 'en' ? 'zh-CN' : 'en'
-const themeTitle = computed(() => props.lang === 'en'
-  ? (isDark.value ? 'Switch to light mode' : 'Switch to dark mode')
-  : (isDark.value ? '切换到浅色模式' : '切换到深色模式'))
-
-function toggleTheme() {
-  isDark.value = !isDark.value
-}
 
 const zh = {
   nav: { docs: '文档', github: 'GitHub ↗' },
@@ -192,19 +184,9 @@ const c = computed(() => (props.lang === 'en' ? en : zh))
         </a>
         <div class="mast-meta">{{ c.meta }}</div>
         <nav class="mast-nav">
-          <HomeSearch :lang="lang" />
           <a :href="docHref(lang === 'en' ? 'en/concepts/overview' : 'concepts/overview')">{{ c.nav.docs }}</a>
           <a href="https://github.com/dutyc/kurrent" target="_blank" rel="noopener">{{ c.nav.github }}</a>
           <a class="lang" :href="langHref" :hreflang="langHreflang">{{ langLabel }}</a>
-          <button type="button" class="theme-toggle" :title="themeTitle" :aria-label="themeTitle" @click="toggleTheme">
-            <svg v-if="isDark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-              <circle cx="12" cy="12" r="4" />
-              <path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42M17.65 17.65l1.42 1.42M2 12h2M20 12h2M4.93 19.07l1.42-1.42M17.65 6.35l1.42-1.42" stroke-linecap="round" />
-            </svg>
-            <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-              <path d="M20.2 15.2A8.5 8.5 0 0 1 8.8 3.8a8.5 8.5 0 1 0 11.4 11.4Z" stroke-linejoin="round" />
-            </svg>
-          </button>
         </nav>
       </div>
     </div>
@@ -377,15 +359,6 @@ const c = computed(() => (props.lang === 'en' ? en : zh))
   -webkit-font-smoothing: antialiased;
   box-sizing: border-box;
 }
-:global(html.dark .k-home) {
-  --paper: #121212;
-  --ink: #ededed;
-  --ink-2: #b8b8b8;
-  --ink-3: #9a9a9a;
-  --rule: rgba(255, 255, 255, 0.16);
-  --rule-2: rgba(255, 255, 255, 0.08);
-  --code-bg: rgba(255, 255, 255, 0.08);
-}
 .k-home *,
 .k-home *::before,
 .k-home *::after {
@@ -477,29 +450,6 @@ const c = computed(() => (props.lang === 'en' ? en : zh))
   font-size: 11px;
   letter-spacing: 0.14em;
   color: var(--ink);
-}
-.k-home .theme-toggle {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 28px;
-  min-height: 28px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--ink-2);
-  cursor: pointer;
-}
-.k-home .theme-toggle:hover {
-  color: var(--ink);
-}
-.k-home .theme-toggle:focus-visible {
-  outline: 2px solid var(--ink);
-  outline-offset: 2px;
-}
-.k-home .theme-toggle svg {
-  width: 15px;
-  height: 15px;
 }
 
 /* hero */
@@ -1000,8 +950,7 @@ const c = computed(() => (props.lang === 'en' ? en : zh))
     gap: 18px;
     font-size: 12px;
   }
-  .k-home .mast-nav a,
-  .k-home .theme-toggle {
+  .k-home .mast-nav a {
     min-height: 36px;
   }
   .k-home h1 {

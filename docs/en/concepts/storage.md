@@ -10,7 +10,7 @@ Storage nodes host master images and system disks and export block devices to de
 
 ![Storage path: cloning a system disk from a master and exporting it to the device data plane](/diagrams/en/storage-data-plane.svg)
 
-nvmet is the primary backend. iSCSI (stgt / lio) is retained as a compatibility backend, but the main branch has no live boot path; the historical implementation lives in `iscsi-classic`. Backend differences are encapsulated in the Agent — the control plane only speaks HTTP.
+The storage backend is nvmet; backend differences are encapsulated in the Agent — the control plane only speaks HTTP.
 
 ## NVMe-oF Resources
 
@@ -18,7 +18,7 @@ The control plane models the export capabilities of an nvmet node as constrained
 
 Resources are owned by the operator, by `system:<worker_id>`, or are foreign. When a system disk is created, its volume, subsystem, namespace, host, grant, and port link are composed on the same resource path and owned by the creating Worker; these resources are read-only in manual management, configuration changes follow the Worker and system-disk workflow, and recovery can retry reconciliation or kick connections. Objects present on the node without a desired record appear as foreign and can be adopted into operator desired state or removed by writing a delete tombstone. The default data-plane port is a built-in protected port.
 
-Every change carries an operation ID and records its trigger, redacted before/after summaries, and per-step results. Failures retain their error reason and recover through reconciliation or manual retry. DHHC-1 keys and derived TLS PSKs exist only in the control-plane credential store, Agent cache, and node kernel; management APIs, operation records, and the UI never echo them. The stgt / lio compatibility backends keep their target/LUN interface.
+Every change carries an operation ID and records its trigger, redacted before/after summaries, and per-step results. Failures retain their error reason and recover through reconciliation or manual retry. DHHC-1 keys and derived TLS PSKs exist only in the control-plane credential store, Agent cache, and node kernel; management APIs, operation records, and the UI never echo them.
 
 ## Master Images
 

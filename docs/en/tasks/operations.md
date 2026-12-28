@@ -37,7 +37,7 @@ kurrent config validate --node
 kurrent join https://<controller-address>    # --token can be omitted when bootstrap/agent.token exists; first nvmet declaration needs --storager-ip
 ```
 
-`kurrent join` revalidates the declaration, injects `diskDir` and the PKI directories as compose variables, and restarts the agent (on the nvmet backend it also restarts nvmet-host). Changing `spec.agent.diskDir` changes the disk directory; changing `spec.agent.advertiseUrl` changes the address the control plane uses to reach the Agent; changing `spec.agent.backend` switches the compose directory (nvmet / iscsi). Confirm how existing disk files will be moved before changing directories.
+`kurrent join` revalidates the declaration, injects `diskDir` and the PKI directories as compose variables, and restarts the agent (on the nvmet backend it also restarts nvmet-host). Changing `spec.agent.diskDir` changes the disk directory; changing `spec.agent.advertiseUrl` changes the address the control plane uses to reach the Agent. Confirm how existing disk files will be moved before changing directories.
 
 The node identity lives in `<state>/storager/state/agent.id`; component certificates, bootstrap credentials and logs sit under `<state>/storager/`, so the whole node state root needs backup. A lost identity cannot be restored from the declaration: delete `agent.id`, issue a new token with `kurrent token create`, and re-run join with the new identity. The controller trust anchor is `<state>/storager/certs/cp-ca.crt`; after a control-plane CA rotation, update that file (or pass `--cp-ca` to join) and restart the node components.
 

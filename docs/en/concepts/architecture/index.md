@@ -18,7 +18,7 @@ The Controller is the brain of the cluster. The control-plane HTTP service liste
 
 ### Storager
 
-Storager is the block-storage side. Each node runs two components: the API Agent (`:4840`, mTLS) owns the disk-file lifecycle, master scanning and reflink cloning, and drives the local backend over HTTP; nvmet-host exposes an mTLS management plane only over a shared-volume UDS, translates commands into configfs operations, and injects TLS pre-shared keys into the kernel's global `.nvme` keyring. The data-plane port is `4421`, with TLS 1.3 enforced and shared by the firmware and kernel segments. The backend of choice is nvmet; the iSCSI backend code is retained but has no live boot path on the main branch, and backend differences are encapsulated inside the Agent.
+Storager is the block-storage side. Each node runs two components: the API Agent (`:4840`, mTLS) owns the disk-file lifecycle, master scanning and reflink cloning, and drives the local backend over HTTP; nvmet-host exposes an mTLS management plane only over a shared-volume UDS, translates commands into configfs operations, and injects TLS pre-shared keys into the kernel's global `.nvme` keyring. The data-plane port is `4421`, with TLS 1.3 enforced and shared by the firmware and kernel segments. The storage backend is nvmet, and backend differences are encapsulated inside the Agent.
 
 ### Devices
 
@@ -26,7 +26,7 @@ Devices are the stateless compute side. A physical device holds no persistent st
 
 ## Three Entities
 
-The role layer maps onto three objects: Device, Worker and System Disk. Disks are identified by NQN, with IQN derived from it; the binding is authoritative on the device side and projected onto the Worker. Unbinding or rebinding returns the device to the pool while the system disk stays with the Worker; a Worker may hold several system disks, and the default boot disk can be switched online. `readiness` is decided by both a bound device and a system disk.
+The role layer maps onto three objects: Device, Worker and System Disk. Disks are identified by NQN; the binding is authoritative on the device side and projected onto the Worker. Unbinding or rebinding returns the device to the pool while the system disk stays with the Worker; a Worker may hold several system disks, and the default boot disk can be switched online. `readiness` is decided by both a bound device and a system disk.
 
 | Entity | Identity | Notes |
 | --- | --- | --- |
@@ -118,7 +118,6 @@ The control plane has no TCP listener and does not mount `docker.sock`. With IPv
 | 4840 | TCP | Agent HTTPS (mTLS, called by the control plane) |
 | 4421 | TCP | NVMe/TCP data plane, TLS 1.3 enforced; shared by firmware and kernel |
 | — | Shared-volume UDS | nvmet-host management plane (mTLS) |
-| 3260 | TCP | iSCSI compatibility backend (no live boot path on mainline) |
 
 ### Device
 
@@ -139,7 +138,9 @@ Failure impact follows process ownership: a stopped control plane, nginx or dnsm
 
 ## Protocol Evolution
 
-The data plane has moved from iSCSI to NVMe-oF (NVMe/TCP). The firmware main branch carries the complete patch set (`0001`–`0014`), and cold boot has been verified on several distributions. The semantics — stateless compute, disk/machine decoupling and an identity chain from MAC to boot — do not depend on a particular protocol: the Storager backend is abstracted by the Agent, so replacing the transport does not touch the architecture. iSCSI has no live boot path on the main branch; its historical implementation lives in the `iscsi-classic` branch.
+The data plane uses NVMe-oF (NVMe/TCP). The firmware main branch carries the complete patch set (`0001`–`0014`), and cold boot has been verified on several distributions.
+
+The semantics — stateless compute, disk/machine decoupling and an identity chain from MAC to boot — do not depend on a particular protocol: the Storager backend is abstracted by the Agent, so replacing the transport does not touch the architecture.
 
 ## Extension Points
 

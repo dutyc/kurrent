@@ -190,7 +190,7 @@ const zhSidebar = [
     items: [
       { text: '配置参考', link: '/reference/configuration' },
       { text: 'CLI 参考', link: '/reference/cli' },
-      { text: '固件平台参考', link: '/reference/firmware-platform' },
+      { text: '固件实现参考', link: '/reference/firmware-implementation' },
       { text: '固件契约', link: '/reference/firmware-contract' },
       { text: '发行版矩阵', link: '/reference/distributions' },
       { text: '仓库与分支', link: '/reference/branches' },
@@ -313,7 +313,7 @@ const enSidebar = [
     items: [
       { text: 'Configuration Reference', link: '/en/reference/configuration' },
       { text: 'CLI', link: '/en/reference/cli' },
-      { text: 'Firmware Platform Reference', link: '/en/reference/firmware-platform' },
+      { text: 'Firmware Implementation Reference', link: '/en/reference/firmware-implementation' },
       { text: 'Firmware Contract', link: '/en/reference/firmware-contract' },
       { text: 'Distribution Matrix', link: '/en/reference/distributions' },
       { text: 'Repositories and Branches', link: '/en/reference/branches' },

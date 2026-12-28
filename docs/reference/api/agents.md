@@ -4,7 +4,7 @@ title: "Agent 与存储"
 
 # Agent 与存储
 
-存储节点以 Agent 注册。Agent 台账、母盘标签、LUN/target 与母盘清单端点如下。
+存储节点以 Agent 注册。Agent 台账、母盘标签与母盘清单端点如下。
 
 ## GET /agents
 
@@ -96,9 +96,9 @@ curl -s "$BASE_URL/agents?live=false" \
 |---|---:|---|
 | `id` | 是 | 机器身份：12 位小写十六进制；昵称写 `remark` |
 | `base_url` | 是 | Agent 控制面 API 地址；绝对 http(s) URL，不含 userinfo、query 与 fragment，IPv6 主机必须加方括号，末尾 `/` 自动去除。Agent 实际以 HTTPS（mTLS）提供服务，探测与调用要求 `https://` |
-| `storager_ip` | 否 | 数据面地址（IPv4/IPv6 字面量或主机名；字面量不得带 zone id、为 IPv4-mapped IPv6，或为回环、未指定、链路本地、组播地址）；字面量地址的地址族决定该节点受保护数据面端口绑定 `0.0.0.0` 或 `::`。缺省时回退为 `base_url` 的主机名（iSCSI 后端可用；nvmet 引导要求字面 IP） |
+| `storager_ip` | 否 | 数据面地址（IPv4/IPv6 字面量或主机名；字面量不得带 zone id、为 IPv4-mapped IPv6，或为回环、未指定、链路本地、组播地址）；字面量地址的地址族决定该节点受保护数据面端口绑定 `0.0.0.0` 或 `::`。缺省时回退为 `base_url` 的主机名（nvmet 引导要求字面 IP） |
 | `role` | 否 | 角色：`disk`=可建系统盘（存储节点），`cd`=可挂载 ISO（光驱节点）；默认 `{disk: false, cd: false}` |
-| `tags` | 否 | 自由标签数组（如 `storage` / `rack-a3`），**纯人工标注 / 展示用**；不参与 `/boot-vars` 连接符推导（后端类型由 `/boot-vars` 实时查 Agent `/capabilities` 判定，见[引导链](./boot.md)） |
+| `tags` | 否 | 自由标签数组（如 `storage` / `rack-a3`），**纯人工标注 / 展示用** |
 | `enabled` | 否 | 是否启用。`false` = **排空**：不再接任何新增盘（自动挑选 / 显式点名 / 直接对该节点建 LUN 一律拒绝），存量盘照常服务、已引导设备不受影响；默认 `true` |
 | `remark` | 否 | 备注（人类识别用，展示性质）；默认空串。昵称归控制面台账，enroll/renew 不写入，注册后手工或通过「更新 Agent」设置 |
 
@@ -213,7 +213,7 @@ curl -s -X POST "$BASE_URL/agents/probe" \
 | 字段 | 必填 | 说明 |
 |---|---:|---|
 | `base_url` | 是 | Agent 控制面 API 地址；绝对 http(s) URL，不含 userinfo、query 与 fragment，IPv6 主机必须加方括号，末尾 `/` 自动去除。Agent 实际以 HTTPS（mTLS）提供服务，探测与调用要求 `https://` |
-| `storager_ip` | 否 | 数据面地址（IPv4/IPv6 字面量或主机名；字面量不得带 zone id、为 IPv4-mapped IPv6，或为回环、未指定、链路本地、组播地址）；字面量地址的地址族决定受保护数据面端口绑定 `0.0.0.0` 或 `::`。缺省时回退为 `base_url` 的主机名（iSCSI 后端可用；nvmet 引导要求字面 IP） |
+| `storager_ip` | 否 | 数据面地址（IPv4/IPv6 字面量或主机名；字面量不得带 zone id、为 IPv4-mapped IPv6，或为回环、未指定、链路本地、组播地址）；字面量地址的地址族决定受保护数据面端口绑定 `0.0.0.0` 或 `::`。缺省时回退为 `base_url` 的主机名（nvmet 引导要求字面 IP） |
 | `role` | 否 | 角色：`disk`=可建系统盘，`cd`=可挂载 ISO；默认 `{disk: false, cd: false}` |
 | `tags` | 否 | 自由标签数组（纯人工标注） |
 | `enabled` | 否 | 是否启用。`false` = **排空**：不再接任何新增盘（一律 409），存量盘照常服务、已引导设备不受影响；默认 `true` |
@@ -529,244 +529,9 @@ curl -s -X PUT "$BASE_URL/agents/a1b2c3d4e5f6/nvmeof/ports/3/subsystems/nqn.2026
 | `actor` | 否 | — | 按操作主体过滤 |
 | `status` | 否 | — | 按状态过滤（`pending` / `ok` / `partial` / `failed` / `skipped`） |
 | `op` | 否 | — | 按操作名过滤（如 `storage.resource.create.namespace`） |
+| `q` | 否 | — | 文本过滤（不区分大小写，匹配操作字段与附加载荷），在按节点过滤后生效 |
 
 响应形如 `{"next_cursor": 12, "entries": [...]}`，每条记录包含 `operation_id`、`agent_id`、`resource_kind`、`resource_id`、`actor`、`status`、`op`、`trigger`、`steps`、`error` 以及脱敏后的 `change` 或 `credential_generation` / `revision`。
-
----
-
-## Agent LUN/target 管理（iSCSI 兼容后端）
-
-### 说明
-
-控制面 可以直接管理任意 Agent 上的 LUN/target。请求经 控制面 转发到 Agent（mTLS，控制面组件客户端证书绑定内部 CA），因此调用方只需持有 控制面 凭据，无需直接接触 Agent。
-
-本组端点仅服务 `stgt` / `lio` iSCSI 兼容后端，target 标识是 IQN。`nvmet` 主路径使用上文 NVMe-oF 资源管理端点，调用本组端点在 Agent 侧返回 `409 nvmet backend uses /nvmeof resource API, not legacy LUN/credential endpoints`。
-
-与 Worker 生命周期接口（`POST /workers`、`DELETE /workers/{worker_id}`）的区别：
-
-- Worker 接口面向**台账**：自动生成盘 NQN 与派生 IQN、写 `state/kurrent.db 的 workers 表`、维护 dnsmasq 派生投影；
-- LUN 管理接口面向**数据面直管**：不写任何台账，直接操作 Agent 上的 target，适合母盘管理、手工排障、ISO 临时挂载等场景。
-
-所有接口都需要管理面认证（见[认证与授权](./auth.md)）。Agent 不存在时返回 `404 agent not found`；Agent 不可达时返回 `503`；Agent 侧的业务校验错误（如 NQN 前缀不匹配、文件已存在、target 已存在）会透传其状态码与 `detail`：
-
-```json
-{"agent": "a1b2c3d4e5f6", "error": "iqn base mismatch: ...", "code": "agent_http_error", "params": {"status": 400}}
-```
-
-所有转发 Agent 失败的响应统一使用该 envelope：`agent`、`error`（人类可读消息）、稳定 `code`（`agent_unreachable` / `agent_timeout` / `agent_tls_error` / `agent_identity_mismatch` / `agent_http_error` / `agent_invalid_response` / `agent_config_error` / `storage_error` 等）与可选 `params`。
-
-### GET /agents/{agent_id}/luns
-
-列出指定 Agent 上的全部 target/LUN。stgt 带 `tid` 字段，LIO 为 `targetcli` 解析结果；控制面原样透传。
-
-#### Path 参数
-
-| 参数 | 必填 | 说明 |
-|---|---:|---|
-| `agent_id` | 是 | Agent 标识，对应 `state/kurrent.db 的 agents 表` 的 key |
-
-#### curl
-
-```bash
-curl -s "$BASE_URL/agents/a1b2c3d4e5f6/luns" \
-  -H "Authorization: Bearer $TOKEN"
-```
-
-#### 成功返回示例
-
-```json
-[
-  {
-    "tid": 1,
-    "iqn": "iqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0d26b6f33a89",
-    "luns": [
-      {
-        "lun": 0,
-        "backing": "/home/iscsi_img/0a1b2c3d4e5f.ubuntu.0d26b6f33a89.img"
-      }
-    ]
-  }
-]
-```
-
-### GET /agents/{agent_id}/luns/ownership
-
-从 Worker 台账投影该 Agent 上的 LUN 归属，供页面显示绑定与母盘引用（不访问 Agent 数据面、不修改台账）。仅纳入台账中 `agent == agent_id` 的系统盘与光驱。
-
-```bash
-curl -s "$BASE_URL/agents/a1b2c3d4e5f6/luns/ownership" \
-  -H "Authorization: Bearer $TOKEN"
-```
-
-```json
-{
-  "agent_id": "a1b2c3d4e5f6",
-  "bindings": [
-    {
-      "aliases": ["iqn.2026-07.com.kurrent:w1.ubuntu.t1", "nqn.2026-07.com.kurrent:w1.ubuntu.t1"],
-      "iqn": "iqn.2026-07.com.kurrent:w1.ubuntu.t1",
-      "nqn": "nqn.2026-07.com.kurrent:w1.ubuntu.t1",
-      "worker_id": "0a1b2c3d4e5f",
-      "kind": "disk",
-      "os": "ubuntu",
-      "os_version": "24.04",
-      "os_tag": "t1",
-      "remark": "lab",
-      "source": {"type": "master", "name": "ubuntu.img"}
-    }
-  ],
-  "master_uses": {"ubuntu.img": ["0a1b2c3d4e5f"]}
-}
-```
-
-`aliases` 包含该目标的 IQN 与 NQN 别名；`kind` 为 `disk` 或 `cd`；`master_uses` 按母盘名聚合使用它的 Worker ID。未知 Agent 返回 `404`。
-
-### POST /agents/{agent_id}/luns/disk
-
-在指定 Agent 上创建磁盘 LUN。传 `master` 走母盘克隆（优先 btrfs / ZFS(≥2.2) reflink 秒级），传 `size` 建空白盘（sparse）。
-
-仅 `stgt` / `lio` 后端可用；`nvmet` 后端返回 `409`，系统盘与卷分别通过 Worker 接口和 NVMe-oF 资源端点管理。错误：Agent 未配置 `role.disk` 时返回 `400 agent ... not configured for disk role`；已停用（排空）时返回 `409 agent ... disabled: not accepting new LUNs`。
-
-#### Path 参数
-
-| 参数 | 必填 | 说明 |
-|---|---:|---|
-| `agent_id` | 是 | Agent 标识 |
-
-#### 请求体字段
-
-| 字段 | 必填 | 说明 |
-|---|---:|---|
-| `iqn` | 是 | target 标识的 IQN，必须以该 Agent 的派生 IQN base（`nqn_to_iqn(spec.agent.nqnBase)`）为前缀 |
-| `filename` | 否 | backing 文件名；不传时由 Agent 按 IQN 自动生成 |
-| `master` | 条件必填 | 母盘文件名（存在 `DISK_DIR` 下），与 `size` 二选一 |
-| `size` | 条件必填 | 空白盘大小，如 `40G`，与 `master` 二选一 |
-
-#### curl
-
-```bash
-# 从母盘克隆
-curl -s -X POST "$BASE_URL/agents/a1b2c3d4e5f6/luns/disk" \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "iqn": "iqn.2026-07.com.kurrent:1a2b3c4d5e6f.ubuntu.0d26b6f33a89",
-    "master": "_tpl_ubuntu_2404.img"
-  }'
-
-# 建空白盘
-curl -s -X POST "$BASE_URL/agents/a1b2c3d4e5f6/luns/disk" \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "iqn": "iqn.2026-07.com.kurrent:1a2b3c4d5e6f.ubuntu.5f1c2a3b4d5e",
-    "filename": "1a2b3c4d5e6f.ubuntu.5f1c2a3b4d5e.img",
-    "size": "40G"
-  }'
-```
-
-#### 成功返回示例
-
-```json
-{
-  "iqn": "iqn.2026-07.com.kurrent:1a2b3c4d5e6f.ubuntu.5f1c2a3b4d5e",
-  "backing": "/home/iscsi_img/1a2b3c4d5e6f.ubuntu.5f1c2a3b4d5e.img"
-}
-```
-
-### POST /agents/{agent_id}/luns/cd
-
-在指定 Agent 上创建 CD（ISO 虚拟光驱）LUN。仅 `role.cd` 为 true 的 Agent 支持。
-
-仅 `stgt` / `lio` 后端可用；`nvmet` 后端返回 `409`。未配置 cd 角色时返回 `400 agent ... not configured for cd role`；已停用（排空）时返回 `409 agent ... disabled: not accepting new LUNs`。
-
-#### 请求体字段
-
-| 字段 | 必填 | 说明 |
-|---|---:|---|
-| `iso` | 是 | ISO 文件名（存在于 `DISK_DIR` 下） |
-| `iqn` | 否 | target IQN；不传时由 Agent 按派生 IQN base（`nqn_to_iqn(spec.agent.nqnBase)`）:iso文件名 自动生成 |
-
-#### curl
-
-```bash
-curl -s -X POST "$BASE_URL/agents/f60123456789/luns/cd" \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "iso": "tools.iso"
-  }'
-```
-
-### DELETE /agents/{agent_id}/luns
-
-删除指定 Agent 上的一个 LUN/target。
-
-#### Query 参数
-
-| 参数 | 必填 | 默认值 | 说明 |
-|---|---:|---|---|
-| `iqn` | 是 | 无 | 要删除的 target IQN |
-| `delete_file` | 否 | `false` | 是否连 backing 文件（`.img`/`.iso`）一起删 |
-| `ignore_missing` | 否 | `false` | Agent 返回 `404 iqn not found` 时是否忽略并视为成功 |
-
-#### curl
-
-```bash
-# 只删 target，保留 backing 文件
-curl -s -X DELETE "$BASE_URL/agents/a1b2c3d4e5f6/luns?iqn=iqn.2026-07.com.kurrent:1a2b3c4d5e6f.ubuntu.0d26b6f33a89" \
-  -H "Authorization: Bearer $TOKEN"
-
-# 连 backing 文件一起删，target 已不存在也继续
-curl -s -X DELETE "$BASE_URL/agents/a1b2c3d4e5f6/luns?iqn=iqn.2026-07.com.kurrent:1a2b3c4d5e6f.ubuntu.0d26b6f33a89&delete_file=true&ignore_missing=true" \
-  -H "Authorization: Bearer $TOKEN"
-```
-
-#### 成功返回示例
-
-```json
-{
-  "deleted": "iqn.2026-07.com.kurrent:1a2b3c4d5e6f.ubuntu.0d26b6f33a89",
-  "delete_file": false
-}
-```
-
-忽略缺失时返回：
-
-```json
-{
-  "deleted": "iqn.2026-07.com.kurrent:1a2b3c4d5e6f.ubuntu.0d26b6f33a89",
-  "delete_file": true,
-  "ignored_missing": true
-}
-```
-
-### POST /agents/{agent_id}/luns/scan
-
-触发 Agent 扫描镜像目录，为缺失的 `.img` 文件重建 target；母盘（`*_tpl_*`）由母盘扫描器单独管理，跳过。仅 `stgt` / `lio` 后端可用；`nvmet` 后端返回 `409`，其导出对象完全由期望状态快照收敛。`stgt` 会为 `.iso` 建 CD target，`lio` 跳过 ISO。
-
-#### curl
-
-```bash
-curl -s -X POST "$BASE_URL/agents/a1b2c3d4e5f6/luns/scan" \
-  -H "Authorization: Bearer $TOKEN"
-```
-
-#### 成功返回示例
-
-```json
-{
-  "created": [
-    {
-      "iqn": "iqn.2026-07.com.kurrent:1a2b3c4d5e6f.ubuntu.0d26b6f33a89",
-      "cd": false
-    }
-  ],
-  "skipped": []
-}
-```
-
----
 
 ## GET /masters（母盘清单）
 

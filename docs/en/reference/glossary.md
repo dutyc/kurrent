@@ -25,7 +25,6 @@
 - **TOFU** — Trust On First Use, used only by unsigned debugging artifacts: pin the server leaf fingerprint on the first HTTPS handshake. The deployment path uses signed firmware with a fixed boot CA and does not use TOFU.
 - **NQN** — NVMe Qualified Name, the identifier for NVMe-oF subsystems and hosts.
 - **Host NQN** — The host-side NQN derived from a node's `nqnBase` and the Worker, used for target-side host authorization.
-- **IQN** — iSCSI Qualified Name, used by the iSCSI backend.
 - **`nqnBase`** — The node-declared NQN namespace from which Host NQNs and disk NQNs are derived.
 - **DHHC-1** — The text format of a DH-HMAC-CHAP key: `DHHC-1:01:<base64(key+CRC32)>`.
 - **TLS PSK** — The NVMe/TCP TLS pre-shared key derived from the DHHC-1 key, with the same lifecycle.

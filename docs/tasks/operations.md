@@ -43,7 +43,6 @@ kurrent join https://<控制面地址>    # 已有 bootstrap/agent.token 时可�
 
 - `spec.agent.diskDir`：改变盘文件目录。
 - `spec.agent.advertiseUrl`：改变控制面访问 Agent 的地址。
-- `spec.agent.backend`：切换编排目录（nvmet / iscsi）。
 
 变更目录前先确认旧目录中的盘文件如何迁移。
 

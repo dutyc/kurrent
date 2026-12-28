@@ -18,7 +18,7 @@ Creates a system disk LUN for a given Worker. System disks are categorized by (o
 4. Assemble the disk NQN (`base-nqn:worker-id.os.<os_tag>`) and backing filename (`worker-id.os.<os_tag>.img`).
 5. Call the Agent to create the disk target (master clone or empty disk).
 6. Update the Worker’s `disks` inventory in the `workers` table in `state/kurrent.db` (append to array). On the first disk creation, `state` transitions from `registered` to `ready`; **that disk is also written to `default_disk`** (it is the Worker’s only disk, so no extra default-disk call is needed).
-7. **Issue on disk creation**: when the disk lands on an nvmet-backed node and the Worker has no key yet, the Control Plane generates a DHHC-1 key locally and pushes it (audited as `credential.issue`, see this section) — an existing key is not rotated (key follows the Worker; multiple disks share one key). Non-nvmet backends get no key (DHHC-1 is NVMe-oF-specific; iSCSI uses CHAP).
+7. **Issue on disk creation**: when the disk lands on an nvmet-backed node and the Worker has no key yet, the Control Plane generates a DHHC-1 key locally and pushes it (audited as `credential.issue`, see this section) — an existing key is not rotated (key follows the Worker; multiple disks share one key).
 
 This endpoint resides under the `/luns/` namespace to reserve space for future data disks (`/luns/data`). In a multi-disk scenario, the default boot disk is determined by the `disk` (os_tag) parameter of `PUT /workers/{worker_id}/default-disk` (the second and later disks never rewrite the default automatically).
 
@@ -80,10 +80,10 @@ curl -s -X POST "$BASE_URL/workers/0a1b2c3d4e5f/luns/disk" \
   "disks": [
     {
       "agent": "a1b2c3d4e5f6",
-      "nqn": "nqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0d26b6f33a89",  # NVMe-oF data-plane identifier (authoritative; NQN is not defined via IQN; suffix carries os_tag)
-      "iqn": "iqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0d26b6f33a89",  # iSCSI data-plane identifier (derived from the NQN)
+      "nqn": "nqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0d26b6f33a89",  # NVMe-oF data-plane identifier (authoritative; suffix carries os_tag)
+      "iqn": "iqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0d26b6f33a89",  # compatibility field (derived from the NQN)
       "filename": "0a1b2c3d4e5f.ubuntu.0d26b6f33a89.img",
-      "backing": "/home/iscsi_img/0a1b2c3d4e5f.ubuntu.0d26b6f33a89.img",
+      "backing": "/data/storager_img/0a1b2c3d4e5f.ubuntu.0d26b6f33a89.img",
       "os": "ubuntu",
       "os_version": "24.04",
       "os_tag": "0d26b6f33a89",
@@ -116,7 +116,7 @@ curl -s -X POST "$BASE_URL/workers/0a1b2c3d4e5f/luns/disk" \
       "nqn": "nqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.5f1c2a3b4d5e",
       "iqn": "iqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.5f1c2a3b4d5e",
       "filename": "0a1b2c3d4e5f.ubuntu.5f1c2a3b4d5e.img",
-      "backing": "/home/iscsi_img/0a1b2c3d4e5f.ubuntu.5f1c2a3b4d5e.img",
+      "backing": "/data/storager_img/0a1b2c3d4e5f.ubuntu.5f1c2a3b4d5e.img",
       "os": "ubuntu",
       "os_version": "",
       "os_tag": "5f1c2a3b4d5e",
@@ -249,7 +249,7 @@ This section lists common errors from Worker registration (`POST /workers`) and 
 | `400` | Parameter format error; `os` empty or illegal characters; `type=master` but `name` missing; `type=empty` but `size` missing |
 | `401` | Missing or incorrect Token |
 | `404` | Worker not found when creating a system disk; the `disk_agent` Agent does not exist |
-| `409` | `worker_id` already exists; `hostname` already exists; MAC already bound; Worker already has a disk for that (os, os_version) (duplicate version); IQN already exists on Agent; backing file already exists; target Agent is disabled (drain: `agent ... disabled: not accepting new disks`) |
+| `409` | `worker_id` already exists; `hostname` already exists; MAC already bound; Worker already has a disk for that (os, os_version) (duplicate version); disk identifier already exists; backing file already exists; target Agent is disabled (drain: `agent ... disabled: not accepting new disks`) |
 | `500` | dnsmasq binding write failed; file write failure; other unexpected errors |
 | `503` | Agent unreachable |
 
@@ -353,7 +353,7 @@ Returns the full Worker inventory, including the set fields like `default_disk`,
 Deletes a single system disk of a given Worker (by the disk-level random identifier `os_tag`, 12 hex chars). The Control Plane will:
 
 1. Verify the Worker exists and has a disk with that `os_tag` (returns `404` if not).
-2. Call the hosting Agent to delete the target (nvmet subsystem / iSCSI target).
+2. Call the hosting Agent to delete the target (nvmet subsystem).
 3. Remove the disk entry from the Worker’s `disks` array in the `workers` table in `state/kurrent.db`.
 4. Cleanup linkage: if the deleted disk was the default boot disk (`default_disk` equals its `os_tag`), both `default_disk` and any matching (same-OS) `boot.menu_default` are cleared (to prevent iPXE from booting to a deleted disk); **if exactly one disk remains, it becomes the default boot disk**.
 5. When the last disk is deleted, `state` reverts from `ready` to `registered` (waiting for a new disk to be created).
@@ -478,8 +478,7 @@ nvmet-backed node (step 7 of disk creation, single and batch alike), the Control
 for any Worker that has none yet and pushes it (audited as `credential.issue`): the subsystem and
 its matching authentication key land together, so a batch of N disks yields N keys in one pass with
 no per-worker manual step. Creating a disk for a Worker that already has a key does **not** rotate
-it (key follows the Worker; multiple disks share one key). Non-nvmet backends (stgt / lio) get no
-key — DHHC-1 is NVMe-oF-specific. The manual endpoints in this section are therefore narrowed to
+it (key follows the Worker; multiple disks share one key). The manual endpoints in this section are therefore narrowed to
 **explicit rotation / revocation** (revocation deletes the entry, so a later disk creation won't
 resurrect it).
 
@@ -492,8 +491,7 @@ Agent and nvmet-host register the host, grant, and inject the PSK into the kerne
 Worker's subsystems.
 
 System-disk resource composition uses the disk NQN as the subsystem NQN (the NQN is the
-authoritative disk identifier and the IQN is derived from it; IQNs are never used as subsystem
-NQNs because NVMe Base Spec §7.9 requires the `nqn.` prefix). The **Host NQN is worker-derived**:
+authoritative disk identifier; NVMe Base Spec §7.9 requires the `nqn.` prefix). The **Host NQN is worker-derived**:
 `nqn.<…>:host.<worker_id>` (base = the disk NQN prefix, i.e. the node's `spec.agent.nqnBase`) and
 is injected via `/boot-vars` to override the firmware's built-in default (the firmware derives it
 from the SMBIOS UUID by default; without the override authentication always fails).
@@ -565,8 +563,7 @@ it lives in the TPM as a non-exportable AK, and the control plane only records t
 (`identity.ak_public`) and the PCR baseline. Unsigned debugging firmware pins the TOFU fingerprint for the control-plane HTTPS
 endpoint on first connect rather than receiving it; signed firmware trusts only the boot CA embedded at build time. Component bootstrap credentials — the bootstrap
 token and mTLS certificates — travel over `/enroll` (management plane) and share no channel with the
-boot-chain credentials described here. iSCSI/stgt backends authenticate via CHAP, which is not on
-this path.
+boot-chain credentials described here.
 
 ### PUT /workers/{worker_id}/credential
 

@@ -6,7 +6,6 @@ A system disk is a disk file on a storage node, with the NQN as its authoritativ
 
 ```text
 NQN  = <nqnBase>:<worker_id>.<os>.<os_tag>
-IQN  = derived from the NQN (used by the iSCSI compatibility backend)
 os_tag = 12 random hex characters (disk-level identifier)
 file = <worker_id>.<os>.<os_tag>.img
 ```

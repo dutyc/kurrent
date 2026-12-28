@@ -105,7 +105,7 @@ kurrent join https://192.168.80.1 --token <token> --agent-id 3f2a9c1d8b7e --stor
 
 join 首次执行把身份写入节点状态根下的 `storager/state/agent.id`，之后重跑须与状态文件一致。昵称属于控制面台账，用 `kurrent agents edit <id> --remark <text>` 设置。
 
-控制面入口是 origin 地址（可带反向代理路径）；误贴的 `/api/cp` 后缀会在写声明前自动去除。控制面入口为 IPv6 时必须加方括号（例如 `https://[fd00:80::1]`）。`--storager-ip` 写入 `spec.agent.storagerIp`（IPv4/IPv6 裸字面量，不得带 zone id、为 IPv4-mapped IPv6，也不得为回环、未指定、链路本地或组播地址）；nvmet 后端自动生成声明或声明未填该字段时必须提供，stgt/lio 可省略。
+控制面入口是 origin 地址（可带反向代理路径）；误贴的 `/api/cp` 后缀会在写声明前自动去除。控制面入口为 IPv6 时必须加方括号（例如 `https://[fd00:80::1]`）。`--storager-ip` 写入 `spec.agent.storagerIp`（IPv4/IPv6 裸字面量，不得带 zone id、为 IPv4-mapped IPv6，也不得为回环、未指定、链路本地或组播地址）；nvmet 后端自动生成声明或声明未填该字段时必须提供。
 
 `join` 的行为：
 

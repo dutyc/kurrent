@@ -30,7 +30,7 @@ These requirements apply to the `main` line; devices without a TPM use the `lega
 - A local disk is not a prerequisite; the device holds no persistent state.
 - CPU and memory only need to meet the installed distribution's requirements.
 - Device identity (AK) is bound to the mainboard and TPM: clearing the TPM or replacing the mainboard is equivalent to replacing the device and requires re-admission.
-- USB and wireless NICs are not used for boot; NIC compatibility is in [Firmware Platform Reference](../reference/firmware-platform.md).
+- USB and wireless NICs are not used for boot; NIC compatibility is in the [Firmware Implementation Reference](../reference/firmware-implementation.md).
 - Platform key enrollment is covered in [Provision Target Trust Stores](../tasks/enroll-platform-keys.md); machines locked to vendor keys use the vendor flow.
 
 Verify on the target:

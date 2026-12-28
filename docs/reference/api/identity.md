@@ -154,7 +154,7 @@ agent 组件引导（`POST /enroll`，Bearer = 绑定该节点身份的 bootstra
 - `base_url` 非空时必须是绝对 http(s) URL，不含 userinfo、query 与 fragment，IPv6 主机加方括号；否则 400（不自动登记）
 - 数据面地址必须是裸 IP：`storager_ip` 缺省取 `base_url` 主机，主机名或回环、未指定、链路本地、组播、zone id、IPv4-mapped 地址按 400 拒绝自动登记并在 `spec.agent.storagerIp` 中给出提示；该地址作为数据面地址由 `/boot-vars` 投影
 - 已登记 agent 再次 enroll/renew 时只刷新 `role.cd`；**`base_url` 不写回登记表**（登记值由管理员经 `PUT /agents/{id}` 维护），上报地址与登记值的主机不同时记一条 `agent.address.drift` 审计（只报告、不改写）；控制面属性 `enabled` / `storager_ip` / `tags` / `remark` **不碰**，节点未上报的字段保留现有值
-- agent 上报 `backend=nvmet` → 响应附加 `nvmet_token`（派生 nvmet-host 凭据）；stgt/lio 或旧 agent 无此字段
+- agent 上报 `backend=nvmet` → 响应附加 `nvmet_token`（派生 nvmet-host 凭据）；旧 agent 无此字段
 - 响应附带 `nodes_crl` / `control_crl`（各根 CRL 拼接的 PEM）、`ca_nodes_crt` / `ca_control_crt`（各根证书拼接的信任包）与 `next_update`：组件落盘后用于入站/出站的吊销校验；CRL 生成失败时省略该组字段（尽力而为），组件启动后经 `/enroll/crl` 补齐
 
 ### 一键加入命令（节点侧）

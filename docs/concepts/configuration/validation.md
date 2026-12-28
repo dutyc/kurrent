@@ -17,7 +17,7 @@ sudo kurrent config show                  # 输出注入默认值后的生效声
 | 跨字段校验 | 网段/网关/地址池一致性、`ipv4`/`ipv6` 至少声明一个、token TTL 上限、证书天数上限等 |
 | 网络地址族 | `spec.networking` 只接受 `interface`、`ipv4`、`ipv6`；旧平铺字段直接拒绝，显式 `null` 块拒绝。`ipv6` 存在时 `bootServerIp` 必填，须为网段内的单个 IPv6 地址且不在 DHCP 地址池内；`ipv6.dns` 与 `bootServerIp` 均在声明期拒绝 CIDR、zone id、IPv4-mapped、链路本地、未指定、组播与回环地址，`bootServerIp` 还不得为网段网络地址 |
 | URL 字段 | 控制面地址与 `advertiseUrl` 只接受绝对 http(s) URL，拒绝 userinfo、query 与 fragment；IPv6 主机必须加方括号，拒绝 zone id、无方括号 IPv6 与 IPv4-mapped IPv6 |
-| 数据面地址 | `storagerIp` 与 `--storager-ip` 拒绝 zone id、IPv4-mapped IPv6，以及回环、未指定、链路本地、组播地址；控制面 iSCSI 主机名回退语义保持不变 |
+| 数据面地址 | `storagerIp` 与 `--storager-ip` 拒绝 zone id、IPv4-mapped IPv6，以及回环、未指定、链路本地、组播地址 |
 | 路径/NQN | 绝对路径、NQN 命名域、地址在声明期校验；节点身份由 join 校验状态文件 |
 | 版本锁 | `apiVersion` 与 `kind` 必须匹配 |
 

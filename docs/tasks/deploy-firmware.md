@@ -76,7 +76,7 @@ menuentry "Kurrent firmware" {
 | 控制面日志 / 审计 | `/devices/report`、`/devices/challenge`、`/boot-vars` 有对应记录 |
 | 数据面 | 选择默认盘后可完成 NVMe/TCP 连接并进入系统 |
 
-`secureboot.status` 不是 `ok` 时，按两份必需产物哈希与大小、可选无 shell 产物、端口、boot CA 与控制器字段分别核对。IPv4 与 IPv6 首跳脚本、配置渲染、`/boot/ipxe` 端点，以及 IPv6-only、双栈与 Secure Boot 动态 IPv6 控制面已在本地 QEMU/OVMF 环境验证；8 个发行版均已通过真实控制面完成完整冷启动验收（7 个 Secure Boot + TPM，Arch Linux 为非 Secure Boot），双栈部署下的 IPv6 引导已在 7 个 Secure Boot + TPM 发行版验证到登录提示符与 TPM `proven`。不声明 IPv4 的 IPv6-only 控制面部署、Arch Linux 的 IPv6 部署矩阵与真机硬件尚未验证。
+`secureboot.status` 不是 `ok` 时，按两份必需产物哈希与大小、可选无 shell 产物、端口、boot CA 与控制器字段分别核对。IPv4 与 IPv6 首跳脚本、配置渲染、`/boot/ipxe` 端点，以及 IPv6-only、双栈与 Secure Boot 动态 IPv6 控制面已在本地 QEMU/OVMF 环境验证；8 个发行版均已通过真实控制面完成完整冷启动验收（7 个 Secure Boot + TPM，Arch Linux 为非 Secure Boot），双栈部署下的 IPv6 引导已在 7 个 Secure Boot + TPM 发行版验证到登录提示符与 TPM `proven`，不声明 IPv4 的 IPv6-only 控制面部署与 8 个发行版的 IPv6-only 矩阵（7 个 Secure Boot + TPM，Arch Linux 为非 Secure Boot）也已通过验收。真机硬件尚未验证。
 
 ## 更新与回滚
 

@@ -210,9 +210,9 @@ The node declaration has no `metadata` block: the node identity (12 lowercase he
 
 | Field | Type | Required | Constraint | Meaning |
 | --- | --- | --- | --- | --- |
-| `backend` | string | no | `nvmet` / `stgt` / `lio`, default `nvmet` | Data-plane backend |
+| `backend` | string | no | `nvmet` (default) | Data-plane backend |
 | `advertiseUrl` | string | no | Absolute http(s) URL, may be empty; no userinfo, query or fragment; IPv6 hosts must be bracketed | Agent address reachable from the control plane (the Agent listens directly on host port 4840); written to the registry on the first enroll, after which address changes are made in the control plane via `PUT /agents/{id}` |
-| `storagerIp` | string | required for nvmet; may be empty for stgt/lio | IPv4 or IPv6 literal without a zone id, IPv4-mapped IPv6, or loopback, unspecified, link-local or multicast addresses | Data-plane address; its address family selects whether the node's protected data-plane port binds `0.0.0.0` or `::`. Required when `backend` is `nvmet` (`join --storager-ip` writes it), otherwise declaration validation fails; auto-registration requires an IP literal (mandatory when `advertiseUrl` uses a hostname, otherwise enroll returns 400) |
+| `storagerIp` | string | yes | IPv4 or IPv6 literal without a zone id, IPv4-mapped IPv6, or loopback, unspecified, link-local or multicast addresses | Data-plane address; its address family selects whether the node's protected data-plane port binds `0.0.0.0` or `::`. Required (`join --storager-ip` writes it), otherwise declaration validation fails; auto-registration requires an IP literal (mandatory when `advertiseUrl` uses a hostname, otherwise enroll returns 400) |
 | `diskDir` | string | yes | Absolute host path | Disk image directory; join injects it as `KURRENT_DISK_DIR` for the compose mount |
 | `nqnBase` | string | yes | `nqn.<yyyy-mm>.<reverse-domain>` | Namespace for Host NQN and disk NQNs |
 

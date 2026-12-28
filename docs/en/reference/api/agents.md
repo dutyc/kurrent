@@ -4,7 +4,7 @@ title: "Agents and Storage"
 
 # Agents and Storage
 
-Storage nodes register as Agents. The endpoints below cover the Agent ledger, master tags, LUNs/targets and the master image list.
+Storage nodes register as Agents. The endpoints below cover the Agent ledger, master tags and the master image list.
 
 ## GET /agents
 
@@ -90,9 +90,9 @@ Registers a new Agent: writes to the `agents` table in `state/kurrent.db` and ta
 |---|---:|---|
 | `id` | Yes | Machine identity: 12 lowercase hex characters; put descriptive names in `remark`. |
 | `base_url` | Yes | Agent Control Plane API address; an absolute http(s) URL without userinfo, query or fragment, with IPv6 hosts bracketed and any trailing `/` removed. The Agent serves HTTPS (mTLS), so probing and calls require `https://`. |
-| `storager_ip` | No | Data-plane address (IPv4/IPv6 literal or hostname; literals cannot have a zone id, be IPv4-mapped IPv6, or be loopback, unspecified, link-local or multicast); a literal's address family selects whether the node's protected data-plane port binds `0.0.0.0` or `::`. Falls back to the hostname of `base_url` if omitted (usable for iSCSI backends; nvmet boot requires a literal IP). |
+| `storager_ip` | No | Data-plane address (IPv4/IPv6 literal or hostname; literals cannot have a zone id, be IPv4-mapped IPv6, or be loopback, unspecified, link-local or multicast); a literal's address family selects whether the node's protected data-plane port binds `0.0.0.0` or `::`. Falls back to the hostname of `base_url` if omitted (nvmet boot requires a literal IP). |
 | `role` | No | Roles: `disk` = can create system disks (storage node), `cd` = can mount ISOs (optical drive node). Default `{disk: false, cd: false}`. |
-| `tags` | No | Free-form tag array (e.g., `storage` / `rack-a3`), for **human annotation / display only**. It does not participate in `/boot-vars` separator derivation (the backend type is resolved by `/boot-vars` querying the Agent’s `/capabilities` in real time, see [Boot chain](./boot.md)). |
+| `tags` | No | Free-form tag array (e.g., `storage` / `rack-a3`), for **human annotation / display only**. |
 | `enabled` | No | Whether the Agent is enabled. `false` = **drain**: no new disks accepted (always 409), existing disks keep serving and booted devices are unaffected. Default `true`. |
 | `remark` | No | Human label (display-only), empty string by default. Nicknames belong to the control-plane ledger: enroll does not write it, so set it after registration by hand or via `PUT /agents/{agent_id}`. |
 
@@ -205,7 +205,7 @@ Use cases: disable/enable a node (drain), data-plane address migration, remark a
 | Field | Required | Description |
 |---|---:|---|
 | `base_url` | Yes | Agent Control Plane API address; an absolute http(s) URL without userinfo, query or fragment, with IPv6 hosts bracketed and any trailing `/` removed. The Agent serves HTTPS (mTLS), so probing and calls require `https://`. |
-| `storager_ip` | No | Data-plane address (IPv4/IPv6 literal or hostname; literals cannot have a zone id, be IPv4-mapped IPv6, or be loopback, unspecified, link-local or multicast); a literal's address family selects whether the protected data-plane port binds `0.0.0.0` or `::`. Falls back to the hostname of `base_url` if omitted (usable for iSCSI backends; nvmet boot requires a literal IP). |
+| `storager_ip` | No | Data-plane address (IPv4/IPv6 literal or hostname; literals cannot have a zone id, be IPv4-mapped IPv6, or be loopback, unspecified, link-local or multicast); a literal's address family selects whether the protected data-plane port binds `0.0.0.0` or `::`. Falls back to the hostname of `base_url` if omitted (nvmet boot requires a literal IP). |
 | `role` | No | Roles: `disk` = can create system disks, `cd` = can mount ISOs. Default `{disk: false, cd: false}`. |
 | `tags` | No | Free-form tag array (human annotations only). |
 | `enabled` | No | Whether the Agent is enabled. `false` = **drain**: no new disks accepted (always 409), existing disks keep serving and booted devices are unaffected. Default `true`. |
@@ -520,240 +520,9 @@ Reads operation records for a node, with the same filter fields as `/operations`
 | `actor` | No | — | Filter by principal |
 | `status` | No | — | Filter by status (`pending` / `ok` / `partial` / `failed` / `skipped`) |
 | `op` | No | — | Filter by operation name (e.g. `storage.resource.create.namespace`) |
+| `q` | No | — | Case-insensitive text filter over operation fields and payload, applied after the node filter |
 
 The response has the form `{"next_cursor": 12, "entries": [...]}`; each entry includes `operation_id`, `agent_id`, `resource_kind`, `resource_id`, `actor`, `status`, `op`, `trigger`, `steps`, `error`, plus redacted `change` or `credential_generation` / `revision`.
-
----
-
-## Agent LUN/Target Management (iSCSI compatibility backends)
-
-### Description
-
-The Control Plane can directly manage targets/LUNs on any Agent. Requests are forwarded by the Control Plane to the Agent over mTLS (the Control Plane’s component client certificate, bound to the internal CA), so callers only need Control Plane credentials and never need to contact the Agent directly.
-
-These endpoints serve only the `stgt` / `lio` iSCSI compatibility backends, which identify targets by IQN. The `nvmet` primary path uses the NVMe-oF resource management endpoints above; calling these endpoints on an nvmet node returns `409 nvmet backend uses /nvmeof resource API, not legacy LUN/credential endpoints` from the Agent.
-
-Differences from Worker lifecycle endpoints (`POST /workers`, `DELETE /workers/{worker_id}`):
-
-- Worker endpoints are **inventory-oriented**: they generate the disk NQN and derived IQN, write the `workers` table in `state/kurrent.db`, and maintain the dnsmasq derived projection.
-- LUN management endpoints are **data-plane direct management**: they do not write any inventory; they directly operate targets on the Agent. Suitable for master image management, manual troubleshooting, temporary ISO mounting, etc.
-
-All endpoints require management-plane authentication (see [Authentication](./auth.md)). If the Agent is not found, `404 agent not found` is returned. If the Agent is unreachable, `503` is returned. Business validation errors from the Agent side (e.g., NQN prefix mismatch, file already exists, target already exists) are passed through with the Agent’s status code and `detail`:
-
-```json
-{"agent": "a1b2c3d4e5f6", "error": "iqn base mismatch: ...", "code": "agent_http_error", "params": {"status": 400}}
-```
-
-All forwarded Agent failures use this envelope: `agent`, `error` (human-readable message), a stable `code` (`agent_unreachable` / `agent_timeout` / `agent_tls_error` / `agent_identity_mismatch` / `agent_http_error` / `agent_invalid_response` / `agent_config_error` / `storage_error`, etc.), and optional `params`.
-
-### GET /agents/{agent_id}/luns
-
-Lists all targets/LUNs on the specified Agent. stgt entries include a `tid` field, and LIO entries are the parsed output of `targetcli`; the Control Plane passes them through unchanged.
-
-#### Path Parameters
-
-| Parameter | Required | Description |
-|---|---:|---|
-| `agent_id` | Yes | Agent identifier, corresponding to a key in the `agents` table in `state/kurrent.db`. |
-
-#### curl
-
-```bash
-curl -s "$BASE_URL/agents/a1b2c3d4e5f6/luns" \
-  -H "Authorization: Bearer $TOKEN"
-```
-
-#### Example Success Response
-
-```json
-[
-  {
-    "tid": 1,
-    "iqn": "iqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0d26b6f33a89",
-    "luns": [
-      {
-        "lun": 0,
-        "backing": "/home/iscsi_img/0a1b2c3d4e5f.ubuntu.0d26b6f33a89.img"
-      }
-    ]
-  }
-]
-```
-
-### GET /agents/{agent_id}/luns/ownership
-
-Projects LUN ownership on this Agent from the Worker ledger for display of bindings and master references (does not contact the Agent data plane and does not modify inventories). Only system disks and CD-ROMs whose ledger `agent == agent_id` are included.
-
-```bash
-curl -s "$BASE_URL/agents/a1b2c3d4e5f6/luns/ownership" \
-  -H "Authorization: Bearer $TOKEN"
-```
-
-```json
-{
-  "agent_id": "a1b2c3d4e5f6",
-  "bindings": [
-    {
-      "aliases": ["iqn.2026-07.com.kurrent:w1.ubuntu.t1", "nqn.2026-07.com.kurrent:w1.ubuntu.t1"],
-      "iqn": "iqn.2026-07.com.kurrent:w1.ubuntu.t1",
-      "nqn": "nqn.2026-07.com.kurrent:w1.ubuntu.t1",
-      "worker_id": "0a1b2c3d4e5f",
-      "kind": "disk",
-      "os": "ubuntu",
-      "os_version": "24.04",
-      "os_tag": "t1",
-      "remark": "lab",
-      "source": {"type": "master", "name": "ubuntu.img"}
-    }
-  ],
-  "master_uses": {"ubuntu.img": ["0a1b2c3d4e5f"]}
-}
-```
-
-`aliases` contains the IQN and NQN aliases of the target; `kind` is `disk` or `cd`; `master_uses` aggregates Worker IDs by master name. An unknown Agent returns `404`.
-
-### POST /agents/{agent_id}/luns/disk
-
-Creates a disk LUN on the specified Agent. Pass `master` to clone from a master image (prefers btrfs / ZFS(≥2.2) reflink for instant cloning), or pass `size` to create an empty sparse disk. Available only on `stgt` / `lio` backends; `nvmet` returns `409` because system disks and volumes are managed by the Worker API and the NVMe-oF resource endpoints. If the Agent is not configured with `role.disk`, it returns `400 agent ... not configured for disk role`; if the Agent is disabled (drain), it returns `409 agent ... disabled: not accepting new LUNs`.
-
-#### Path Parameters
-
-| Parameter | Required | Description |
-|---|---:|---|
-| `agent_id` | Yes | Agent identifier. |
-
-#### Request Body Fields
-
-| Field | Required | Description |
-|---|---:|---|
-| `iqn` | Yes | Target IQN, which must be prefixed with the Agent’s derived IQN base (`nqn_to_iqn(spec.agent.nqnBase)`). |
-| `filename` | No | Backing filename. If omitted, the Agent auto-generates one from the IQN. |
-| `master` | Conditionally required | Master image filename (located in `DISK_DIR`). Mutually exclusive with `size`. |
-| `size` | Conditionally required | Empty disk size, e.g., `40G`. Mutually exclusive with `master`. |
-
-#### curl
-
-```bash
-# Clone from master
-curl -s -X POST "$BASE_URL/agents/a1b2c3d4e5f6/luns/disk" \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "iqn": "iqn.2026-07.com.kurrent:1a2b3c4d5e6f.ubuntu.0d26b6f33a89",
-    "master": "_tpl_ubuntu_2404.img"
-  }'
-
-# Create empty disk
-curl -s -X POST "$BASE_URL/agents/a1b2c3d4e5f6/luns/disk" \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "iqn": "iqn.2026-07.com.kurrent:1a2b3c4d5e6f.ubuntu.5f1c2a3b4d5e",
-    "filename": "1a2b3c4d5e6f.ubuntu.5f1c2a3b4d5e.img",
-    "size": "40G"
-  }'
-```
-
-#### Example Success Response
-
-```json
-{
-  "iqn": "iqn.2026-07.com.kurrent:1a2b3c4d5e6f.ubuntu.5f1c2a3b4d5e",
-  "backing": "/home/iscsi_img/1a2b3c4d5e6f.ubuntu.5f1c2a3b4d5e.img"
-}
-```
-
-### POST /agents/{agent_id}/luns/cd
-
-Creates a CD (ISO virtual drive) LUN on the specified Agent. Available only on `stgt` / `lio` backends; `nvmet` returns `409`. Only Agents with `role.cd` set to true support this; an Agent not configured for the CD role returns `400 agent ... not configured for cd role`. A disabled (drained) Agent returns `409 agent ... disabled: not accepting new LUNs`.
-
-#### Request Body Fields
-
-| Field | Required | Description |
-|---|---:|---|
-| `iso` | Yes | ISO filename (present in `DISK_DIR`). |
-| `iqn` | No | Target IQN. If omitted, the Agent auto-generates one from the derived IQN base (`nqn_to_iqn(spec.agent.nqnBase)`):`iso_filename`. |
-
-#### curl
-
-```bash
-curl -s -X POST "$BASE_URL/agents/f60123456789/luns/cd" \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "iso": "tools.iso"
-  }'
-```
-
-### DELETE /agents/{agent_id}/luns
-
-Deletes a LUN/target on the specified Agent.
-
-#### Query Parameters
-
-| Parameter | Required | Default | Description |
-|---|---:|---|---|
-| `iqn` | Yes | None | Target IQN to delete. |
-| `delete_file` | No | `false` | Whether to also delete the backing file (`.img`/`.iso`). |
-| `ignore_missing` | No | `false` | If `true`, treats a `404 iqn not found` from the Agent as success. |
-
-#### curl
-
-```bash
-# Delete only the target, keep the backing file
-curl -s -X DELETE "$BASE_URL/agents/a1b2c3d4e5f6/luns?iqn=iqn.2026-07.com.kurrent:1a2b3c4d5e6f.ubuntu.0d26b6f33a89" \
-  -H "Authorization: Bearer $TOKEN"
-
-# Delete target and backing file, continue even if target was already missing
-curl -s -X DELETE "$BASE_URL/agents/a1b2c3d4e5f6/luns?iqn=iqn.2026-07.com.kurrent:1a2b3c4d5e6f.ubuntu.0d26b6f33a89&delete_file=true&ignore_missing=true" \
-  -H "Authorization: Bearer $TOKEN"
-```
-
-#### Example Success Response
-
-```json
-{
-  "deleted": "iqn.2026-07.com.kurrent:1a2b3c4d5e6f.ubuntu.0d26b6f33a89",
-  "delete_file": false
-}
-```
-
-When ignoring a missing target:
-
-```json
-{
-  "deleted": "iqn.2026-07.com.kurrent:1a2b3c4d5e6f.ubuntu.0d26b6f33a89",
-  "delete_file": true,
-  "ignored_missing": true
-}
-```
-
-### POST /agents/{agent_id}/luns/scan
-
-Triggers the Agent to scan its image directory and rebuild targets for missing `.img` files; master images (`*_tpl_*`) are managed by the master scanner and skipped. Available only on `stgt` / `lio` backends; `nvmet` returns `409` because its export objects converge purely from the desired-state snapshot. `stgt` also creates CD targets for `.iso` files, while `lio` skips ISOs.
-
-#### curl
-
-```bash
-curl -s -X POST "$BASE_URL/agents/a1b2c3d4e5f6/luns/scan" \
-  -H "Authorization: Bearer $TOKEN"
-```
-
-#### Example Success Response
-
-```json
-{
-  "created": [
-    {
-      "iqn": "iqn.2026-07.com.kurrent:1a2b3c4d5e6f.ubuntu.0d26b6f33a89",
-      "cd": false
-    }
-  ],
-  "skipped": []
-}
-```
-
----
 
 ## GET /masters (Master Image List)
 

@@ -17,7 +17,7 @@
 
 验收指完整链路：PXE 冷启动 → 固件段认证 → GRUB → 内核 → initramfs 消费 NBFT/NBCT → rootfs → 登录提示符。仅验证到 GRUB 或内核启动不构成验收。逐版本的安装介质版本、内核小版本与验收日期见固件仓库[发行版矩阵](https://github.com/dutyc/kurrent-firmware/blob/main/docs/zh/distributions.md)。
 
-8 个发行版均已通过真实控制面完成完整冷启动验收：7 个使用 Secure Boot + TPM，Arch Linux 为非 Secure Boot。双栈部署下的 IPv6 引导另在 7 个 Secure Boot + TPM 发行版验证到登录提示符与 TPM `proven`；不声明 IPv4 的 IPv6-only 控制面部署、Arch Linux 的 IPv6 部署矩阵与真机硬件尚未验证。
+8 个发行版均已通过真实控制面完成完整冷启动验收：7 个使用 Secure Boot + TPM，Arch Linux 为非 Secure Boot。双栈部署下的 IPv6 引导另在 7 个 Secure Boot + TPM 发行版验证到登录提示符与 TPM `proven`；不声明 IPv4 的 IPv6-only 控制面部署与 8 个发行版的 IPv6-only 矩阵（7 个 Secure Boot + TPM，Arch Linux 为非 Secure Boot）已通过验收。真机硬件尚未验证。
 
 支持分为三档。Debian 13 与 Ubuntu 26.04 使用发行版自带组件；Debian 12、Ubuntu 24.04 与 Arch Linux 的发行版未提供带 TLS 能力的 NVMe 用户态工具，脚本在母盘内源码构建 `ktls-utils`（Debian 12 另含 `libnvme`、`nvme-cli`，代价见固件仓矩阵）；Fedora、AlmaLinux 与 openSUSE Leap 用固定有线网卡 allowlist 替换 dracut 的 `kernel-network-modules` 并 `--omit drm`，dracut 重排模块目录时需重验该 override。源码构建的组件在包管理之外，不会随发行版升级或打补丁。
 

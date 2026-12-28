@@ -172,7 +172,7 @@ nonce 一次性使用、短 TTL、绑定 MAC。设备不存在、未认领或已
 GET /devices/report?mac=<MAC>&ak_public=<hex>&ak_name=<hex>&ak_type=ecc_p256&ek_public_fingerprint=<64-hex>&ek_cert_fingerprint=<64-hex>&sb=1&uuid=...&manufacturer=...
 ```
 
-查询参数值须经 URL 编码；iPXE 脚本先把原生设置 `set` 为字符串变量，再使用 `:uristring` 编码（`:uristring` 会覆盖设置的原生类型）。
+查询参数值须经 URL 编码；iPXE 脚本先把原生设置 `set` 为字符串变量，再使用 `:uristring` 编码（`:uristring` 会覆盖设置的原生类型）。数值设置按 iPXE 约定以十六进制展开，服务端须同时兼容十六进制与十进制解析；无 SMBIOS type 17 的环境不提供内存字段；SNP 引导时 `${netX/chip}` 为 `snpnet`，只有原生驱动才显示芯片型号。
 
 | 字段 | 说明 |
 | --- | --- |
@@ -231,8 +231,7 @@ GET /boot-vars?mac=<MAC>&hostname=<name>&nonce=<nonce>&attestation=<url-encoded 
 | `hostnqn` | Worker 的 Host NQN | 节点与盘 NQN 可用 |
 | `os` / `os-version` | 菜单展示的系统标识 | 默认盘带系统信息 |
 | `menu-default` / `menu-timeout` | 自动启动项与超时（毫秒） | 总是下发 |
-| `base-iqn` | 盘 IQN 前缀，用于派生 `initiator-iqn` | 有默认盘 |
-| `iscsi-sep` | iSCSI 后端连接符（当前引导脚本不消费） | 仅 stgt / lio 后端 |
+| `base-iqn` | 系统盘标识前缀（兼容字段） | 有默认盘 |
 
 无默认盘时控制面返回 `menu-default=reboot` 与短超时，设备重启等待建盘或设置默认盘；不会构造明文回退。
 
@@ -246,9 +245,7 @@ GET /boot-vars?mac=<MAC>&hostname=<name>&nonce=<nonce>&attestation=<url-encoded 
 | `https-port` / `https-url` | 控制面 HTTPS 入口；预置存在时复用；未设置时 `https-port` 默认 443，`https-url` 由 `controller_ip` 与端口拼装 |
 | `menu-url` | 菜单脚本的绝对 URL |
 | `storager-ip` | 数据面默认地址（裸 IPv4/IPv6，默认取 `controller_ip`，可被 `/boot-vars` 覆盖） |
-| `base-iqn` | 基础 IQN，用于派生 `initiator-iqn` |
-| `iscsi-sep` | iSCSI 连接符默认值（当前引导脚本不消费） |
-| `initiator-iqn` | iSCSI 发起端名称；有主机名时含主机名，否则回退到 `netX/mac` |
+| `base-iqn` | 兼容字段（平台引导脚本保留默认值） |
 
 ## 数据面 URI
 
@@ -300,7 +297,7 @@ NBCT 只存在于内存，不落 NVRAM。initramfs 的 `nvmeof-connect` 读取 `
 
 - [构建签名固件](../tasks/build-firmware.md)
 - [交付签名固件](../tasks/deploy-firmware.md)
-- [固件平台参考](./firmware-platform.md)
+- [固件实现参考](./firmware-implementation.md)
 - [设备身份](../concepts/boot-chain/device-identity.md)
 - [引导链](../concepts/boot-chain.md)
 - [安全模型](../concepts/architecture/security.md)

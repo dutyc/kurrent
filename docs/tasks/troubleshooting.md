@@ -69,7 +69,7 @@ kurrent join https://<控制面地址> --token <token> --agent-id <agent_id> --s
 - `/boot/ipxe` 与 `boot.ipxe.cfg` 复用预置的 `controller_ip`、`https-port`、`https-url`；证书 SAN 须覆盖设备访问的 IPv6 地址，URL 中 IPv6 使用方括号。
 - IPv6-only 下没有 DHCPv6 静态主机名/DUID 绑定，主机名为空属正常；设备身份取 `${netX/mac}`，`/boot-vars` 以 MAC 从设备台账识别。`dhcp-hosts.conf` 的 MAC→主机名映射只作用于 IPv4。
 - Secure Boot 固件默认在运行时发现控制面地址：显式 `CONTROLLER_IP` 优先，其次 DHCPv4 `next-server`，再次 DHCPv6 option 59 HTTPS URL 的主机地址；option 59 的端口与路径被忽略，连接使用内嵌 boot CA 与引导端口（默认 4443）。`/boot-assets` 的 `secureboot.status=ok` 与证书 SAN 覆盖相应地址同样适用。
-- IPv4 与 IPv6 首跳脚本、配置渲染、`/boot/ipxe` 端点，以及 IPv6-only、双栈与 Secure Boot 动态 IPv6 控制面已在本地 QEMU/OVMF 环境验证；8 个发行版均已通过真实控制面完成完整冷启动验收（7 个 Secure Boot + TPM，Arch Linux 为非 Secure Boot），双栈部署下的 IPv6 引导已在 7 个 Secure Boot + TPM 发行版验证到登录提示符与 TPM `proven`。不声明 IPv4 的 IPv6-only 控制面部署、Arch Linux 的 IPv6 部署矩阵与真机硬件尚未验证。
+- IPv4 与 IPv6 首跳脚本、配置渲染、`/boot/ipxe` 端点，以及 IPv6-only、双栈与 Secure Boot 动态 IPv6 控制面已在本地 QEMU/OVMF 环境验证；8 个发行版均已通过真实控制面完成完整冷启动验收（7 个 Secure Boot + TPM，Arch Linux 为非 Secure Boot），双栈部署下的 IPv6 引导已在 7 个 Secure Boot + TPM 发行版验证到登录提示符与 TPM `proven`，不声明 IPv4 的 IPv6-only 控制面部署与 8 个发行版的 IPv6-only 矩阵（7 个 Secure Boot + TPM，Arch Linux 为非 Secure Boot）也已通过验收。真机硬件尚未验证。
 
 ## 引导被拒绝
 

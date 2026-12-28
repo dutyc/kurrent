@@ -21,7 +21,7 @@ title: "API 参考"
 
 - `menu.ipxe` 与引导脚本存放在 `tftp/`，由 nginx 经 HTTPS 分发；TFTP 只提供首跳固件（`snponly.efi` / `ipxe.efi`）与 `boot.ipxe` 指针。
 - 菜单的默认项、超时与系统标签由控制面经 `/boot-vars` 投影。
-- 存储后端（nvmet configfs 或 iSCSI 的 `tgtadm`/`targetcli`）由节点 Agent 在宿主上配置。
+- 存储后端（nvmet configfs）由节点 Agent 在宿主上配置。
 
 ## 调用约定
 
@@ -108,7 +108,6 @@ title: "API 参考"
 | `POST` | `/enroll/renew` | 组件证书续签（仅 `component` 主体，见[身份与 PKI](./identity.md)） |
 | `GET` | `/crl/nodes.crl` | 公开只读的 nodes CRL（无认证、仅 GET/HEAD，供被吊销组件启动自检，见[身份与 PKI](./identity.md)） |
 | `DELETE` | `/agents/{agent_id}` | 删除 Agent 台账（含母盘标签清理，见[Agent 与存储](./agents.md)） |
-| `GET` | `/agents/{agent_id}/luns` | 列出指定 Agent 上的 target/LUN（iSCSI 兼容后端，见[Agent 与存储](./agents.md)） |
 | `GET` | `/agents/{agent_id}/nvmeof` | 读取节点 NVMe-oF 能力、同步状态、期望与实际资源与会话（见[Agent 与存储](./agents.md)） |
 | `POST` | `/agents/{agent_id}/nvmeof/retry` | 立即触发节点资源对账（见[Agent 与存储](./agents.md)） |
 | `POST` | `/agents/{agent_id}/nvmeof/adopt` | 将节点未托管对象纳入 operator 期望状态（见[Agent 与存储](./agents.md)） |
@@ -125,7 +124,6 @@ title: "API 参考"
 | `POST` | `/agents/{agent_id}/nvmeof/hosts` | 创建 host 与 DHHC-1 凭据（可外部提供或由控制面生成，见[Agent 与存储](./agents.md)） |
 | `PUT` | `/agents/{agent_id}/nvmeof/hosts/{hostnqn}/credential` | 轮换本地 host 凭据（见[Agent 与存储](./agents.md)） |
 | `POST` | `/agents/{agent_id}/nvmeof/hosts/{hostnqn}/credential/generate` | 由控制面生成并设置本地 host 凭据（见[Agent 与存储](./agents.md)） |
-| `GET` | `/agents/{agent_id}/luns/ownership` | 读取 Agent LUN 的 Worker 归属与母盘引用（见[Agent 与存储](./agents.md)） |
 | `DELETE` | `/agents/{agent_id}/nvmeof/hosts/{hostnqn}` | 删除 host（见[Agent 与存储](./agents.md)） |
 | `PUT` | `/agents/{agent_id}/nvmeof/subsystems/{nqn}/hosts/{hostnqn}` | 授予 host 访问 subsystem（见[Agent 与存储](./agents.md)） |
 | `DELETE` | `/agents/{agent_id}/nvmeof/subsystems/{nqn}/hosts/{hostnqn}` | 撤销 host 授权（见[Agent 与存储](./agents.md)） |
@@ -135,10 +133,6 @@ title: "API 参考"
 | `GET` | `/masters` | 聚合列出全部存储节点上的母盘清单（合并登记标签，供克隆选盘，见[Agent 与存储](./agents.md)） |
 | `PUT` | `/agents/{agent_id}/masters/{master_name}/tag` | 登记母盘标签（os / os_version 备注，见[Agent 与存储](./agents.md)） |
 | `DELETE` | `/agents/{agent_id}/masters/{master_name}/tag` | 清除母盘标签（见[Agent 与存储](./agents.md)） |
-| `POST` | `/agents/{agent_id}/luns/disk` | 在指定 Agent 上创建磁盘 LUN（母盘克隆/空白盘，见[Agent 与存储](./agents.md)） |
-| `POST` | `/agents/{agent_id}/luns/cd` | 在指定 Agent 上创建 CD（ISO 虚拟光驱）LUN（见[Agent 与存储](./agents.md)） |
-| `DELETE` | `/agents/{agent_id}/luns` | 删除指定 Agent 上的 LUN/target（见[Agent 与存储](./agents.md)） |
-| `POST` | `/agents/{agent_id}/luns/scan` | 触发指定 Agent 扫描镜像目录重建 target（见[Agent 与存储](./agents.md)） |
 | `POST` | `/workers` | 注册 Worker 身份（控制面分配 12 位 hex `worker_id`；hostname 绑定；`mac` 可选，传了直接绑定设备，见[Worker](./workers.md)） |
 | `POST` | `/workers/batch` | 批量创建 Worker（控制面逐项分配 `worker_id`，逐项独立，`macs` 可选直接绑定，见[Worker](./workers.md)） |
 | `POST` | `/workers/{worker_id}/luns/disk` | 给指定 Worker 创建系统盘 LUN（见[系统盘与凭据](./disks.md)） |

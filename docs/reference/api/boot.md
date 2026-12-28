@@ -144,17 +144,16 @@ curl -s https://[fd00:80::2]/boot/ipxe
 | `storager_ip` | 默认启动盘（同上选盘规则）的 `agent` -> `kurrent.db 的 agents 表` 中该 Agent 的 `storager_ip`（裸 IPv4/IPv6 数据面地址，供 NVMe-oF 引导使用）；无系统盘时不返回 |
 | `data_plane_adrfam` | 数据面地址族：`ipv4` 或 `ipv6`，由 `storager_ip` 家族派生；nvmet 后端要求与 Agent 上报的数据面端口 `adrfam` 一致；地址为字面 IP 时返回 |
 | `storager_uri_host` | URI 主机表示：IPv4 原样，IPv6 为 `[addr]`；供 `nvme://` URI 使用，不写入 NVMe 连接目标的裸地址字段；随 `data_plane_adrfam` 同条件下发 |
-| `iscsi_sep` | iSCSI root **连接符**（`${storager-ip}` 与 `${base-iqn}` 之间的分隔字段）。**仅 stgt / LIO 后端返回**：stgt 后端为 `:::1:`（lun 占位 1），LIO 后端为 `::::`（空占位）；后端类型**实时查询 Agent `/capabilities` 的 `backend` 字段**（节点自报，能力即真相），未登记 / 查询失败 / 取值非法时后端视为未知并记录 warning，整个引导变量不下发（fail-closed，不按 stgt 回退）；**不由 `kurrent.db 的 agents 表` 的 `tags` 推导**（tags 只作人工标签，否则标签与实况漂移时会按过期值拼出错连接符）；**nvmet 后端不下发**；无系统盘时不返回。当前引导脚本不消费该字段，保留给 iSCSI 兼容后端的 API 客户端 |
 | `nvmeof_secret` | 该 Worker 的 NVMe-oF 认证密钥（DHHC-1，`state/kurrent.db 的 credentials 表` 按 worker_id 索引，见[系统盘](./disks.md)）；**已绑定 Worker、密钥库有条目且 TPM 证明通过时注入**，无密钥 / 未绑定 / 未证明 / 请求被拒时不返回。固件侧消费：menu 拼 `nvme://...?secret=${nvmeof-secret}`（nvmet 后端下无密钥即 `/boot-vars` 整体不下发，menu 因缺变量而拒绝引导） |
 | `nvmeof_tls_psk` | NVMe/TCP TLS 的预共享密钥：**认证密钥的纯函数**（`HMAC-SHA256(raw_key, b"kurrent-nvme-tls-psk-v1")` → 64 hex，见[系统盘](./disks.md)，无独立存储字段——轮换/吊销认证密钥即原子轮换/吊销 PSK）。**须同时满足「已绑定且有密钥」「TPM 证明通过」「后端为 nvmet」「该 Agent 上报的数据面端口就绪」才下发**，任一不满足即整个引导变量不下发（拒绝引导并记审计）——加密是默认行为，无明文回退。固件用它在该端口完成自身握手，并随 NBCT 表交给 initramfs，由其在同一端口以 `--tls` 重连 |
-| `nvmeof_tls_port` | 数据面端口（固件段与内核段共用；实时取 Agent `/capabilities.port.trsvcid`——能力即真相，同 `iscsi_sep`/`backend` 的实时判定口径）；与 `nvmeof_tls_psk` 同条件下发。menu 在 sanboot URI 上拼 `&tls_psk=${nvmeof-tls-psk}&tls_trsvcid=${nvmeof-tls-port}` |
-| `hostnqn` | 该 Worker 的发起端 Host NQN（盘 NQN 前缀 + `:host.<worker_id>`，与盘 NQN 同域、与 nvmet-host 登记的 host 条目一致）；**默认盘带 NQN 时注入**。固件侧消费：iPXE nvmetcp 默认 hostnqn 为 `nqn.2014-08.org.ipxe:<uuid>`（无 UUID 回退 `:ipxe`），与登记值不匹配时严格模式认证必败，须以本字段覆盖（固件补丁 `0005` 支持 `hostnqn` 设置） |
+| `nvmeof_tls_port` | 数据面端口（固件段与内核段共用；实时取 Agent `/capabilities.port.trsvcid`——能力即真相）；与 `nvmeof_tls_psk` 同条件下发。menu 在 sanboot URI 上拼 `&tls_psk=${nvmeof-tls-psk}&tls_trsvcid=${nvmeof-tls-port}` |
+| `hostnqn` | 该 Worker 的发起端 Host NQN（盘 NQN 前缀 + `:host.<worker_id>`，与盘 NQN 同域、与 nvmet-host 登记的 host 条目一致）；**默认盘带 NQN 时注入**。固件侧消费：nvmetcp 默认 hostnqn 为项目域 `nqn.2026-07.com.kurrent:host.<uuid>`（无 UUID 回退 `nqn.2026-07.com.kurrent:host.default`），与登记的 `<base>:host.<worker_id>` 不匹配时严格模式认证必败，须以本字段覆盖（固件补丁 `0005` 支持 `hostnqn` 设置） |
 | `os` | 默认启动盘（`default_disk` 对应的盘，未设时取第一块）的 os 名（盘记录权威）——菜单只保留一个通用 OS 项（`boot-os`），本变量仅用于菜单标签展示；数据面路径由 `disk_nqn` 决定。Worker 无系统盘时不返回（reboot 循环等待建盘） |
 | `os_version` | 默认启动盘的版本备注（盘记录 `os_version`，`''` = 无版本）——空值不下发，menu.ipxe 的 `os-label` 拼接自适应（有版本显示 `os version`）。Worker 无系统盘时不返回 |
 | `menu_default` | 推导链：`boot.menu_default`（显式覆盖，优先）> `kurrent.db 的 workers 表` 的 `default_disk`（首块盘自动设为默认；多盘用[设置默认盘](./disks.md)指定，os_tag 引用具体盘）> `reboot`（未配置时循环重启等待）。设了 `boot.menu_default`（`config` / `shell` / `reboot` / `exit`）即覆盖默认盘，自动选中该项；未设时回到 `default_disk` 的 `boot-os`（唯一 OS 项）；都未配置时为 `reboot` |
 | `menu_timeout` | 已配置默认启动时：`boot.menu_timeout` > `spec.boot.menuTimeoutMs`（默认 5000）；处于 `reboot` 循环时：固定用 `spec.boot.autoBootTimeoutMs`（默认 1）。单位均为毫秒；`boot.menu_timeout=0` 是显式合法值，不被全局默认覆盖 |
 
-nvmet 数据面投影失败时整个引导变量不下发，并记录拒绝原因：`no_credential`（缺认证密钥）、`port_not_ready`（端口未就绪或端口信息不完整）、`invalid_storager_ip`（`storager_ip` 不是 IPv4/IPv6 字面量）、`data_plane_family_mismatch`（`storager_ip` 家族与 Agent 上报端口 `adrfam` 不一致）。iSCSI 后端保持主机名回退语义；字面 IP 同样附带 `data_plane_adrfam` / `storager_uri_host`。
+nvmet 数据面投影失败时整个引导变量不下发，并记录拒绝原因：`no_credential`（缺认证密钥）、`port_not_ready`（端口未就绪或端口信息不完整）、`invalid_storager_ip`（`storager_ip` 不是 IPv4/IPv6 字面量）、`data_plane_family_mismatch`（`storager_ip` 家族与 Agent 上报端口 `adrfam` 不一致）。字面 IP 同样附带 `data_plane_adrfam` / `storager_uri_host`。
 
 查找 Worker 的规则（**绑定权威优先**）：
 
@@ -365,11 +364,9 @@ goto vars-done
 chain --autofree ${https-url}boot-vars?mac=${q-mac:uristring}&hostname=${q-hostname:uristring} || goto vars-done
 
 :vars-done
-isset ${iscsi-sep} || set iscsi-sep :::1:
-isset ${hostname} && set initiator-iqn ${base-iqn}:${hostname} || set initiator-iqn ${base-iqn}:${netX/mac}
 ```
 
-`${quote}` / `${quote-sig}` 是固件写入的 iPXE 变量（变量名用连字符），对应请求参数 `quote` / `quote_sig`。成功后返回的 `disk-nqn` / `storager-ip` 可能覆盖静态默认值，派生变量在 `:vars-done` 重建。`base-iqn` 用于派生 `initiator-iqn`，`iscsi-sep` 的默认值当前不参与菜单拼装。
+`${quote}` / `${quote-sig}` 是固件写入的 iPXE 变量（变量名用连字符），对应请求参数 `quote` / `quote_sig`。成功后返回的 `disk-nqn` / `storager-ip` 可能覆盖静态默认值，派生变量在 `:vars-done` 重建。
 
 `menu.ipxe` 主引导项用 NVMe-oF 拼装：`set root-path nvme://${storager-uri-host}:${nvmeof-tls-port}/${disk-nqn}`，已注入 `nvmeof-secret` 时附加 `?secret=`，再附上 `&tls_psk=…&tls_trsvcid=…`。`nvmeof-tls-port` / `nvmeof-tls-psk` 为必需项；缺失表示目标端加密未就绪，该项直接 `goto failed`，不再拼明文 URI。IPv4 分支仅设置 `netX/gateway ${storager-ip}`；IPv6 分支使用 RA/DHCPv6 提供的路由，不把数据面目标写入 IPv4 gateway。
 
@@ -384,7 +381,7 @@ agents:
     storager_ip: 192.168.80.3
 ```
 
-Agent 使用宿主网络直接监听 4840。对 nvmet 后端，`/boot-vars` 要求数据面地址是 IP 字面量并与 Agent 上报端口的 `adrfam` 一致；缺省回退到 `base_url` 主机名只保留给 iSCSI 后端。IPv6 地址在 `base_url` 中加方括号（如 `https://[fd00:80::3]:4840`），`storager_ip` 保持裸地址。
+Agent 使用宿主网络直接监听 4840。对 nvmet 后端，`/boot-vars` 要求数据面地址是 IP 字面量并与 Agent 上报端口的 `adrfam` 一致。IPv6 地址在 `base_url` 中加方括号（如 `https://[fd00:80::3]:4840`），`storager_ip` 保持裸地址。
 
 ### 部署注册窗口与证明强制（/settings/enrollment-window、/settings/enforcement）
 

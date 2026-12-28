@@ -28,12 +28,13 @@ Available today:
 - IPv4/IPv6 dual-stack first hop: IPv4 uses DHCPv4 `next-server` and TFTP; IPv6 uses RA/DHCPv6, TFTPv6 (UDP 69) and DHCPv6 option 59;
 - `/boot/ipxe` and boot scripts that reuse preset variables, with device identity from `${netX/mac}` rather than the DHCPv4-only `${mac}`;
 - All eight distributions have completed full cold-boot acceptance against the real control plane (seven with Secure Boot + TPM and Arch Linux without Secure Boot);
+- IPv6-only control-plane deployment without an IPv4 declaration, and full cold-boot acceptance of the eight-distribution IPv6-only matrix;
 - IPv6 management-plane access, optional DHCPv6/RA address assignment, and an NVMe-oF data plane that selects IPv4 or IPv6 per storage node `storagerIp`;
 - Single-host YAML/JSONL state with no external deployment dependency.
 
 Remaining:
 
-- The Arch Linux IPv6 matrix, IPv6-only control-plane deployment without an IPv4 declaration, and real-hardware validation (IPv6 boot on the dual-stack deployment has been validated to a login prompt with TPM `proven` on the seven Secure Boot + TPM distributions);
+- Real-hardware validation;
 - A migration path for existing environments;
 - State and audit ingestion into a database while preserving the zero-ops single-host starting point.
 
@@ -70,8 +71,8 @@ Remaining:
 
 - **Boot architecture** — x86_64 UEFI.
 - **Network** — Dual-stack IPv4/IPv6 for the PXE first hop and boot scripts (IPv4 DHCPv4/TFTP; IPv6 RA/DHCPv6/TFTPv6 and DHCPv6 option 59); IPv4/IPv6 for the management plane and NVMe-oF data plane.
-- **IPv6 first-hop validation** — IPv4 and IPv6 first-hop scripts, config rendering, the control-plane endpoint, and IPv6-only, dual-stack and Secure Boot dynamic IPv6 controller boots have been validated in local QEMU/OVMF; all eight distributions have completed full cold-boot acceptance against the real control plane (seven with Secure Boot + TPM and Arch Linux without Secure Boot), and IPv6 boot on the dual-stack deployment has been validated to a login prompt with TPM `proven` on the seven Secure Boot + TPM distributions. IPv6-only control-plane deployment without an IPv4 declaration, the Arch Linux IPv6 matrix and real hardware remain unverified.
-- **Data plane** — NVMe/TCP primary; the iSCSI compatibility backend is outside the main boot path.
+- **IPv6 first-hop validation** — IPv4 and IPv6 first-hop scripts, config rendering, the control-plane endpoint, and IPv6-only, dual-stack and Secure Boot dynamic IPv6 controller boots have been validated in local QEMU/OVMF; all eight distributions have completed full cold-boot acceptance against the real control plane (seven with Secure Boot + TPM and Arch Linux without Secure Boot), IPv6 boot on the dual-stack deployment has been validated to a login prompt with TPM `proven` on the seven Secure Boot + TPM distributions, and IPv6-only control-plane deployment without an IPv4 declaration and the eight-distribution IPv6-only matrix (seven with Secure Boot + TPM and Arch Linux without Secure Boot) have also been validated. Real hardware remains unverified.
+- **Data plane** — NVMe/TCP.
 - **Control plane** — Single host, file state.
 - **High availability** — Not provided.
 - **Post-boot orchestration** — Out of scope; can be provided by a layer above.

@@ -17,7 +17,7 @@ sudo kurrent config show                  # Effective declaration with defaults 
 | Cross-field checks | Subnet/gateway/pool consistency, at least one of `ipv4`/`ipv6`, token TTL caps, certificate day caps and more |
 | Address families | `spec.networking` accepts only `interface`, `ipv4` and `ipv6`; legacy flat fields are rejected, as are explicit `null` blocks. When `ipv6` is present, `bootServerIp` is required, must be a single IPv6 address inside the subnet and outside the DHCP pool; `ipv6.dns` and `bootServerIp` reject CIDRs, zone ids, IPv4-mapped, link-local, unspecified, multicast and loopback addresses at declaration time, and `bootServerIp` must not be the subnet network address |
 | URL fields | Control-plane URLs and `advertiseUrl` accept only absolute http(s) URLs without userinfo, query or fragment; IPv6 hosts must be bracketed, and zone ids, unbracketed IPv6 and IPv4-mapped IPv6 are rejected |
-| Data-plane address | `storagerIp` and `--storager-ip` reject zone ids, IPv4-mapped IPv6, and loopback, unspecified, link-local and multicast addresses; the control-plane iSCSI hostname fallback remains unchanged |
+| Data-plane address | `storagerIp` and `--storager-ip` reject zone ids, IPv4-mapped IPv6, and loopback, unspecified, link-local and multicast addresses |
 | Paths/NQN | Absolute paths, NQN namespace and addresses are validated at declaration time; node identity is checked against the state file by join |
 | Version lock | `apiVersion` and `kind` must match |
 
