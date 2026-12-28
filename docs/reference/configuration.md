@@ -212,9 +212,9 @@ spec:
 
 | 字段 | 类型 | 必填 | 约束 | 说明 |
 | --- | --- | --- | --- | --- |
-| `backend` | string | 否 | `nvmet` / `stgt` / `lio`，默认 `nvmet` | 数据面后端 |
+| `backend` | string | 否 | `nvmet`（默认） | 数据面后端 |
 | `advertiseUrl` | string | 否 | 绝对 http(s) URL，可空；不含 userinfo、query 与 fragment，IPv6 主机必须加方括号 | 控制面可达的 Agent 地址（Agent 以宿主网络直接监听 4840）；首次 enroll 时写入登记表，之后改地址在控制面经 `PUT /agents/{id}` 操作 |
-| `storagerIp` | string | nvmet 必填；stgt/lio 可空 | IPv4 或 IPv6 字面量，不得带 zone id、为 IPv4-mapped IPv6，或为回环、未指定、链路本地、组播地址 | 数据面地址；地址族决定该节点受保护数据面端口绑定 `0.0.0.0` 或 `::`。`backend` 为 `nvmet` 时必填（`join` 用 `--storager-ip` 写入），否则声明校验失败；自动登记要求可解析为 IP（`advertiseUrl` 为主机名时必须提供，否则 enroll 400） |
+| `storagerIp` | string | 是 | IPv4 或 IPv6 字面量，不得带 zone id、为 IPv4-mapped IPv6，或为回环、未指定、链路本地、组播地址 | 数据面地址；地址族决定该节点受保护数据面端口绑定 `0.0.0.0` 或 `::`。必填（`join` 用 `--storager-ip` 写入），否则声明校验失败；自动登记要求可解析为 IP（`advertiseUrl` 为主机名时必须提供，否则 enroll 400） |
 | `diskDir` | string | 是 | 宿主绝对路径 | 盘镜像目录；join 以 `KURRENT_DISK_DIR` 注入 compose 挂载源 |
 | `nqnBase` | string | 是 | `nqn.<yyyy-mm>.<reverse-domain>` | Host NQN 与盘 NQN 的命名域 |
 

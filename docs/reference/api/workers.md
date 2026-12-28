@@ -255,7 +255,7 @@ curl -s "$BASE_URL/workers" \
         "nqn": "nqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0d26b6f33a89",
         "iqn": "iqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0d26b6f33a89",
         "filename": "0a1b2c3d4e5f.ubuntu.0d26b6f33a89.img",
-        "backing": "/home/iscsi_img/0a1b2c3d4e5f.ubuntu.0d26b6f33a89.img",
+        "backing": "/data/storager_img/0a1b2c3d4e5f.ubuntu.0d26b6f33a89.img",
         "os": "ubuntu",
         "os_version": "24.04",
         "os_tag": "0d26b6f33a89",
@@ -310,7 +310,7 @@ curl -s "$BASE_URL/workers/0a1b2c3d4e5f" \
 查询 Worker 的台账信息，并实时检查：
 
 - `dnsmasq/dhcp-hosts.conf` 中是否存在该 Worker 的 `MAC,hostname` 投影（缺失只表示派生物不一致，绑定权威仍是设备台账）
-- Agent 上对应的 disk target 是否存在（按盘 NQN / 派生 IQN 匹配）
+- Agent 上对应的 disk target 是否存在（按盘 NQN 匹配）
 - Agent 上对应的 cd target 是否存在
 
 ### Path 参数
@@ -340,7 +340,7 @@ curl -s "$BASE_URL/workers/0a1b2c3d4e5f/status" \
         "nqn": "nqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0d26b6f33a89",
         "iqn": "iqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0d26b6f33a89",
         "filename": "0a1b2c3d4e5f.ubuntu.0d26b6f33a89.img",
-        "backing": "/home/iscsi_img/0a1b2c3d4e5f.ubuntu.0d26b6f33a89.img",
+        "backing": "/data/storager_img/0a1b2c3d4e5f.ubuntu.0d26b6f33a89.img",
         "os": "ubuntu",
         "os_version": "24.04",
         "os_tag": "0d26b6f33a89",
@@ -373,7 +373,7 @@ curl -s "$BASE_URL/workers/0a1b2c3d4e5f/status" \
           "luns": [
             {
               "lun": 1,
-              "backing": "/home/iscsi_img/0a1b2c3d4e5f.ubuntu.0d26b6f33a89.img"
+              "backing": "/data/storager_img/0a1b2c3d4e5f.ubuntu.0d26b6f33a89.img"
             }
           ]
         }

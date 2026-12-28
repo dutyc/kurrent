@@ -251,7 +251,7 @@ curl -s "$BASE_URL/workers" \
         "nqn": "nqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0d26b6f33a89",
         "iqn": "iqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0d26b6f33a89",
         "filename": "0a1b2c3d4e5f.ubuntu.0d26b6f33a89.img",
-        "backing": "/home/iscsi_img/0a1b2c3d4e5f.ubuntu.0d26b6f33a89.img",
+        "backing": "/data/storager_img/0a1b2c3d4e5f.ubuntu.0d26b6f33a89.img",
         "os": "ubuntu",
         "os_version": "24.04",
         "os_tag": "0d26b6f33a89",
@@ -306,7 +306,7 @@ The response structure is identical to the successful `POST /workers` result.
 Queries the Worker’s inventory information and performs real-time checks:
 
 - Whether the Worker’s `MAC,hostname` projection exists in `dnsmasq/dhcp-hosts.conf` (a missing projection only means the derived artifact is out of sync; the device ledger remains the binding authority).
-- Whether the corresponding disk target(s) exist on the Agent(s) (matched by disk NQN / derived IQN).
+- Whether the corresponding disk target(s) exist on the Agent(s) (matched by disk NQN).
 - Whether the corresponding CD target exists on the Agent.
 
 ### Path Parameters
@@ -336,7 +336,7 @@ curl -s "$BASE_URL/workers/0a1b2c3d4e5f/status" \
         "nqn": "nqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0d26b6f33a89",
         "iqn": "iqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0d26b6f33a89",
         "filename": "0a1b2c3d4e5f.ubuntu.0d26b6f33a89.img",
-        "backing": "/home/iscsi_img/0a1b2c3d4e5f.ubuntu.0d26b6f33a89.img",
+        "backing": "/data/storager_img/0a1b2c3d4e5f.ubuntu.0d26b6f33a89.img",
         "os": "ubuntu",
         "os_version": "24.04",
         "os_tag": "0d26b6f33a89",
@@ -369,7 +369,7 @@ curl -s "$BASE_URL/workers/0a1b2c3d4e5f/status" \
           "luns": [
             {
               "lun": 1,
-              "backing": "/home/iscsi_img/0a1b2c3d4e5f.ubuntu.0d26b6f33a89.img"
+              "backing": "/data/storager_img/0a1b2c3d4e5f.ubuntu.0d26b6f33a89.img"
             }
           ]
         }

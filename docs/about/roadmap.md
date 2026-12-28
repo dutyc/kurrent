@@ -28,12 +28,13 @@
 - IPv4/IPv6 双栈首跳：IPv4 使用 DHCPv4 `next-server` 与 TFTP，IPv6 使用 RA/DHCPv6、TFTPv6（UDP 69）与 DHCPv6 option 59；
 - `/boot/ipxe` 与复用预置变量的引导脚本，设备身份使用 `${netX/mac}`，不使用仅由 DHCPv4 提供的 `${mac}`；
 - 8 个发行版均已通过真实控制面完成完整冷启动验收（7 个 Secure Boot + TPM，Arch Linux 为非 Secure Boot）；
+- 不声明 IPv4 的 IPv6-only 控制面部署，以及 8 个发行版的 IPv6-only 整机冷启动验收；
 - 管理面 IPv6 接入、可选 DHCPv6/RA 地址分配，以及按存储节点 `storagerIp` 选择 IPv4/IPv6 的 NVMe-oF 数据面；
 - 单机 YAML/JSONL 状态，部署零外部依赖。
 
 仍需完成：
 
-- Arch Linux 的 IPv6 部署矩阵、不声明 IPv4 的 IPv6-only 控制面部署与真机验收（双栈部署下的 IPv6 引导已在 7 个 Secure Boot + TPM 发行版验证到登录提示符与 TPM `proven`）；
+- 真机硬件验收；
 - 存量环境的迁移路径；
 - 状态与审计入库，同时保留单机零运维的起步形态。
 
@@ -70,8 +71,8 @@
 
 - **引导架构**：x86_64 UEFI。
 - **网络**：PXE 首跳与引导脚本支持 IPv4/IPv6 双栈（IPv4 DHCPv4/TFTP，IPv6 RA/DHCPv6/TFTPv6 与 DHCPv6 option 59）；管理面与 NVMe-oF 数据面支持 IPv4/IPv6。
-- **IPv6 首跳验证**：IPv4 与 IPv6 首跳脚本、配置渲染、控制面端点，以及 IPv6-only、双栈与 Secure Boot 动态 IPv6 控制面已在本地 QEMU/OVMF 环境验证；8 个发行版均已通过真实控制面完成完整冷启动验收（7 个 Secure Boot + TPM，Arch Linux 为非 Secure Boot），双栈部署下的 IPv6 引导已在 7 个 Secure Boot + TPM 发行版验证到登录提示符与 TPM `proven`。不声明 IPv4 的 IPv6-only 控制面部署、Arch Linux 的 IPv6 部署矩阵与真机硬件尚未验证。
-- **数据面**：NVMe/TCP 为主，iSCSI 兼容后端不在主引导路径。
+- **IPv6 首跳验证**：IPv4 与 IPv6 首跳脚本、配置渲染、控制面端点，以及 IPv6-only、双栈与 Secure Boot 动态 IPv6 控制面已在本地 QEMU/OVMF 环境验证；8 个发行版均已通过真实控制面完成完整冷启动验收（7 个 Secure Boot + TPM，Arch Linux 为非 Secure Boot），双栈部署下的 IPv6 引导已在 7 个 Secure Boot + TPM 发行版验证到登录提示符与 TPM `proven`，不声明 IPv4 的 IPv6-only 控制面部署与 8 个发行版的 IPv6-only 矩阵（7 个 Secure Boot + TPM，Arch Linux 为非 Secure Boot）也已通过验收。真机硬件尚未验证。
+- **数据面**：NVMe/TCP。
 - **控制面**：单机，文件状态。
 - **高可用**：未提供。
 - **启动后编排**：不在本项目范围，可由上层系统承担。

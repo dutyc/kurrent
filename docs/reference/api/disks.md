@@ -20,7 +20,7 @@ title: "系统盘与凭据"
 4. 拼接盘 NQN（`base-nqn:worker-id.os.<os_tag>`）与 backing filename（`worker-id.os.<os_tag>.img`）
 5. 调用 Agent 创建磁盘 target（母盘克隆或空白盘）
 6. 更新 `state/kurrent.db 的 workers 表` 中该 Worker 的 `disks` 台账（追加到数组），首次建盘时 `state` 由 `registered` 转为 `ready`；**该盘同时写入 `default_disk`**（Worker 只有这一块盘，无需再调 default-disk）
-7. **建盘即签发**：盘落在 nvmet 后端节点时，若该 Worker 尚无认证密钥，控制面就地生成 DHHC-1 密钥并推送（审计 `credential.issue`，见本节）——已有密钥不轮换（按 Worker 跟盘，多盘共用一把）；非 nvmet 后端不签发（DHHC-1 是 NVMe-oF 专属，iSCSI 走 CHAP）
+7. **建盘即签发**：盘落在 nvmet 后端节点时，若该 Worker 尚无认证密钥，控制面就地生成 DHHC-1 密钥并推送（审计 `credential.issue`，见本节）——已有密钥不轮换（按 Worker 跟盘，多盘共用一把）
 
 端点位于 `/luns/` 命名空间下，为将来数据盘（`/luns/data`）预留。
 
@@ -84,10 +84,10 @@ curl -s -X POST "$BASE_URL/workers/0a1b2c3d4e5f/luns/disk" \
   "disks": [
     {
       "agent": "a1b2c3d4e5f6",
-      "nqn": "nqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0d26b6f33a89",  # NVMe-oF 数据面标识（权威，NQN 不用 IQN 定义；后缀带 os_tag）
-      "iqn": "iqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0d26b6f33a89",  # iSCSI 数据面标识（由 NQN 派生）
+      "nqn": "nqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0d26b6f33a89",  # NVMe-oF 数据面标识（权威；后缀带 os_tag）
+      "iqn": "iqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.0d26b6f33a89",  # 兼容字段（由 NQN 派生）
       "filename": "0a1b2c3d4e5f.ubuntu.0d26b6f33a89.img",
-      "backing": "/home/iscsi_img/0a1b2c3d4e5f.ubuntu.0d26b6f33a89.img",
+      "backing": "/data/storager_img/0a1b2c3d4e5f.ubuntu.0d26b6f33a89.img",
       "os": "ubuntu",
       "os_version": "24.04",
       "os_tag": "0d26b6f33a89",
@@ -120,7 +120,7 @@ curl -s -X POST "$BASE_URL/workers/0a1b2c3d4e5f/luns/disk" \
       "nqn": "nqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.5f1c2a3b4d5e",
       "iqn": "iqn.2026-07.com.kurrent:0a1b2c3d4e5f.ubuntu.5f1c2a3b4d5e",
       "filename": "0a1b2c3d4e5f.ubuntu.5f1c2a3b4d5e.img",
-      "backing": "/home/iscsi_img/0a1b2c3d4e5f.ubuntu.5f1c2a3b4d5e.img",
+      "backing": "/data/storager_img/0a1b2c3d4e5f.ubuntu.5f1c2a3b4d5e.img",
       "os": "ubuntu",
       "os_version": "",
       "os_tag": "5f1c2a3b4d5e",
@@ -257,7 +257,7 @@ curl -s -X POST "$BASE_URL/workers/luns/disk/batch" \
 | `400` | 参数格式错误；`os` 为空或含非法字符；`type=master` 却没传 `name`；`type=empty` 却没传 `size` |
 | `401` | 缺少 Token 或 Token 错误 |
 | `404` | 创建系统盘时 Worker 不存在；`disk_agent` 指定的 Agent 不存在 |
-| `409` | `worker_id` 已存在；`hostname` 已存在；MAC 已绑定；Worker 已有该 (os, os_version) 系统盘（同版本重复创建）；Agent 上 IQN 已存在；backing 文件已存在；目标 Agent 已停用（排空：`agent ... disabled: not accepting new disks`） |
+| `409` | `worker_id` 已存在；`hostname` 已存在；MAC 已绑定；Worker 已有该 (os, os_version) 系统盘（同版本重复创建）；盘标识已存在；backing 文件已存在；目标 Agent 已停用（排空：`agent ... disabled: not accepting new disks`） |
 | `500` | dnsmasq 绑定写入失败；写文件失败；其他未预期错误 |
 | `503` | Agent 不可达 |
 
@@ -365,7 +365,7 @@ curl -s -X PUT "$BASE_URL/workers/0a1b2c3d4e5f/default-disk" \
 删除指定 Worker 的单个系统盘（按盘级随机标识 `os_tag`，12 位 hex）。控制面会：
 
 1. 校验 Worker 存在且已挂载该 `os_tag` 对应的盘（不存在时返回 `404`）
-2. 调用该盘所在 Agent 删除 target（nvmet 子系统 / iSCSI target）
+2. 调用该盘所在 Agent 删除 target（nvmet 子系统）
 3. 从 `state/kurrent.db 的 workers 表` 的 `disks` 数组中移除该盘记录
 4. 联动清理：被删盘若为默认启动盘（`default_disk` 等于该盘 `os_tag`），一并清除 `default_disk` 与同名（同 os）的 `boot.menu_default`（防止 iPXE 启动到已删除的系统盘）；**若删后只剩一块盘，该盘成为默认启动盘**
 5. 删完最后一块盘时 `state` 由 `ready` 回退 `registered`（等待重新建盘）
@@ -481,11 +481,11 @@ curl -s -X PUT "$BASE_URL/workers/default-disk/batch" \
 
 NVMe-oF 连接认证密钥库（按 Worker 跟盘）：密钥按 `worker_id` 索引，绑定到该 Worker 的设备共享同一密钥（换绑即换钥）。密钥为 **DHHC-1** 格式：`DHHC-1:<两位数字类型>:<base64(密钥 + CRC32 小端 4 字节)>`，密钥体 32 字节（SHA-256）或 64 字节（SHA-512）。
 
-**签发时机：建盘即签发**——在 nvmet 后端节点上创建系统盘时（建盘流程第 7 步，单盘与批量相同），控制面为尚无密钥的 Worker 就地生成 DHHC-1 密钥并推送（审计 `credential.issue`）：子系统与它配套的认证密钥同时就位，批量建盘 N 台即 N 份密钥一次到位，无需逐台手工设置。已有密钥的 Worker 建盘**不轮换**（按 Worker 跟盘，多盘共用一把）。非 nvmet 后端（stgt / lio）不签发——DHHC-1 是 NVMe-oF 专属。因此本节的手工端点用途收窄为**显式轮换 / 吊销**（吊销即明确「不用认证」，其条目被删，不会被后续建盘复活）。
+**签发时机：建盘即签发**——在 nvmet 后端节点上创建系统盘时（建盘流程第 7 步，单盘与批量相同），控制面为尚无密钥的 Worker 就地生成 DHHC-1 密钥并推送（审计 `credential.issue`）：子系统与它配套的认证密钥同时就位，批量建盘 N 台即 N 份密钥一次到位，无需逐台手工设置。已有密钥的 Worker 建盘**不轮换**（按 Worker 跟盘，多盘共用一把）。因此本节的手工端点用途收窄为**显式轮换 / 吊销**（吊销即明确「不用认证」，其条目被删，不会被后续建盘复活）。
 
 凭据写入后控制面更新该 Worker 在各 Agent 上 `credential_source=worker:<id>` 的 system host 资源，经存储资源协调器整份下发快照（审计 `credential.push`，不记密钥本体）。快照中的 host 携带密钥与**派生的 `tls_psk`**，Agent 与 nvmet-host 完成 host 登记、grant 与内核 `.nvme` keyring 注入；吊销时 system host 以 tombstone 下发并踢断该 Worker 的 subsystem 连接。
 
-系统盘资源组合使用盘 NQN 作为 subsystem NQN（盘标识权威 = NQN，IQN 由 NQN 派生，不作子系统 NQN 使用；NVMe Base Spec §7.9 要求 `nqn.` 前缀）。**Host NQN = worker 派生** `nqn.<…>:host.<worker_id>`，base 取盘 NQN 前缀 = 节点侧 `spec.agent.nqnBase`，由 `/boot-vars` 注入固件覆盖其内置默认值（固件默认按 SMBIOS UUID 派生，不覆盖必认证失败）。
+系统盘资源组合使用盘 NQN 作为 subsystem NQN（盘标识权威 = NQN；NVMe Base Spec §7.9 要求 `nqn.` 前缀）。**Host NQN = worker 派生** `nqn.<…>:host.<worker_id>`，base 取盘 NQN 前缀 = 节点侧 `spec.agent.nqnBase`，由 `/boot-vars` 注入固件覆盖其内置默认值（固件默认按 SMBIOS UUID 派生，不覆盖必认证失败）。
 
 **推送对账**：每次推送的逐 Agent 结果记录在 `state/kurrent.db 的 credential_pushes 表`（键 = `worker_id/agent_id`；含所推密钥的审计哈希与单调 `generation`，不含明文）。控制面对账线程周期（默认 60s，`KURRENT_CP_CREDENTIAL_RECONCILE_INTERVAL` 秒，0 = 禁用）比对「期望 × 记录」：密钥哈希一致且**逐对应用已确认**才跳过，否则幂等重放——覆盖推送失败未重试、进程崩溃缝隙（台账已改未推送）与吊销未送达三类静默缺口。
 
@@ -514,7 +514,7 @@ NVMe-oF 连接认证密钥库（按 Worker 跟盘）：密钥按 `worker_id` 索
 
 静态存储边界：密钥明文按链路必要范围落盘四处——控制面 `state/kurrent.db 的 credentials 表`、Agent 容器凭据缓存（含派生的 TLS PSK，均 0600）、存储节点 configfs（内核 hosts 矩阵 `dhchap_key`）、存储节点内核全局 `.nvme` keyring（TLS PSK，运行态）。静态保护责任归部署方（磁盘/宿主持久化加密、root 访问边界）。密钥经 mTLS 组件通道传输，不进入浏览器存储与服务端日志。数据面加密（NVMe/TCP TLS 1.3，固件段与内核段共用端口 `4421`）的投影见[引导链](./boot.md)。
 
-**凭据边界（谁下发、谁自持）**：无盘引导链下发的凭据只有两类——DHHC-1 认证密钥，与由它派生的 TLS-PSK；外加**非秘密**的一次性 nonce（`GET /devices/challenge`，防重放）。设备身份私钥**不下发**：TPM 内的 AK 私钥不可导出，控制面只记录 AK 公钥（`identity.ak_public`）与 PCR 基线。未签名调试固件对控制面 HTTPS 的 TOFU 指纹是首次连接自行固定，不是下发；签名固件的引导 HTTPS 只信任构建时嵌入的 boot CA。组件自举用的 bootstrap token 与 mTLS 证书走 `/enroll`（管理面），与本节引导链凭据不共用通道。iSCSI/stgt 后端认证走 CHAP，不在本链路。
+**凭据边界（谁下发、谁自持）**：无盘引导链下发的凭据只有两类——DHHC-1 认证密钥，与由它派生的 TLS-PSK；外加**非秘密**的一次性 nonce（`GET /devices/challenge`，防重放）。设备身份私钥**不下发**：TPM 内的 AK 私钥不可导出，控制面只记录 AK 公钥（`identity.ak_public`）与 PCR 基线。未签名调试固件对控制面 HTTPS 的 TOFU 指纹是首次连接自行固定，不是下发；签名固件的引导 HTTPS 只信任构建时嵌入的 boot CA。组件自举用的 bootstrap token 与 mTLS 证书走 `/enroll`（管理面），与本节引导链凭据不共用通道。
 
 ### PUT /workers/{worker_id}/credential
 

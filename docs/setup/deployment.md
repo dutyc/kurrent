@@ -156,7 +156,7 @@ sudo kurrent host check
 存储节点加入时需要一个一次性 token：
 
 ```bash
-sudo kurrent token create --agent-id 3f2a9c1d8b7e --cp-url https://192.168.1.10
+sudo kurrent token create --agent-id 3f2a9c1d8b7e --cp-url https://192.168.1.10 --storager-ip 192.168.1.20
 ```
 
 - `--agent-id` 为 12 位小写 hex；省略时由控制面分配。

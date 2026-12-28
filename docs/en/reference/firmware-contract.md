@@ -170,7 +170,7 @@ The nonce is single-use, short-lived, and bound to the MAC. The challenge endpoi
 GET /devices/report?mac=<MAC>&ak_public=<hex>&ak_name=<hex>&ak_type=ecc_p256&ek_public_fingerprint=<64-hex>&ek_cert_fingerprint=<64-hex>&sb=1&uuid=...&manufacturer=...
 ```
 
-Query parameter values must be URL-encoded; iPXE scripts first store native settings in string variables with `set`, then encode them with `:uristring` (`:uristring` overrides the setting type).
+Query parameter values must be URL-encoded; iPXE scripts first store native settings in string variables with `set`, then encode them with `:uristring` (`:uristring` overrides the setting type). Numeric settings follow the iPXE convention and are expanded in hexadecimal; the server must accept both hexadecimal and decimal parsing. Environments without SMBIOS type 17 do not provide memory fields; under SNP boot `${netX/chip}` is `snpnet`, and only native drivers report the chip model.
 
 | Field | Meaning |
 | --- | --- |
@@ -229,8 +229,7 @@ Admission order:
 | `hostnqn` | The Worker's Host NQN | Node and disk NQN available |
 | `os` / `os-version` | OS label for the menu | Default disk carries OS information |
 | `menu-default` / `menu-timeout` | Auto-boot entry and timeout (milliseconds) | Always emitted |
-| `base-iqn` | Disk IQN prefix, used to derive `initiator-iqn` | A default disk exists |
-| `iscsi-sep` | iSCSI backend separator (not consumed by the current boot scripts) | stgt / lio backends only |
+| `base-iqn` | System disk identifier prefix (compatibility field) | A default disk exists |
 
 Without a default disk, the control plane returns `menu-default=reboot` with a short timeout, so the device reboots while waiting for a disk or default selection. It never constructs a plaintext fallback.
 
@@ -244,9 +243,7 @@ Without a default disk, the control plane returns `menu-default=reboot` with a s
 | `https-port` / `https-url` | Control-plane HTTPS entry; reused when preset; when unset `https-port` defaults to 443 and `https-url` is assembled from `controller_ip` and the port |
 | `menu-url` | Absolute URL of the menu script |
 | `storager-ip` | Default data-plane address (bare IPv4/IPv6, defaults to `controller_ip`, overridable by `/boot-vars`) |
-| `base-iqn` | Base IQN, used to derive `initiator-iqn` |
-| `iscsi-sep` | Default iSCSI separator (not consumed by the current boot scripts) |
-| `initiator-iqn` | iSCSI initiator name; includes the hostname when present, otherwise falls back to `netX/mac` |
+| `base-iqn` | Compatibility field (default retained by the platform boot scripts) |
 
 ## Data-plane URI
 
@@ -298,7 +295,7 @@ NBCT exists only in memory, never in NVRAM. The initramfs `nvmeof-connect` modul
 
 - [Build Signed Firmware](../tasks/build-firmware.md)
 - [Deliver Signed Firmware](../tasks/deploy-firmware.md)
-- [Firmware Platform Reference](./firmware-platform.md)
+- [Firmware Implementation Reference](./firmware-implementation.md)
 - [Device Identity](../concepts/boot-chain/device-identity.md)
 - [Boot Chain](../concepts/boot-chain.md)
 - [Security Model](../concepts/architecture/security.md)

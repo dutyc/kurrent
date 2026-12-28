@@ -25,7 +25,6 @@
 - **TOFU（首次连接信任）**：仅用于未签名调试产物：首次 HTTPS 握手固定服务器叶证书指纹。部署路径使用签名固件与固定的 boot CA，不使用 TOFU。
 - **NQN**：NVMe Qualified Name，NVMe-oF 子系统与主机的标识。
 - **Host NQN**：主机侧 NQN，按节点 `nqnBase` 与 Worker 派生，用于 target 侧主机授权。
-- **IQN**：iSCSI Qualified Name，iSCSI 后端使用的标识。
 - **`nqnBase`**：节点声明的 NQN 命名域，Host NQN 与盘 NQN 都从它派生。
 - **DHHC-1**：DH-HMAC-CHAP 密钥的文本格式：`DHHC-1:01:<base64(key+CRC32)>`。
 - **TLS PSK**：由 DHHC-1 密钥派生的 NVMe/TCP TLS 预共享密钥，与认证密钥同生命周期。

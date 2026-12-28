@@ -146,7 +146,7 @@ Per the [Security Checklist](#security-checklist), further restrict 4443 to the 
 ### 1.5 Issue the node token
 
 ```bash
-sudo kurrent token create --agent-id 3f2a9c1d8b7e --cp-url https://192.168.1.10
+sudo kurrent token create --agent-id 3f2a9c1d8b7e --cp-url https://192.168.1.10 --storager-ip 192.168.1.20
 ```
 
 - `--agent-id`: 12 lowercase hex; allocated by the control plane when omitted.

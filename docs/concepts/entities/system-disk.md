@@ -6,7 +6,6 @@
 
 ```text
 NQN  = <nqnBase>:<worker_id>.<os>.<os_tag>
-IQN  = 由 NQN 派生（iSCSI 兼容后端使用）
 os_tag = 12 位随机 hex（盘级标识）
 file = <worker_id>.<os>.<os_tag>.img
 ```

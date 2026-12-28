@@ -27,4 +27,4 @@ initramfs 里的 `nvmeof-connect` 读取 **NBFT**（网络与子系统发现）�
 - 返回[引导链](../boot-chain.md)
 - 连接如何建立：[数据面](./data-plane.md)
 - 盘与凭据的归属：[存储与数据面](../storage.md)
-- NBCT 与 NBFT 的配置：[固件平台参考](../../reference/firmware-platform.md)
+- NBCT 与 NBFT 的定义：[固件契约](../../reference/firmware-contract.md#nbct-与-nbft)

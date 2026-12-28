@@ -27,4 +27,4 @@ No machine identity is written into the disk: identity, credentials and connecti
 - Back to the [Boot Chain](../boot-chain.md)
 - How the connection is established: [Data Plane](./data-plane.md)
 - Disk and credential ownership: [Storage and Data Plane](../storage.md)
-- NBCT and NBFT configuration: [Firmware Platform Reference](../../reference/firmware-platform.md)
+- Definition of NBCT and NBFT: [Firmware Contract](../../reference/firmware-contract.md#nbct-and-nbft)

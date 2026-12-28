@@ -46,7 +46,7 @@ The unsigned `./build/build.sh` output is only for local debugging and research;
 4. Build the UEFI targets and copy them into `dist/`.
 5. Produce `dist/SHA256SUMS` and, for the signed build, `manifest.json`.
 
-For the patch baseline, per-patch responsibilities and the upgrade process see the firmware repository's `patches/README` and the [Firmware Platform Reference](../reference/firmware-platform.md#patch-set).
+For the patch baseline, per-patch responsibilities and the upgrade process see the firmware repository's `patches/README` and the [Firmware Implementation Reference](../reference/firmware-implementation.md#patch-set).
 
 ## Artifacts
 
@@ -82,11 +82,11 @@ tools/verify-sb.sh <artifact.crt> dist/secureboot <boot-ca.crt>
 
 The manifest's `artifacts.snponly` / `artifacts.ipxe` hashes and sizes are authoritative; when no-shell artifacts are built, `noshell_artifacts` entries are validated the same way. The manifest also records `controller_source`, `controller`, `controller_url_host`, `boot_https_port`, `signer` and `boot_ca_sha256`. The control plane's `/boot-assets` checks both required artifacts, optional no-shell artifacts, port, boot CA and controller fields; USB export uses the main repository's `tools/secureboot/export-usb.sh <usb-root> <artifact-signing.crt> <secureboot-dir> <boot-ca.crt>`, copying only public artifacts listed in the manifest.
 
-IPv4 and IPv6 first-hop scripts, config rendering, the `/boot/ipxe` endpoint, and IPv6-only, dual-stack and Secure Boot dynamic IPv6 controller boots have been validated in local QEMU/OVMF; all eight distributions have completed full cold-boot acceptance against the real control plane (seven with Secure Boot + TPM and Arch Linux without Secure Boot), and IPv6 boot on the dual-stack deployment has been validated to a login prompt with TPM `proven` on the seven Secure Boot + TPM distributions. IPv6-only control-plane deployment without an IPv4 declaration, the Arch Linux IPv6 matrix and real hardware remain unverified.
+IPv4 and IPv6 first-hop scripts, config rendering, the `/boot/ipxe` endpoint, and IPv6-only, dual-stack and Secure Boot dynamic IPv6 controller boots have been validated in local QEMU/OVMF; all eight distributions have completed full cold-boot acceptance against the real control plane (seven with Secure Boot + TPM and Arch Linux without Secure Boot), IPv6 boot on the dual-stack deployment has been validated to a login prompt with TPM `proven` on the seven Secure Boot + TPM distributions, and IPv6-only control-plane deployment without an IPv4 declaration and the eight-distribution IPv6-only matrix (seven with Secure Boot + TPM and Arch Linux without Secure Boot) have also been validated. Real hardware remains unverified.
 
 ## Next steps
 
 - Deliver to the control plane: [Deliver Signed Firmware](./deploy-firmware.md)
 - Write platform keys on the first boot: [Provision Target Trust Stores](./enroll-platform-keys.md)
 - Trust anchors: [Boot Trust](../concepts/boot-chain/trust.md)
-- Patch set and NIC matrix: [Firmware Platform Reference](../reference/firmware-platform.md)
+- Patch set and NIC matrix: [Firmware Implementation Reference](../reference/firmware-implementation.md)

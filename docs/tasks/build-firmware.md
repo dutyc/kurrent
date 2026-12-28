@@ -46,7 +46,7 @@ SB_KEK_KEY=/path/to/kek.key SB_KEK_CERT=/path/to/kek.crt \
 4. 构建 UEFI 目标，复制到 `dist/`。
 5. 生成 `dist/SHA256SUMS` 与签名产物的 `manifest.json`。
 
-补丁基线、逐条职责与升级流程见固件仓库 `patches/README` 与[固件平台参考](../reference/firmware-platform.md#补丁集)。
+补丁基线、逐条职责与升级流程见固件仓库 `patches/README` 与[固件实现参考](../reference/firmware-implementation.md#补丁集)。
 
 ## 产物
 
@@ -82,11 +82,11 @@ tools/verify-sb.sh <artifact.crt> dist/secureboot <boot-ca.crt>
 
 签名产物以 `manifest.json` 的 `artifacts.snponly` / `artifacts.ipxe` 哈希与大小为准；启用无 shell 产物时 `noshell_artifacts` 同样逐项校验。`manifest.json` 还记录 `controller_source`、`controller`、`controller_url_host`、`boot_https_port`、`signer` 与 `boot_ca_sha256`。控制面 `/boot-assets` 会核对两份必需产物、可选无 shell 产物、端口、boot CA 与控制器字段；USB 导出使用主仓库 `tools/secureboot/export-usb.sh <usb-root> <artifact-signing.crt> <secureboot-dir> <boot-ca.crt>`，只复制 manifest 中列出的公开产物。
 
-IPv4 与 IPv6 首跳脚本、配置渲染、`/boot/ipxe` 端点，以及 IPv6-only、双栈与 Secure Boot 动态 IPv6 控制面已在本地 QEMU/OVMF 环境验证；8 个发行版均已通过真实控制面完成完整冷启动验收（7 个 Secure Boot + TPM，Arch Linux 为非 Secure Boot），双栈部署下的 IPv6 引导已在 7 个 Secure Boot + TPM 发行版验证到登录提示符与 TPM `proven`。不声明 IPv4 的 IPv6-only 控制面部署、Arch Linux 的 IPv6 部署矩阵与真机硬件尚未验证。
+IPv4 与 IPv6 首跳脚本、配置渲染、`/boot/ipxe` 端点，以及 IPv6-only、双栈与 Secure Boot 动态 IPv6 控制面已在本地 QEMU/OVMF 环境验证；8 个发行版均已通过真实控制面完成完整冷启动验收（7 个 Secure Boot + TPM，Arch Linux 为非 Secure Boot），双栈部署下的 IPv6 引导已在 7 个 Secure Boot + TPM 发行版验证到登录提示符与 TPM `proven`，不声明 IPv4 的 IPv6-only 控制面部署与 8 个发行版的 IPv6-only 矩阵（7 个 Secure Boot + TPM，Arch Linux 为非 Secure Boot）也已通过验收。真机硬件尚未验证。
 
 ## 接下来
 
 - 交付到控制面：[交付签名固件](./deploy-firmware.md)
 - 首次启动写入平台密钥：[预置目标机信任库](./enroll-platform-keys.md)
 - 信任锚：[引导信任](../concepts/boot-chain/trust.md)
-- 补丁集与网卡矩阵：[固件平台参考](../reference/firmware-platform.md)
+- 补丁集与网卡矩阵：[固件实现参考](../reference/firmware-implementation.md)
