@@ -6,6 +6,7 @@ import {
   getComponentCerts,
   getWorkerBootDiagnostic,
   generateWorkerCredential,
+  getWorkerConnectionStatus,
   getWorkerDiskStatus,
   batchDeleteWorkerDisks,
   batchSetWorkerDefaultBoot,
@@ -349,6 +350,47 @@ test('getBootChecks：发送 If-None-Match 并处理 304', async () => {
     assert.equal(second.data, null)
     assert.equal(second.etag, '"boot-1"')
     assert.equal(calls[1].options.headers['If-None-Match'], '"boot-1"')
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
+
+test('getWorkerConnectionStatus：发送 If-None-Match 并处理 304', async () => {
+  const calls = []
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url, options })
+    if (calls.length === 1) {
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: (name) => (name.toLowerCase() === 'etag' ? '"conn-1"' : null) },
+        json: async () => ({
+          revision: 'conn-1',
+          summary: { total: 1, online: 1, offline: 0, unknown: 0, unconfigured: 0 },
+          workers: [{ worker_id: 'a1b2c3d4e5f6', state: 'online' }],
+        }),
+      }
+    }
+    return {
+      ok: false,
+      status: 304,
+      headers: { get: (name) => (name.toLowerCase() === 'etag' ? '"conn-1"' : null) },
+    }
+  }
+  try {
+    const first = await getWorkerConnectionStatus()
+    assert.equal(first.notModified, false)
+    assert.equal(first.etag, '"conn-1"')
+    assert.equal(first.data.summary.online, 1)
+    assert.equal(calls[0].url, '/api/cp/workers/connection-status')
+    assert.equal(calls[0].options.cache, 'no-store')
+
+    const second = await getWorkerConnectionStatus({ etag: first.etag })
+    assert.equal(second.notModified, true)
+    assert.equal(second.data, null)
+    assert.equal(second.etag, '"conn-1"')
+    assert.equal(calls[1].options.headers['If-None-Match'], '"conn-1"')
   } finally {
     globalThis.fetch = originalFetch
   }

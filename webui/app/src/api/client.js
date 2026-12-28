@@ -492,6 +492,16 @@ export function getWorkers() {
   return request('/workers');
 }
 
+export function getWorkerConnectionStatus({ etag } = {}) {
+  // Worker 在线连接批量状态（GET /workers/connection-status）：状态与总体统计由控制面裁决；
+  // 带 If-None-Match，内容未变化时返回 { notModified: true, data: null, etag }。
+  return request('/workers/connection-status', {
+    ...(etag ? { headers: { 'If-None-Match': etag } } : {}),
+    conditional: true,
+    cache: 'no-store',
+  });
+}
+
 export function getWorker(workerId) {
   return request(`/workers/${workerId}`);
 }

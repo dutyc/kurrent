@@ -278,6 +278,93 @@ curl -s "$BASE_URL/workers" \
 
 ---
 
+## GET /workers/connection-status
+
+### 说明
+
+批量返回全部 Worker 的在线连接状态与总体统计。控制面按存储节点 NVMe-oF 子系统的实时活跃 controller 汇聚每个 Worker 的状态，并统一给出 `summary`；WebUI 与自动化直接消费 `state` 与 `summary`，不在客户端重复判定。统计范围为 NVMe-oF 系统盘。
+
+响应支持条件查询：`ETag` 由 `summary` 与 `workers` 的内容计算，`observed_at` 不参与；请求携带 `If-None-Match` 且内容未变化时返回 `304`（空响应体），并保留 `ETag` 与 `Cache-Control: private, no-cache`。
+
+### 状态语义
+
+| `state` | 含义 |
+|---|---|
+| `online` | 至少一块 NVMe-oF 系统盘的子系统存在活跃 controller（设备已连接） |
+| `offline` | 所属存储节点均可查询，且活跃 controller 为 0 |
+| `unknown` | 活跃 controller 为 0，且至少一个所属存储节点不可达或查询失败；不能视为离线 |
+| `unconfigured` | 没有 NVMe-oF 系统盘（无系统盘） |
+
+### curl
+
+```bash
+curl -s "$BASE_URL/workers/connection-status" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+### 成功返回示例
+
+```json
+{
+  "observed_at": "2026-12-27T08:00:00+00:00",
+  "revision": "9f2c4d1e7a8b3c5d6e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d",
+  "summary": {
+    "total": 4,
+    "online": 1,
+    "offline": 1,
+    "unknown": 1,
+    "unconfigured": 1
+  },
+  "workers": [
+    {
+      "worker_id": "0a1b2c3d4e5f",
+      "state": "online",
+      "online_disks": 1,
+      "total_disks": 1,
+      "active_connections": 2,
+      "errors": []
+    },
+    {
+      "worker_id": "1a2b3c4d5e6f",
+      "state": "offline",
+      "online_disks": 0,
+      "total_disks": 1,
+      "active_connections": 0,
+      "errors": []
+    },
+    {
+      "worker_id": "2a3b4c5d6e7f",
+      "state": "unknown",
+      "online_disks": 0,
+      "total_disks": 1,
+      "active_connections": 0,
+      "errors": [{"agent": "a1b2c3d4e5f6", "error": "agent unreachable: a1b2c3d4e5f6"}]
+    },
+    {
+      "worker_id": "3a4b5c6d7e8f",
+      "state": "unconfigured",
+      "online_disks": 0,
+      "total_disks": 0,
+      "active_connections": 0,
+      "errors": []
+    }
+  ]
+}
+```
+
+### 字段说明
+
+- `summary`：全量 Worker 的分类计数，不受搜索或筛选影响；`total` 为 Worker 总数。
+- `workers[]`：按 `worker_id` 排序。`online_disks` / `total_disks` 为纳入统计的 NVMe-oF 系统盘数量，`active_connections` 为所有相关子系统的活跃 controller 总数。
+- `errors[]`：`{agent, error}`，列出查询失败的存储节点及原因；`unknown` 时用于定位不可达节点。
+- `revision`：`summary` 与 `workers` 内容的 SHA-256 十六进制摘要，与 `ETag` 对应。
+
+### 条件查询
+
+首次请求返回 `200` 与 `ETag`；后续携带 `If-None-Match: "<revision>"`，内容未变化时返回 `304`。
+
+---
+
 ## GET /workers/{worker_id}
 
 ### 说明

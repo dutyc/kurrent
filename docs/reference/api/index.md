@@ -147,6 +147,7 @@ title: "API 参考"
 | `PUT` | `/workers/{worker_id}/default-disk` | 设置 Worker 默认启动配置（默认盘 os_tag / 菜单项 / 超时，见[系统盘与凭据](./disks.md)） |
 | `PUT` | `/workers/{worker_id}/mac` | 修改 Worker 的 MAC 绑定（设备台账权威，dnsmasq 投影缺失补写；审计旧/新 MAC，见[Worker](./workers.md)） |
 | `GET` | `/workers` | 列出 Worker（见[Worker](./workers.md)） |
+| `GET` | `/workers/connection-status` | 批量查询 Worker 在线连接状态与总体统计（ETag / 304，见[Worker](./workers.md)） |
 | `GET` | `/workers/{worker_id}` | 查询单个 Worker（见[Worker](./workers.md)） |
 | `GET` | `/workers/{worker_id}/status` | 查询 Worker 台账与实时状态（见[Worker](./workers.md)） |
 | `GET` | `/workers/{worker_id}/boot-diagnostic` | Worker 引导变量脱敏诊断投影（见[Worker](./workers.md)） |

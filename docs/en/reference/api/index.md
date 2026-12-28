@@ -143,6 +143,7 @@ It does not configure storage backends directly or host boot static files: `menu
 | `PUT` | `/workers/{worker_id}/default-disk` | Set the Worker’s default boot configuration (default disk os_tag / menu item / timeout, see [System Disks and Credentials](./disks.md)) |
 | `PUT` | `/workers/{worker_id}/mac` | Rebind the Worker’s MAC (device ledger is authoritative; missing dnsmasq projection is rewritten; old/new MAC audited, see [Workers](./workers.md)) |
 | `GET` | `/workers` | List Workers (see [Workers](./workers.md)) |
+| `GET` | `/workers/connection-status` | Batch query Worker online connection states and aggregate counts (ETag / 304, see [Workers](./workers.md)) |
 | `GET` | `/workers/{worker_id}` | Query a single Worker (see [Workers](./workers.md)) |
 | `GET` | `/workers/{worker_id}/status` | Query Worker inventory and real-time status (see [Workers](./workers.md)) |
 | `GET` | `/workers/{worker_id}/boot-diagnostic` | Redacted boot-variable diagnostic projection for a Worker (see [Workers](./workers.md)) |

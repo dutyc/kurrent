@@ -24,12 +24,13 @@ import './Workers.css'
 import { readinessLabel } from '../statusLabels'
 import { planWorkerCreate, retryFormFromFailures } from '../api/workerCreate'
 import { reasonLabel } from '../api/errorCodes'
+import { useWorkerConnections } from '../useWorkerConnections'
 
 const splitLines = (text) =>
   text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
 
 export default function Workers() {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
 
   const [workers, setWorkers] = useState([])
   const [loading, setLoading] = useState(true)
@@ -103,14 +104,26 @@ export default function Workers() {
     fetchWorkers()
   }, [fetchWorkers])
 
+  const {
+    result: workerConnections,
+    requestError: connectionsError,
+    checkedAt: connectionsCheckedAt,
+    refreshing: connectionsRefreshing,
+    refresh: refreshConnections,
+  } = useWorkerConnections()
+
+  const reloadAll = useCallback(async () => {
+    await Promise.all([fetchWorkers(), refreshConnections()])
+  }, [fetchWorkers, refreshConnections])
+
   const reloadWorkers = useCallback(async () => {
     setRefreshing(true)
     try {
-      await fetchWorkers()
+      await reloadAll()
     } finally {
       setRefreshing(false)
     }
-  }, [fetchWorkers])
+  }, [reloadAll])
 
   // 节点列表与母盘清单独立取数：/masters 是跨节点聚合端点，任一节点不可达即整批失败，
   // 若与节点列表耦合成 Promise.all，会让「建空白盘」（不需要母盘）也拿不到节点
@@ -328,7 +341,7 @@ export default function Workers() {
       setPlanOpen(false)
       setPlan(null)
       setPlanExcluded([])
-      await fetchWorkers()
+      await reloadAll()
     } catch (e) {
       setDiskError(e.message)
     } finally {
@@ -346,7 +359,7 @@ export default function Workers() {
       setDeleteResult(res)
       setSelected([])
       setAnchor(null)
-      await fetchWorkers()
+      await reloadAll()
     } catch (e) {
       setDeleteError(e.message)
     } finally {
@@ -367,7 +380,7 @@ export default function Workers() {
       setDiskOpResult(res)
       setSelected([])
       setAnchor(null)
-      await fetchWorkers()
+      await reloadAll()
     } catch (e) {
       setDiskOpError(e.message)
     }
@@ -390,7 +403,7 @@ export default function Workers() {
       setDefOpen(false)
       setSelected([])
       setAnchor(null)
-      await fetchWorkers()
+      await reloadAll()
     } catch (err) {
       setDefError(err.message)
     } finally {
@@ -432,7 +445,7 @@ export default function Workers() {
       setCreateResult(res)
       setCreateOpen(false)
       setCreateForm(retryFormFromFailures(res, { count, hostname: createForm.hostname }))
-      await fetchWorkers()
+      await reloadAll()
     } catch (err) {
       setCreateError(err.message)
     } finally {
@@ -575,6 +588,67 @@ export default function Workers() {
   }
 
   // 结果 → 通知：成功/跳过自动消失，带失败则常驻（逐条列失败与跳过，不再复述成功项）
+  const connectionsReady = Boolean(workerConnections && !connectionsError)
+  const connectionSummary = connectionsReady ? workerConnections.summary || {} : {}
+  const connectionMap = {}
+  if (connectionsReady) {
+    for (const item of workerConnections.workers || []) {
+      if (item?.worker_id) connectionMap[item.worker_id] = item
+    }
+  }
+  const connNumber = (value) => (typeof value === 'number' ? value : '—')
+  const connectionDashTitle = connectionsError
+    ? `${t('workers.connectionUnavailable')}: ${connectionsError}`
+    : t('common.loading')
+  const summaryTitle = connectionsError
+    ? connectionDashTitle
+    : connectionsCheckedAt
+      ? t('workers.connectionUpdatedAt', { time: connectionsCheckedAt.toLocaleTimeString(locale) })
+      : undefined
+
+  const connectionCell = (w) => {
+    if (!connectionsReady) {
+      return <span className="conn-cell conn-na" title={connectionDashTitle}>—</span>
+    }
+    const view = connectionMap[w.worker_id]
+    if (!view || view.state === 'unconfigured') {
+      const title = view ? t('workers.connectionUnconfiguredHint') : connectionDashTitle
+      return <span className="conn-cell conn-na" title={title}>—</span>
+    }
+    const detail = t('workers.connectionDetail', {
+      online: connNumber(view.online_disks),
+      total: connNumber(view.total_disks),
+      connections: connNumber(view.active_connections),
+    })
+    const errors = (view.errors || [])
+      .map((e) => [e.agent, e.error].filter(Boolean).join(': '))
+      .filter(Boolean)
+      .join('; ')
+    const baseTitle = errors ? `${detail} · ${errors}` : detail
+    if (view.state === 'online') {
+      return (
+        <span className="conn-cell" title={baseTitle}>
+          <Badge variant="online">{t('workers.connectionOnline')}</Badge>
+        </span>
+      )
+    }
+    if (view.state === 'offline') {
+      return (
+        <span className="conn-cell" title={baseTitle}>
+          <Badge variant="default">{t('workers.connectionOffline')}</Badge>
+        </span>
+      )
+    }
+    if (view.state === 'unknown') {
+      return (
+        <span className="conn-cell" title={`${t('workers.connectionUnknownHint')} · ${baseTitle}`}>
+          <Badge variant="warn">{t('workers.connectionUnknown')}</Badge>
+        </span>
+      )
+    }
+    return <span className="conn-cell conn-na" title={baseTitle}>—</span>
+  }
+
   const resultToast = (result) => {
     if (!result) return null
     const ok = result.succeeded || []
@@ -620,9 +694,36 @@ export default function Workers() {
             </button>
           )}
         </div>
-        <span className="workers-count">{t('workers.countAll', { count: filtered.length })}</span>
-        <Button variant="ghost" onClick={reloadWorkers} disabled={refreshing}>
-          {refreshing ? t('common.refreshing') : t('common.refresh')}
+        <span
+          className="workers-summary"
+          aria-live="polite"
+          aria-label={t('workers.connectionSummaryAria')}
+          title={summaryTitle}
+        >
+          <span className="sum-total">
+            {t('workers.connectionSummaryTotal', { total: connNumber(connectionSummary.total) })}
+          </span>
+          <span className="sum-sep" aria-hidden="true">·</span>
+          <span className="sum-online">
+            <span className="green-dot" aria-hidden="true" />
+            {t('workers.connectionSummaryOnline', {
+              online: connNumber(connectionSummary.online),
+              total: connNumber(connectionSummary.total),
+            })}
+          </span>
+          <span className="sum-sep" aria-hidden="true">·</span>
+          <span>{t('workers.connectionSummaryOffline', { offline: connNumber(connectionSummary.offline) })}</span>
+          <span className="sum-sep" aria-hidden="true">·</span>
+          <span>{t('workers.connectionSummaryUnknown', { unknown: connNumber(connectionSummary.unknown) })}</span>
+          <span className="sum-sep" aria-hidden="true">·</span>
+          <span>
+            {t('workers.connectionSummaryUnconfigured', {
+              unconfigured: connNumber(connectionSummary.unconfigured),
+            })}
+          </span>
+        </span>
+        <Button variant="ghost" onClick={reloadWorkers} disabled={refreshing || connectionsRefreshing}>
+          {refreshing || connectionsRefreshing ? t('common.refreshing') : t('common.refresh')}
         </Button>
       </div>
 
@@ -869,6 +970,7 @@ export default function Workers() {
             <span>{t('workers.bound')}</span>
             <span>{t('workers.diskCol')}</span>
             <span>{t('workers.state')}</span>
+            <span>{t('workers.connection')}</span>
           </div>
           {filtered.map((w) => {
             const checked = selected.includes(w.worker_id)
@@ -894,6 +996,7 @@ export default function Workers() {
                     {readinessLabel(t, w.readiness)}
                   </Badge>
                 </span>
+                {connectionCell(w)}
               </>
             )
             // 有选中时整行 = 勾选（选到一半误点行跳详情会丢上下文）；无选中时整行进详情
