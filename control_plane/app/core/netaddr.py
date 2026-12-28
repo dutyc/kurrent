@@ -276,6 +276,8 @@ def parse_http_url(value: str, *, field: str = "url") -> ParsedHTTPURL:
                 f"{field} must bracket IPv6 literal hosts (e.g. https://[fd00::1]): {raw}")
         if ":" in netloc:
             host_text, port_text = netloc.split(":", 1)
+            if not port_text:
+                raise ValueError(f"{field} has an invalid port: ''")
         else:
             host_text, port_text = netloc, ""
         if not host_text:

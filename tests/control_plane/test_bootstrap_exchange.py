@@ -251,3 +251,12 @@ def test_admin_conf_default_server_refreshes_on_family_change(tmp_path, monkeypa
     monkeypatch.setattr(cp_config.CONFIG.spec, "networking", networking({"ipv4"}))
     pki.ensure_admin_credentials(pki_dir, ca_cert, ca_key, conf)
     assert "server: https://[fd00:80::99]/api/cp" in conf.read_text(encoding="utf-8")
+
+    # 未进入 SAN 的外部全局 IPv6 入口也不应被默认值刷新覆盖
+    monkeypatch.setattr(cp_config.CONFIG.spec, "server_cert", ServerCertSpec(san=""))
+    monkeypatch.setattr(cp_config.CONFIG.spec, "networking", networking({"ipv6"}))
+    conf.write_text(conf.read_text(encoding="utf-8").replace(
+        "https://[fd00:80::99]/api/cp", "https://[2606:4700::1111]/api/cp"), encoding="utf-8")
+    monkeypatch.setattr(cp_config.CONFIG.spec, "networking", networking({"ipv4"}))
+    pki.ensure_admin_credentials(pki_dir, ca_cert, ca_key, conf)
+    assert "server: https://[2606:4700::1111]/api/cp" in conf.read_text(encoding="utf-8")

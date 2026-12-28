@@ -203,6 +203,7 @@ def test_config_url_validation_requires_bracketed_ipv6(nvmet):
     for bad in ("https://fd00:80::2", "https://[fe80::1%eth0]",
                 "https://[::ffff:192.168.1.10]", "https://user:pass@host",
                 "https://host:notaport", "https://[fd00:80::2]:",
+                "https://host:", "https://host:/x", "https://192.168.1.10:",
                 "https://host?x=1", "https://host#frag", "https://bad_host!",
                 "https://0.0.0.0", "https://224.0.0.1"):
         with pytest.raises(ValidationError):

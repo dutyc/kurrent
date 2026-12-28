@@ -45,15 +45,16 @@ func TestHostCheckConfigFileLegacyUsesRepoConfigAndOverride(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("KURRENT_CONFIG_FILE", "")
 	t.Setenv("KURRENT_STATE_DIR", "")
-	q := deploy.DeployQuery{RepoRoot: root, StateDir: deploy.DefaultStateRoot}
-	got := hostCheckConfigFile(q, nil, nil, root, "")
+	userState := filepath.Join(root, ".local", "state", "kurrent")
+	q := deploy.DeployQuery{RepoRoot: root, StateDir: userState}
+	got := hostCheckConfigFile(q, nil, nil, userState, root, "")
 	want := filepath.Join(root, "control_plane", "kurrent.yaml")
 	if got != want {
 		t.Fatalf("legacy config = %q, want %q", got, want)
 	}
 	override := filepath.Join(t.TempDir(), "custom.yaml")
 	t.Setenv("KURRENT_CONFIG_FILE", override)
-	got = hostCheckConfigFile(q, nil, nil, root, "")
+	got = hostCheckConfigFile(q, nil, nil, userState, root, "")
 	if got != override {
 		t.Fatalf("legacy config override = %q, want %q", got, override)
 	}
@@ -61,18 +62,45 @@ func TestHostCheckConfigFileLegacyUsesRepoConfigAndOverride(t *testing.T) {
 		name     string
 		qerr     error
 		stateErr error
+		state    string
 	}{
-		{name: "deployment query error", qerr: errors.New("broken deployment record")},
+		{name: "deployment query error", qerr: errors.New("broken deployment record"), state: userState},
 		{name: "state root error", stateErr: errors.New("state root unavailable")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("KURRENT_CONFIG_FILE", "")
-			if got := hostCheckConfigFile(q, tc.qerr, tc.stateErr, root, ""); got != want {
+			if got := hostCheckConfigFile(q, tc.qerr, tc.stateErr, tc.state, root, ""); got != want {
 				t.Fatalf("fallback config = %q, want %q", got, want)
 			}
 			t.Setenv("KURRENT_CONFIG_FILE", override)
-			if got := hostCheckConfigFile(q, tc.qerr, tc.stateErr, root, ""); got != override {
+			if got := hostCheckConfigFile(q, tc.qerr, tc.stateErr, tc.state, root, ""); got != override {
 				t.Fatalf("override config = %q, want %q", got, override)
+			}
+		})
+	}
+}
+
+func TestHostCheckConfigFileSystemFallbackUsesEtcKurrent(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("KURRENT_CONFIG_FILE", "")
+	t.Setenv("KURRENT_STATE_DIR", "")
+	q := deploy.DeployQuery{RepoRoot: root, StateDir: deploy.DefaultStateRoot}
+	want := filepath.Join(deploy.SystemConfigDir, "kurrent.yaml")
+	// 无记录、记录损坏或状态根不可解析：只要状态根落在系统默认位置，就读取系统声明。
+	cases := []struct {
+		name     string
+		qerr     error
+		stateErr error
+		state    string
+	}{
+		{name: "no deployment record", state: deploy.DefaultStateRoot},
+		{name: "deployment query error", qerr: errors.New("broken deployment record"), state: deploy.DefaultStateRoot},
+		{name: "explicit system state root", state: deploy.DefaultStateRoot},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := hostCheckConfigFile(q, tc.qerr, tc.stateErr, tc.state, root, ""); got != want {
+				t.Fatalf("system fallback config = %q, want %q", got, want)
 			}
 		})
 	}
@@ -87,14 +115,14 @@ func TestHostCheckConfigFileDeploymentUsesQueryConfig(t *testing.T) {
 		StateDir: deploy.DefaultStateRoot,
 		Record:   &deploy.DeploymentRecord{StateDir: deploy.DefaultStateRoot},
 	}
-	got := hostCheckConfigFile(q, nil, nil, root, "")
+	got := hostCheckConfigFile(q, nil, nil, deploy.DefaultStateRoot, root, "")
 	want := filepath.Join(deploy.SystemConfigDir, "kurrent.yaml")
 	if got != want {
 		t.Fatalf("system deployment config = %q, want %q", got, want)
 	}
 	override := filepath.Join(t.TempDir(), "custom.yaml")
 	t.Setenv("KURRENT_CONFIG_FILE", override)
-	got = hostCheckConfigFile(q, nil, nil, root, "")
+	got = hostCheckConfigFile(q, nil, nil, deploy.DefaultStateRoot, root, "")
 	if got != override {
 		t.Fatalf("system deployment config override = %q, want %q", got, override)
 	}

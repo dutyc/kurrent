@@ -7,6 +7,7 @@
 """
 
 import datetime
+import ipaddress
 from pathlib import Path
 
 from cryptography import x509
@@ -15,7 +16,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 
 
-def gen_pki_dir(target: Path) -> Path:
+def gen_pki_dir(target: Path, serving_sans=("127.0.0.1",)) -> Path:
     """在 target 下生成 ca.crt / ca-control.crt / ca-nodes.crt + client.crt/key。"""
     target.mkdir(parents=True, exist_ok=True)
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -44,11 +45,19 @@ def gen_pki_dir(target: Path) -> Path:
         format=serialization.PrivateFormat.TraditionalOpenSSL,
         encryption_algorithm=serialization.NoEncryption()))
     serving_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    serving = (x509.CertificateBuilder().subject_name(cli_name).issuer_name(name)
+    builder = (x509.CertificateBuilder().subject_name(cli_name).issuer_name(name)
                .public_key(serving_key.public_key()).serial_number(x509.random_serial_number())
                .not_valid_before(now - datetime.timedelta(days=1))
-               .not_valid_after(now + datetime.timedelta(days=365))
-               .sign(key, hashes.SHA256()))
+               .not_valid_after(now + datetime.timedelta(days=365)))
+    if serving_sans:
+        names = []
+        for value in serving_sans:
+            try:
+                names.append(x509.IPAddress(ipaddress.ip_address(value)))
+            except ValueError:
+                names.append(x509.DNSName(value))
+        builder = builder.add_extension(x509.SubjectAlternativeName(names), critical=False)
+    serving = builder.sign(key, hashes.SHA256())
     (target / "serving.crt").write_bytes(serving.public_bytes(serialization.Encoding.PEM))
     (target / "serving.key").write_bytes(serving_key.private_bytes(
         encoding=serialization.Encoding.PEM,

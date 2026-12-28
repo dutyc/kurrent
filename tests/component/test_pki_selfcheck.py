@@ -5,6 +5,7 @@
 """
 
 import datetime as dt
+import ipaddress
 import importlib.util
 import ssl
 import threading
@@ -61,7 +62,7 @@ def _ca(cn: str = "kurrent-ca-nodes"):
 
 
 def _leaf(ca_key, ca_cert, cn: str, serial: int, *, expired: bool = False,
-          not_yet_valid: bool = False):
+          not_yet_valid: bool = False, sans=()):
     key = _key()
     now = dt.datetime.now(dt.timezone.utc)
     if expired:
@@ -70,17 +71,25 @@ def _leaf(ca_key, ca_cert, cn: str, serial: int, *, expired: bool = False,
         before, after = now + dt.timedelta(days=1), now + dt.timedelta(days=365)
     else:
         before, after = now - dt.timedelta(days=1), now + dt.timedelta(days=365)
-    cert = (x509.CertificateBuilder()
-            .subject_name(_name(cn)).issuer_name(ca_cert.subject)
-            .public_key(key.public_key()).serial_number(serial)
-            .not_valid_before(before).not_valid_after(after)
-            .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
-            .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()),
-                           critical=False)
-            .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(
-                ca_key.public_key()), critical=False)
-            .sign(ca_key, hashes.SHA256()))
-    return key, cert
+    builder = (x509.CertificateBuilder()
+               .subject_name(_name(cn)).issuer_name(ca_cert.subject)
+               .public_key(key.public_key()).serial_number(serial)
+               .not_valid_before(before).not_valid_after(after)
+               .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+               .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()),
+                              critical=False)
+               .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(
+                   ca_key.public_key()), critical=False))
+    if sans:
+        names = []
+        for value in sans:
+            try:
+                names.append(x509.IPAddress(ipaddress.ip_address(value)))
+            except ValueError:
+                names.append(x509.DNSName(value))
+        builder = builder.add_extension(
+            x509.SubjectAlternativeName(names), critical=False)
+    return key, builder.sign(ca_key, hashes.SHA256())
 
 
 def _crl(ca_key, issuer, revoked=(), *, next_update_days: int = 30):
@@ -109,14 +118,15 @@ def _pem(cert) -> bytes:
 
 
 def _make_pki(tmp_path: Path, *, revoked=(), expired_client=False,
-              not_yet_valid_client=False, crl_override=None) -> dict:
+              not_yet_valid_client=False, crl_override=None, serving_sans=()) -> dict:
     pki = tmp_path / "pki"
     pki.mkdir(parents=True)
     ca_key, ca_cert = _ca()
     client_key, client_cert = _leaf(ca_key, ca_cert, "agent-23456789abcd", CLIENT_SERIAL,
                                     expired=expired_client,
                                     not_yet_valid=not_yet_valid_client)
-    serving_key, serving_cert = _leaf(ca_key, ca_cert, "agent-23456789abcd", SERVING_SERIAL)
+    serving_key, serving_cert = _leaf(ca_key, ca_cert, "agent-23456789abcd", SERVING_SERIAL,
+                                      sans=serving_sans)
     (pki / "ca-nodes.crt").write_bytes(_pem(ca_cert))
     (pki / "ca-control.crt").write_bytes(_pem(ca_cert))
     (pki / "client.crt").write_bytes(_pem(client_cert))
@@ -313,6 +323,50 @@ def test_self_revoked_over_real_https(tmp_path, monkeypatch):
         httpd.shutdown()
         httpd.server_close()
         thread.join(timeout=5)
+
+
+def _san_client(mod, pki_dir, advertise_url=None):
+    if mod is AGENT:
+        return mod.PkiClient("23456789abcd", "agent", pki_dir, "https://cp", None, "tok.123",
+                             advertise_url=advertise_url)
+    return mod.PkiClient("23456789abcd", "nvmet-host", pki_dir, "https://cp", None, "tok.123")
+
+
+def test_serving_san_matches_current_identity(tmp_path, monkeypatch):
+    expected = {AGENT: "192.0.2.10", NVMET: "kurrent-nvmet-host"}
+    for mod in (AGENT, NVMET):
+        pki = _make_pki(tmp_path / mod.__name__, serving_sans=[expected[mod]])
+        monkeypatch.setattr(mod.PkiClient, "_self_revoked", lambda self: False)
+        client = _san_client(mod, pki["dir"],
+                             advertise_url="https://192.0.2.10:4840" if mod is AGENT else None)
+        assert client.ready() is True, mod.__name__
+
+
+def test_agent_dns_advertise_url_requires_dns_serving_san(tmp_path, monkeypatch):
+    pki = _make_pki(tmp_path, serving_sans=["node1.example"])
+    monkeypatch.setattr(AGENT.PkiClient, "_self_revoked", lambda self: False)
+    client = _san_client(AGENT, pki["dir"], advertise_url="https://node1.example:4840")
+    assert client.ready() is True
+
+
+@pytest.mark.parametrize("mod", MODULES)
+def test_stale_serving_san_triggers_renewal(mod, tmp_path, monkeypatch):
+    """旧部署的 serving 证书 SAN 不符当前身份（如旧 127.0.0.1）时不得判 ready。"""
+    pki = _make_pki(tmp_path, serving_sans=["127.0.0.1"])
+    client = _san_client(mod, pki["dir"],
+                         advertise_url="https://192.0.2.10:4840" if mod is AGENT else None)
+    monkeypatch.setattr(mod.PkiClient, "_self_revoked", lambda self: False)
+    assert client.ready() is False
+    calls = []
+    monkeypatch.setattr(client, "_enroll", lambda renew: calls.append(renew))
+    client.ensure()
+    assert calls == [True]
+
+
+def test_agent_missing_serving_san_with_advertise_url_is_not_ready(tmp_path):
+    pki = _make_pki(tmp_path)
+    client = _san_client(AGENT, pki["dir"], advertise_url="https://192.0.2.10:4840")
+    assert client.ready() is False
 
 
 @pytest.mark.parametrize("mod", MODULES)

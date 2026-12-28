@@ -288,7 +288,9 @@ def _admin_server_is_local_default(server: str) -> bool:
     if (networking.ipv6 is not None
             and addr == ipaddress.ip_address(networking.ipv6.boot_server_ip)):
         return True
-    return not _san_contains_ip(addr)
+    # 历史上自动生成的默认入口是全局不可路由的 IPv6 地址（如 ULA 引导地址）；
+    # 手写的外部 IPv6 入口通常是可路由地址，不应因默认值变化被覆盖。
+    return addr.is_private and not addr.is_global and not _san_contains_ip(addr)
 
 
 def _legacy_admin_server(admin_conf_path: Path) -> str | None:

@@ -666,6 +666,7 @@ func firewallCheck(env HostEnv, role HostRole, control *declaredNetworking,
 			ufwActive = true
 		}
 	}
+	ufwIPv6 := ufwActive && ufwIPv6Enabled(env)
 	v4Rules := false
 	iptablesAvailable := env.hasTool("iptables")
 	if iptablesAvailable {
@@ -710,8 +711,10 @@ func firewallCheck(env HostEnv, role HostRole, control *declaredNetworking,
 		switch {
 		case v6Rules || nftV6Rules:
 			okParts = append(okParts, "IPv6: filtering rules present")
-		case ufwAvailable && ufwActive:
+		case ufwIPv6:
 			okParts = append(okParts, "IPv6: ufw active")
+		case ufwAvailable && ufwActive:
+			problems = append(problems, "ufw has IPv6 disabled (set IPV6=yes in /etc/default/ufw)")
 		case !ip6tablesAvailable && !nftAvailable && !ufwAvailable:
 			problems = append(problems, "no IPv6 firewall tooling is readable (ip6tables, nft, ufw)")
 		default:
@@ -727,6 +730,28 @@ func firewallCheck(env HostEnv, role HostRole, control *declaredNetworking,
 	c.Status = checkOK
 	c.Detail = strings.Join(okParts, "; ")
 	return c
+}
+
+// ufwIPv6Enabled 判断 ufw 是否启用 IPv6 规则（/etc/default/ufw 的 IPV6=yes）。
+// ufw status 不显示该开关；读不到配置时不能把 ufw active 当作 IPv6 过滤证据。
+func ufwIPv6Enabled(env HostEnv) bool {
+	data, err := env.read("/etc/default/ufw")
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(strings.SplitN(line, "#", 2)[0])
+		if line == "" {
+			continue
+		}
+		key, value, ok := strings.Cut(line, "=")
+		if !ok || strings.TrimSpace(key) != "IPV6" {
+			continue
+		}
+		value = strings.Trim(strings.TrimSpace(value), `"'`)
+		return strings.EqualFold(value, "yes")
+	}
+	return false
 }
 
 // hasIptablesRule 只把默认拒绝策略或明确的 DROP/REJECT 规则视为过滤证据；
@@ -1237,7 +1262,11 @@ func tlsSnippetCheck(env HostEnv) HostCheck {
 		return c
 	}
 	dir := filepath.Join(env.Deployment.StateDir, "control-plane", "state", "pki", "nginx")
-	for _, name := range []string{"tls-management.conf", "tls-boot.conf"} {
+	for _, name := range []string{
+		"tls-management.conf", "tls-boot.conf",
+		"http-redirect.conf",
+		"listen-http.conf", "listen-https.conf", "listen-boot.conf",
+	} {
 		path := filepath.Join(dir, name)
 		fi, err := env.stat(path)
 		if err != nil {
