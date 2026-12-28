@@ -20,6 +20,12 @@
   background: var(--gray-50);
 }
 
+.badge-online {
+  color: var(--gray-700);
+  border-color: var(--green-200);
+  background: var(--green-50);
+}
+
 .badge-warn {
   color: var(--gray-800);
   border-color: var(--gray-400);

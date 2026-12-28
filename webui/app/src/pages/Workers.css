@@ -133,6 +133,40 @@
   margin-right: auto;
 }
 
+.workers-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--gray-600);
+  white-space: nowrap;
+}
+
+.workers-summary .sum-total {
+  color: var(--gray-700);
+}
+
+.workers-summary .sum-sep {
+  color: var(--gray-300);
+}
+
+.workers-summary .sum-online {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--gray-700);
+}
+
+.green-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--green-dot);
+  flex-shrink: 0;
+}
+
 /* ===== 操作条：一条浅色条承载 选中 / 参数 / 计划 / 确认 =====
  * 只在有选中时存在；创建系统盘时原地变成参数 + 计划（不弹窗、不重列行） */
 .actionbar {
@@ -344,7 +378,7 @@
 .workers-header,
 .workers-row {
   display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) minmax(0, 1.25fr) 150px minmax(0, 1.5fr) 100px;
+  grid-template-columns: 28px minmax(0, 1fr) minmax(0, 1.25fr) 150px minmax(0, 1.5fr) 100px 110px;
   gap: 16px;
   align-items: center;
 }
@@ -414,6 +448,14 @@
 .wr-dim {
   color: var(--gray-600);
   font-size: 12px;
+}
+
+.conn-cell {
+  min-width: 0;
+}
+
+.conn-na {
+  color: var(--gray-400);
 }
 
 /* 计划就地显示在「系统盘」列 */

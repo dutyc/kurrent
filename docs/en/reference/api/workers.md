@@ -274,6 +274,93 @@ curl -s "$BASE_URL/workers" \
 
 ---
 
+## GET /workers/connection-status
+
+### Description
+
+Returns online connection state for all Workers with aggregate counts in one response. The Control Plane derives each Worker's state from active controllers on storage-node NVMe-oF subsystems and provides `summary`; the Web UI and automation consume `state` and `summary` directly instead of re-deriving them client-side. Only NVMe-oF system disks participate.
+
+Conditional requests are supported: `ETag` is computed from `summary` and `workers` (excluding `observed_at`). When a request carries `If-None-Match` and the content has not changed, the endpoint returns `304` with an empty body and keeps `ETag` and `Cache-Control: private, no-cache`.
+
+### State Semantics
+
+| `state` | Meaning |
+|---|---|
+| `online` | At least one NVMe-oF system disk subsystem has an active controller (device connected) |
+| `offline` | All owning storage nodes are reachable and active controllers are 0 |
+| `unknown` | Active controllers are 0 and at least one owning storage node is unreachable or failed to query; cannot be treated as offline |
+| `unconfigured` | No NVMe-oF system disk (no system disks) |
+
+### curl
+
+```bash
+curl -s "$BASE_URL/workers/connection-status" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+### Example Success Response
+
+```json
+{
+  "observed_at": "2026-12-27T08:00:00+00:00",
+  "revision": "9f2c4d1e7a8b3c5d6e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d",
+  "summary": {
+    "total": 4,
+    "online": 1,
+    "offline": 1,
+    "unknown": 1,
+    "unconfigured": 1
+  },
+  "workers": [
+    {
+      "worker_id": "0a1b2c3d4e5f",
+      "state": "online",
+      "online_disks": 1,
+      "total_disks": 1,
+      "active_connections": 2,
+      "errors": []
+    },
+    {
+      "worker_id": "1a2b3c4d5e6f",
+      "state": "offline",
+      "online_disks": 0,
+      "total_disks": 1,
+      "active_connections": 0,
+      "errors": []
+    },
+    {
+      "worker_id": "2a3b4c5d6e7f",
+      "state": "unknown",
+      "online_disks": 0,
+      "total_disks": 1,
+      "active_connections": 0,
+      "errors": [{"agent": "a1b2c3d4e5f6", "error": "agent unreachable: a1b2c3d4e5f6"}]
+    },
+    {
+      "worker_id": "3a4b5c6d7e8f",
+      "state": "unconfigured",
+      "online_disks": 0,
+      "total_disks": 0,
+      "active_connections": 0,
+      "errors": []
+    }
+  ]
+}
+```
+
+### Field Notes
+
+- `summary`: classification counts across all Workers, unaffected by search or filters; `total` is the Worker count.
+- `workers[]`: sorted by `worker_id`. `online_disks` / `total_disks` count tracked NVMe-oF system disks, and `active_connections` is the total number of active controllers on the relevant subsystems.
+- `errors[]`: `{agent, error}` listing storage nodes that failed to query and the reason; useful for locating unreachable nodes when `state` is `unknown`.
+- `revision`: SHA-256 hex digest of `summary` and `workers`, matching `ETag`.
+
+### Conditional Requests
+
+The first request returns `200` with an `ETag`; subsequent requests carrying `If-None-Match: "<revision>"` return `304` while the content is unchanged.
+
+---
+
 ## GET /workers/{worker_id}
 
 ### Description

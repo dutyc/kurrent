@@ -2,6 +2,7 @@ import './Badge.css'
 
 const VARIANT_MAP = {
   ok: 'badge-ok',
+  online: 'badge-online',
   ready: 'badge-ok',
   healthy: 'badge-ok',
   error: 'badge-error',

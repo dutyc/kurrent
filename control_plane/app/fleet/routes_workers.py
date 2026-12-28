@@ -3,10 +3,13 @@
 系统盘、默认启动与 NVMe-oF 凭据端点在 routes_worker_disks / routes_credentials。
 """
 
+import hashlib
+import json
 import logging
 from typing import Any
 
 from fastapi import Depends, HTTPException, Query, Request
+from fastapi.responses import JSONResponse, Response
 
 from .client import AgentAPIError, agent_error_detail
 from ..auth.auth import authenticate, authorize_request
@@ -19,13 +22,19 @@ from ..storage import credentials as credentials_repo
 from ..storage.tx import tx
 from ..storage import devices as devices_repo
 from ..storage import workers as workers_repo
-from ..core.utils import WORKER_ID_RE, canonical_hostname, canonical_id, canonical_mac, client_host, ensure_hostname_not_in_workers, gen_worker_id, worker_disks
+from ..core.utils import WORKER_ID_RE, canonical_hostname, canonical_id, canonical_mac, client_host, ensure_hostname_not_in_workers, gen_worker_id, now_iso, worker_disks
 from .routes_devices import _bind_device, _boot_tag, _ensure_device_poolable, _unbind_worker_devices
 from .bind_rules import BindError
 from ..auth.principal import PrincipalRouter
 
 from .credentials import _credential_meta, _forget_worker_credentials, _push_credentials, fence_worker
 from .worker_state import _actual_state, _delete_target, _enrich_worker
+from .worker_connections import (
+    collect_disk_runtime,
+    connection_summary,
+    disk_runtime_status,
+    worker_connection_view,
+)
 
 log = logging.getLogger("control-plane")
 dnsmasq = DnsmasqHosts(settings.dnsmasq_hosts_file)
@@ -50,6 +59,47 @@ def list_workers():
         _enrich_worker(worker_id, record_)
         for worker_id, record_ in sorted(workers_repo.load().items())
     ]
+
+
+@router.get("/workers/connection-status")
+def get_workers_connection_status(request: Request):
+    """Worker 在线连接批量状态：按存储节点实时子系统会话汇聚，供列表与统计使用。
+
+    状态码与总体统计由控制面裁决；响应支持 ETag / If-None-Match / 304。"""
+    records = workers_repo.load()
+    agent_ids = {
+        str(d.get("agent"))
+        for record_ in records.values()
+        for d in worker_disks(record_)
+        if d.get("agent")
+    }
+    runtime = collect_disk_runtime(agent_ids)
+    views = [
+        worker_connection_view(worker_id, records[worker_id], runtime)
+        for worker_id in sorted(records)
+    ]
+    content = {"summary": connection_summary(views), "workers": views}
+    canonical = json.dumps(content, sort_keys=True, separators=(",", ":"),
+                           ensure_ascii=False, default=str)
+    revision = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    etag = f'"{revision}"'
+    headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
+    if _etag_matches(request.headers.get("if-none-match"), etag):
+        return Response(status_code=304, headers=headers)
+    return JSONResponse(
+        content={"observed_at": now_iso(), "revision": revision, **content},
+        headers=headers,
+    )
+
+
+def _etag_matches(header: str | None, etag: str) -> bool:
+    if not header:
+        return False
+    for candidate in header.split(","):
+        candidate = candidate.strip()
+        if candidate in ("*", etag, f"W/{etag}"):
+            return True
+    return False
 
 
 @router.get("/workers/{worker_id}")
@@ -95,73 +145,14 @@ def get_worker_disks_status(worker_id: str):
     if not record_:
         raise HTTPException(404, f"worker not found: {worker_id}")
     disks = worker_disks(record_)
-
-    status_by_nqn: dict[str, dict[str, Any]] = {}
-    agent_errors: dict[str, str] = {}
-    for agent_id in {d.get("agent") for d in disks if d.get("agent")}:
-        try:
-            agent = agents.get(agent_id)
-            client = agents.client(agent)
-            backend = str((client.capabilities() or {}).get("backend", ""))
-        except KeyError:
-            agent_errors[agent_id] = f"agent not registered: {agent_id}"
-            continue
-        except AgentAPIError as exc:
-            agent_errors[agent_id] = exc.detail
-            continue
-        except Exception as exc:
-            agent_errors[agent_id] = str(exc)
-            continue
-        if backend == "nvmet":
-            from . import storage_resources as storage_svc
-            try:
-                view = storage_svc.topology_view(agent_id)
-            except Exception as exc:
-                agent_errors[agent_id] = str(exc)
-                continue
-            node = view.get("node") or {}
-            if not node.get("reachable"):
-                agent_errors[agent_id] = node.get("last_error") or f"agent unreachable: {agent_id}"
-                continue
-            volumes = {v["id"]: v.get("actual") or {}
-                       for v in view["resources"].get("volumes", [])}
-            for s in view["resources"].get("subsystems", []):
-                actual = s.get("actual") or {}
-                nqn = s["id"]
-                namespaces = actual.get("namespaces") or []
-                luns = []
-                for ns in namespaces:
-                    backing = ns.get("device_path") or ""
-                    vol = volumes.get(ns.get("volume") or "") or {}
-                    luns.append({"nsid": ns.get("nsid"), "backing": backing,
-                                 "size": vol.get("size"),
-                                 "physical_bytes": vol.get("allocated_bytes")})
-                controllers = actual.get("controllers") or []
-                if isinstance(controllers, list):
-                    controllers = [c.get("id") if isinstance(c, dict) else str(c)
-                                   for c in controllers]
-                status_by_nqn[nqn] = {
-                    "nqn": nqn,
-                    "exported": bool(actual.get("ports")),
-                    "hosts": [h.get("hostnqn") if isinstance(h, dict) else str(h)
-                              for h in actual.get("hosts", [])],
-                    "controllers": controllers,
-                    "luns": luns,
-                }
-            continue
-        try:
-            targets = client.disk_status()
-        except AgentAPIError as exc:
-            agent_errors[agent_id] = exc.detail
-            continue
-        for t in targets:
-            key = t.get("nqn") or t.get("iqn")
-            if key:
-                status_by_nqn[key] = t
+    runtime = collect_disk_runtime({
+        str(d.get("agent")) for d in disks if d.get("agent")
+    })
+    agent_errors = runtime.get("errors") or {}
 
     items = []
     for d in disks:
-        st = status_by_nqn.get(d.get("nqn")) or status_by_nqn.get(d.get("iqn")) or {}
+        st = disk_runtime_status(runtime, d)
         luns = st.get("luns") or []
         lun = luns[0] if luns else {}
         items.append({
