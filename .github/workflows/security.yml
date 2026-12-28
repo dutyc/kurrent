@@ -131,8 +131,6 @@ jobs:
             --skip-dirs .git \
             --skip-dirs node_modules \
             --skip-dirs .local \
-            --skip-dirs docs/.vitepress/cache \
-            --skip-dirs docs/.vitepress/dist \
             --skip-dirs webui/app/dist \
             --format sarif \
             --output trivy-fs.sarif \
@@ -146,11 +144,6 @@ jobs:
             --format sarif \
             --output-file osv.sarif \
             cli control_plane storager/agent storager/nvmeof/nvmet-host webui/app
-
-      - name: Audit docs development dependencies
-        id: npm_docs
-        continue-on-error: true
-        run: npm audit --audit-level=critical
 
       - name: Upload govulncheck SARIF
         if: >-
@@ -202,7 +195,6 @@ jobs:
           check npm-audit "${{ steps.npm_audit.outcome }}"
           check trivy-fs "${{ steps.trivy_fs.outcome }}"
           check osv-scanner "${{ steps.osv.outcome }}"
-          check npm-docs-audit "${{ steps.npm_docs.outcome }}"
           exit "$failed"
 
   images:

@@ -1,6 +1,6 @@
 # Architecture
 
-![Architecture](../../docs/public/diagrams/en/architecture.svg)
+![Architecture](https://hexchora.github.io/docs/diagrams/en/architecture.svg)
 
 ## Control Plane / Data Plane Separation
 

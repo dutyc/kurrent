@@ -38,18 +38,6 @@ updates:
         patterns: ["*"]
     open-pull-requests-limit: 5
 
-  - package-ecosystem: npm
-    directory: /
-    schedule:
-      interval: weekly
-      day: monday
-      time: "04:00"
-      timezone: Etc/UTC
-    groups:
-      docs-dependencies:
-        patterns: ["*"]
-    open-pull-requests-limit: 5
-
   - package-ecosystem: docker
     directory: /control_plane
     schedule:
