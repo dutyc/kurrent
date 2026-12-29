@@ -12,10 +12,10 @@ import sys
 
 from cryptography import x509
 
-SOCKET_PATH = "/run/kurrent/nvmet/nvmet-host.sock"
-PKI_DIR = "/etc/kurrent/pki"
+SOCKET_PATH = "/run/hexchora/nvmet/nvmet-host.sock"
+PKI_DIR = "/etc/hexchora/pki"
 # UDS 上 serving 证书的身份（nodes CA 签发的 SAN）
-SERVER_NAME = "kurrent-nvmet-host"
+SERVER_NAME = "hexchora-nvmet-host"
 
 
 class UnixHTTPSConnection(http.client.HTTPConnection):

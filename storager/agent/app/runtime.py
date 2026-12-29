@@ -9,7 +9,7 @@ from .config import CONFIG, DEFAULT_DISK_DIR, DEFAULT_LOG_FILE
 
 def nqn_to_iqn(nqn: str) -> str:
     """NVMe NQN → iSCSI IQN（同后缀前缀变换，派生方向：NQN 权威，IQN 自动生成）：
-    nqn.2026-07.com.kurrent:worker-01.ubuntu → iqn.2026-07.com.kurrent:worker-01.ubuntu。
+    nqn.2026-12.com.hexchora:worker-01.ubuntu → iqn.2026-12.com.hexchora:worker-01.ubuntu。
     节点只声明 NQN 命名空间（spec.agent.nqnBase），iSCSI 数据面消费的 IQN 由此派生。"""
     nqn = nqn.strip().lower()
     if nqn.startswith("iqn."):
@@ -19,7 +19,7 @@ def nqn_to_iqn(nqn: str) -> str:
     return "iqn." + nqn
 
 
-DISK_DIR = DEFAULT_DISK_DIR  # 容器内盘目录挂载点（宿主路径见 kurrent.yaml spec.agent.diskDir，compose 挂载关联）
+DISK_DIR = DEFAULT_DISK_DIR  # 容器内盘目录挂载点（宿主路径见 hexchora.yaml spec.agent.diskDir，compose 挂载关联）
 NQN_BASE = CONFIG.spec.agent.nqn_base              # 权威：盘标识命名空间（NVMe-oF 首选协议）
 IQN_BASE = nqn_to_iqn(NQN_BASE)                    # 派生：iSCSI 数据面（同后缀前缀变换）
 BACKEND = CONFIG.spec.agent.backend

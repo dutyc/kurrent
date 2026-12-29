@@ -180,7 +180,7 @@ def render_http_redirect_snippet(san: str, https_port: int) -> str:
     port = int(https_port)
     suffix = "" if port == 443 else f":{port}"
     lines = [
-        "# generated from spec.serverCert.san and KURRENT_HTTPS_PORT; do not edit",
+        "# generated from spec.serverCert.san and HEXCHORA_HTTPS_PORT; do not edit",
     ]
     for kind, value in parse_san_entries(san):
         if kind == "DNS":

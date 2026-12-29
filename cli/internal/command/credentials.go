@@ -1,6 +1,6 @@
 // credentials 子命令：管理凭据的用户级快照（install / show / remove）。
 //
-// install 把当前发现的管理凭据复制为自包含快照 ~/.kurrent/（admin.conf 重写证书键为
+// install 把当前发现的管理凭据复制为自包含快照 ~/.hexchora/（admin.conf 重写证书键为
 // pki/<文件名> 相对路径 + installed-from/installed-at 溯源；目录 0700、文件 0600），
 // 供二进制脱离仓库使用（PATH 安装 / 异地执行），并可整包拷走。
 // 快照是复制而非跟随——凭据轮换后重跑 install 刷新，是否陈旧看 show 的 installed-at。
@@ -11,10 +11,10 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
-	"kurrent/cli/internal/cli"
-	"kurrent/cli/internal/creds"
-	"kurrent/cli/internal/fsx"
-	"kurrent/cli/internal/validate"
+	"hexchora/cli/internal/cli"
+	"hexchora/cli/internal/creds"
+	"hexchora/cli/internal/fsx"
+	"hexchora/cli/internal/validate"
 	"os"
 	"path/filepath"
 	"strings"
@@ -55,7 +55,7 @@ func credentialsInstall(args []string) {
 	}
 	fmt.Printf("management credentials installed: %s (source: %s)\n", target, source)
 	fmt.Printf("  certificate copies: %s (self-contained; the whole directory can be copied to another machine)\n", filepath.Join(filepath.Dir(target), "pki"))
-	fmt.Println("  kurrent now works from any directory; re-run kurrent credentials install after credential rotation")
+	fmt.Println("  hexchora now works from any directory; re-run hexchora credentials install after credential rotation")
 }
 
 func credentialsShow(args []string) {
@@ -79,7 +79,7 @@ func credentialsRemove(args []string) {
 	fmt.Println("user-level management credentials removed (repository credentials and issued --token values are unaffected)")
 }
 
-// installCredentialsFrom 把 source 的管理凭据复制为自包含快照到 ~/.kurrent/，
+// installCredentialsFrom 把 source 的管理凭据复制为自包含快照到 ~/.hexchora/，
 // 返回快照路径与源路径。provenance 为空时取 source；init 传入服务端实时路径
 // （源是交换包副本），快照仍记录凭据真正的权威位置。
 //
@@ -88,14 +88,14 @@ func credentialsRemove(args []string) {
 // 避免半写快照被后续命令读到。
 func installCredentialsFrom(source, provenance string) (target, src string, err error) {
 	if source == "" {
-		return "", "", fmt.Errorf("no management credential source found (run kurrent init to bootstrap one, or pass --credentials)")
+		return "", "", fmt.Errorf("no management credential source found (run hexchora init to bootstrap one, or pass --credentials)")
 	}
 	if abs, err := filepath.Abs(source); err == nil {
 		source = abs
 	}
 	target = fsx.UserCredentialsPath()
 	if target == "" {
-		return "", "", fmt.Errorf("cannot determine the user home directory (install target ~/.kurrent)")
+		return "", "", fmt.Errorf("cannot determine the user home directory (install target ~/.hexchora)")
 	}
 	if source == target {
 		return "", "", fmt.Errorf("the discovered credential is the user-level snapshot itself (%s); refresh from the repository admin.conf (run inside the repository or pass --credentials)", target)
@@ -193,7 +193,7 @@ func installCredentialsFrom(source, provenance string) (target, src string, err 
 	if err != nil {
 		return "", "", fmt.Errorf("serialize snapshot admin.conf: %w", err)
 	}
-	header := "# kurrent user-level management credential snapshot (created by kurrent credentials install; re-run after rotation)\n"
+	header := "# hexchora user-level management credential snapshot (created by hexchora credentials install; re-run after rotation)\n"
 	if err := fsx.WriteFileAtomic(target, append([]byte(header), body...), 0o600); err != nil {
 		return "", "", fmt.Errorf("write snapshot %s: %w", target, err)
 	}
@@ -207,7 +207,7 @@ func credentialsShowText() (string, error) {
 	path := creds.DiscoverCredentials()
 	if path == "" {
 		b.WriteString("active management credentials: not found (requests use the credential-less --server/--token channel)\n")
-		b.WriteString("  install: kurrent credentials install (run in the repository; afterwards works from any directory)\n")
+		b.WriteString("  install: hexchora credentials install (run in the repository; afterwards works from any directory)\n")
 	} else {
 		fmt.Fprintf(&b, "active management credentials: %s (%s)\n", path, describeCredentialsSource(path))
 		data, err := os.ReadFile(path)
@@ -246,7 +246,7 @@ func credentialsShowText() (string, error) {
 		if fsx.FileExists(up) {
 			fmt.Fprintf(&b, "user-level snapshot: %s (installed; the repository source takes precedence when present)\n", up)
 		} else {
-			b.WriteString("user-level snapshot: not installed (run kurrent credentials install to work from any directory)\n")
+			b.WriteString("user-level snapshot: not installed (run hexchora credentials install to work from any directory)\n")
 		}
 	}
 	return b.String(), nil
@@ -255,13 +255,13 @@ func credentialsShowText() (string, error) {
 // describeCredentialsSource 说明生效凭据来自发现链的哪一层（show 输出用）。
 func describeCredentialsSource(path string) string {
 	if cli.Credentials != "" {
-		return "specified by --credentials / KURRENT_CREDENTIALS"
+		return "specified by --credentials / HEXCHORA_CREDENTIALS"
 	}
 	if creds.RecordCredentialsPath() == path {
 		return "deployment record (live control-plane admin.conf)"
 	}
 	if fsx.UserCredentialsPath() == path {
-		return "user-level snapshot installed by kurrent init"
+		return "user-level snapshot installed by hexchora init"
 	}
 	return "auto-discovered via repository walk-up or next to the executable"
 }
@@ -270,7 +270,7 @@ func describeCredentialsSource(path string) string {
 func removeCredentials() error {
 	target := fsx.UserCredentialsPath()
 	if target == "" {
-		return fmt.Errorf("cannot determine the user home directory (~/.kurrent)")
+		return fmt.Errorf("cannot determine the user home directory (~/.hexchora)")
 	}
 	if !fsx.FileExists(target) {
 		return fmt.Errorf("user-level management credentials are not installed (%s does not exist)", target)

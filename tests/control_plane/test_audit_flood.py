@@ -20,8 +20,8 @@ def _audit_rows():
 
 class TestEnrollRateLimit:
     def test_over_limit_returns_429_without_audit_rows(self, client, monkeypatch):
-        monkeypatch.setenv("KURRENT_CP_RATE_LIMIT_ENROLL", "2")
-        monkeypatch.setenv("KURRENT_CP_RATE_LIMIT_ENROLL_ALARM", "1")
+        monkeypatch.setenv("HEXCHORA_CP_RATE_LIMIT_ENROLL", "2")
+        monkeypatch.setenv("HEXCHORA_CP_RATE_LIMIT_ENROLL_ALARM", "1")
         statuses = [client.post("/enroll", json=ENROLL_BODY).status_code
                     for _ in range(8)]
         assert statuses[:2] == [400, 400] or statuses[:2] == [401, 401]
@@ -32,7 +32,7 @@ class TestEnrollRateLimit:
         assert len([r for r in rows if r["reason"] == "enroll_rate_limited"]) == 1
 
     def test_retry_after_header_present(self, client, monkeypatch):
-        monkeypatch.setenv("KURRENT_CP_RATE_LIMIT_ENROLL", "1")
+        monkeypatch.setenv("HEXCHORA_CP_RATE_LIMIT_ENROLL", "1")
         client.post("/enroll", json=ENROLL_BODY)
         res = client.post("/enroll", json=ENROLL_BODY)
         assert res.status_code == 429
@@ -41,8 +41,8 @@ class TestEnrollRateLimit:
 
 class TestAnonymousDenialSampling:
     def test_unauthenticated_failures_are_sampled_per_source(self, client, monkeypatch):
-        monkeypatch.setenv("KURRENT_CP_RATE_LIMIT_AUDIT_DENY", "3")
-        monkeypatch.setenv("KURRENT_CP_RATE_LIMIT_AUDIT_DENY_ALARM", "1")
+        monkeypatch.setenv("HEXCHORA_CP_RATE_LIMIT_AUDIT_DENY", "3")
+        monkeypatch.setenv("HEXCHORA_CP_RATE_LIMIT_AUDIT_DENY_ALARM", "1")
         path = "/definitely-not-a-route"
         for _ in range(12):
             assert client.get(path).status_code == 404
@@ -58,9 +58,9 @@ class TestAnonymousDenialSampling:
 class TestGlobalAuditCeiling:
     def test_distributed_failures_hit_global_cap(self, client, monkeypatch):
         """多 IP 轮换也绕不过全局上限：超出后只留一条全局告警。"""
-        monkeypatch.setenv("KURRENT_CP_RATE_LIMIT_AUDIT_DENY", "1000")
-        monkeypatch.setenv("KURRENT_CP_RATE_LIMIT_AUDIT_DENY_GLOBAL", "3")
-        monkeypatch.setenv("KURRENT_CP_RATE_LIMIT_AUDIT_DENY_GLOBAL_ALARM", "1")
+        monkeypatch.setenv("HEXCHORA_CP_RATE_LIMIT_AUDIT_DENY", "1000")
+        monkeypatch.setenv("HEXCHORA_CP_RATE_LIMIT_AUDIT_DENY_GLOBAL", "3")
+        monkeypatch.setenv("HEXCHORA_CP_RATE_LIMIT_AUDIT_DENY_GLOBAL_ALARM", "1")
         path = "/definitely-not-a-route"
         for i in range(10):
             res = client.get(path, headers={"x-real-ip": f"10.0.0.{i}"})
@@ -76,9 +76,9 @@ class TestAuthenticatedAdmission:
         from control_plane.app.storage import users as users_store
 
         users_store.upsert("alice", ["viewer"])
-        monkeypatch.setenv("KURRENT_CP_INSECURE", "")
-        monkeypatch.setenv("KURRENT_CP_RATE_LIMIT_MANAGEMENT", "2")
-        monkeypatch.setenv("KURRENT_CP_RATE_LIMIT_MANAGEMENT_ALARM", "1")
+        monkeypatch.setenv("HEXCHORA_CP_INSECURE", "")
+        monkeypatch.setenv("HEXCHORA_CP_RATE_LIMIT_MANAGEMENT", "2")
+        monkeypatch.setenv("HEXCHORA_CP_RATE_LIMIT_MANAGEMENT_ALARM", "1")
         headers = {"X-Client-Cert-DN": "/CN=alice",
                    "X-Client-Class": "human",
                    "X-Real-IP": "10.50.0.1"}
@@ -110,10 +110,10 @@ class TestAuthenticatedAdmission:
 class TestEnrollGlobalCeiling:
     def test_multi_ip_enroll_failures_share_global_cap(
             self, client, monkeypatch):
-        monkeypatch.setenv("KURRENT_CP_RATE_LIMIT_ENROLL", "100")
-        monkeypatch.setenv("KURRENT_CP_RATE_LIMIT_AUDIT_DENY", "1000")
-        monkeypatch.setenv("KURRENT_CP_RATE_LIMIT_AUDIT_DENY_GLOBAL", "3")
-        monkeypatch.setenv("KURRENT_CP_RATE_LIMIT_AUDIT_DENY_GLOBAL_ALARM", "1")
+        monkeypatch.setenv("HEXCHORA_CP_RATE_LIMIT_ENROLL", "100")
+        monkeypatch.setenv("HEXCHORA_CP_RATE_LIMIT_AUDIT_DENY", "1000")
+        monkeypatch.setenv("HEXCHORA_CP_RATE_LIMIT_AUDIT_DENY_GLOBAL", "3")
+        monkeypatch.setenv("HEXCHORA_CP_RATE_LIMIT_AUDIT_DENY_GLOBAL_ALARM", "1")
         for i in range(10):
             res = client.post("/enroll", json=ENROLL_BODY,
                               headers={"X-Real-IP": f"10.60.0.{i}"})

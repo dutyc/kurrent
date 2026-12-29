@@ -2,7 +2,7 @@
 
 首次部署时 CLI 在交换目录写入 `request`；控制面启动完成（admin.conf 已签发）后
 把 admin.conf 与它引用的证书复制到交换目录，重写为包内相对路径，最后写 `ready`
-（逐文件 SHA-256）并删除 `request`。CLI 校验哈希与证书配对、安装到 ~/.kurrent、
+（逐文件 SHA-256）并删除 `request`。CLI 校验哈希与证书配对、安装到 ~/.hexchora、
 完成 mTLS 自检后才删除交换包并写 `consumed`。
 
 交换包是服务端凭据的**副本**：`<state>/control-plane/state/admin.conf` 仍是唯一
@@ -130,7 +130,7 @@ def publish_requested_bundle(exchange_dir: Path, admin_conf: Path) -> bool:
             out_doc[key] = f"{PKI_DIR}/{name}"
 
         body = (
-            "# kurrent management credential (one-shot bootstrap exchange copy; "
+            "# hexchora management credential (one-shot bootstrap exchange copy; "
             "the authoritative file stays in the control-plane state directory)\n"
             + yaml.safe_dump(out_doc, allow_unicode=True, sort_keys=False)
         )
@@ -140,7 +140,7 @@ def publish_requested_bundle(exchange_dir: Path, admin_conf: Path) -> bool:
 
         files = sorted([ADMIN_CONF] + [f"{PKI_DIR}/{name}" for name in copied])
         ready = {
-            "apiVersion": "kurrent.io/v1",
+            "apiVersion": "hexchora.io/v1",
             "kind": "BootstrapBundle",
             "createdAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
             "files": files,

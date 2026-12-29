@@ -12,5 +12,5 @@ func cmdVersion(args []string) {
 	if _, help := mustParse(args, versionSpec); help {
 		return
 	}
-	fmt.Printf("kurrent %s\n", Version)
+	fmt.Printf("hexchora %s\n", Version)
 }

@@ -1,6 +1,6 @@
 """认证器链专项：cert DN / Bearer 台账 / 会话 Cookie / RBAC / 凭据自举（2026-09-15）。
 
-常规用例在 tests/conftest.py 的 KURRENT_CP_INSECURE=1 下运行（开发放行）；本模块
+常规用例在 tests/conftest.py 的 HEXCHORA_CP_INSECURE=1 下运行（开发放行）；本模块
 用例先关闭开发模式（secure fixture），再逐凭据断言链行为——对应
 control_plane/app/auth/auth.py 的 authenticate / authorize_request / sign_session。
 """
@@ -35,7 +35,7 @@ def users_file(client):
 @pytest.fixture()
 def secure(monkeypatch):
     """关闭开发模式：认证器链真实生效（无凭据必 401）。"""
-    monkeypatch.setenv("KURRENT_CP_INSECURE", "")
+    monkeypatch.setenv("HEXCHORA_CP_INSECURE", "")
 
 
 def issue_admin_token(groups: list[str] | None = None, hours: int = 168) -> str:
@@ -224,7 +224,7 @@ class TestCredentialBootstrap:
         # 服务端信任锚 = TOFU server.crt（相对路径，宿主/容器视角一致）
         assert "certificate-authority: certs/server.crt" in text
         assert "client-certificate: pki/users/admin/client.crt" in text
-        # kurrent 原生扁平格式：非 kubeconfig 结构（无 apiVersion/clusters/users 嵌套）
+        # hexchora 原生扁平格式：非 kubeconfig 结构（无 apiVersion/clusters/users 嵌套）
         assert "apiVersion" not in text and "clusters" not in text and "current-context" not in text
 
         cert_path = settings.pki_dir / "users" / "admin" / "client.crt"
@@ -236,7 +236,7 @@ class TestCredentialBootstrap:
         assert cn == "admin"
         assert orgs == []  # 组只来自 SQLite users 表，证书不再承载 O
         issuer_cn = cert.issuer.get_attributes_for_oid(NameOID.COMMON_NAME)[0].value
-        assert issuer_cn == "kurrent-ca-users"
+        assert issuer_cn == "hexchora-ca-users"
         assert (settings.pki_dir / "users" / "admin" / "client.key").exists()
 
     def test_session_key_bootstrapped(self, client):
@@ -251,14 +251,14 @@ class TestCredentialBootstrap:
         conf = tmp_path / "admin.conf"
         ca_cert, ca_key = pki.ensure_ca(pki_dir, "users")
         conf.write_text(
-            "apiVersion: v1\nkind: Config\nclusters:\n- name: kurrent\n  cluster:\n"
+            "apiVersion: v1\nkind: Config\nclusters:\n- name: hexchora\n  cluster:\n"
             "    server: https://cp.example.com/api/cp\n"
             "    certificate-authority: certs/server.crt\n"
             "users:\n- name: admin\n  user:\n"
             "    client-certificate: pki/users/admin/client.crt\n"
             "    client-key: pki/users/admin/client.key\n"
-            "contexts:\n- name: kurrent\n  context:\n    cluster: kurrent\n    user: admin\n"
-            "current-context: kurrent\n",
+            "contexts:\n- name: hexchora\n  context:\n    cluster: hexchora\n    user: admin\n"
+            "current-context: hexchora\n",
             encoding="utf-8",
         )
         pki.ensure_admin_credentials(pki_dir, ca_cert, ca_key, conf)

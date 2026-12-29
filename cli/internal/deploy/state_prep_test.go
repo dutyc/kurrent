@@ -3,7 +3,7 @@
 package deploy
 
 import (
-	"kurrent/cli/internal/fsx"
+	"hexchora/cli/internal/fsx"
 	"os"
 	"path/filepath"
 	"strings"
@@ -286,7 +286,7 @@ func TestAssertStorageTargetAdoptable(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(stateRoot, "control-plane", "state"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(stateRoot, "control-plane", "state", "kurrent.db"), []byte("x"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(stateRoot, "control-plane", "state", "hexchora.db"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := AssertStorageTargetAdoptable(storagerDir, q); err != nil {
@@ -399,7 +399,7 @@ func TestAssertControlPlaneTargetAdoptable(t *testing.T) {
 	if err := os.MkdirAll(targetState, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(targetState, "kurrent.db"), []byte("x"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(targetState, "hexchora.db"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := AssertControlPlaneTargetAdoptable(repo, q); err == nil ||
@@ -431,7 +431,7 @@ func TestAssertControlPlaneTargetAdoptable(t *testing.T) {
 	}
 
 	// 与旧控制面源逐文件一致的中断副本可继续，缺少或改写的文件必须拒绝
-	if err := os.Remove(filepath.Join(targetState, "kurrent.db")); err != nil {
+	if err := os.Remove(filepath.Join(targetState, "hexchora.db")); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(targetState, "workers.yml"),
@@ -464,8 +464,8 @@ func TestPreflightAllowsResumingBootstrap(t *testing.T) {
 	t.Cleanup(func() { fsx.UserHomeDir = oldHome })
 	repo := t.TempDir()
 	stateRoot := t.TempDir()
-	t.Setenv("KURRENT_STATE_DIR", stateRoot)
-	t.Setenv("KURRENT_DEPLOYMENT_FILE", filepath.Join(home, "deployment.yaml"))
+	t.Setenv("HEXCHORA_STATE_DIR", stateRoot)
+	t.Setenv("HEXCHORA_DEPLOYMENT_FILE", filepath.Join(home, "deployment.yaml"))
 	for _, d := range []string{"control_plane/state", "storager", "webui/app/dist"} {
 		if err := os.MkdirAll(filepath.Join(repo, d), 0o755); err != nil {
 			t.Fatal(err)
@@ -479,7 +479,7 @@ func TestPreflightAllowsResumingBootstrap(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(stateRoot, "control-plane", "state"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(stateRoot, "control-plane", "state", "kurrent.db"),
+	if err := os.WriteFile(filepath.Join(stateRoot, "control-plane", "state", "hexchora.db"),
 		[]byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -523,8 +523,8 @@ func TestPreflightAllowsSharedStateRootOnlyWithStorageRole(t *testing.T) {
 	t.Cleanup(func() { fsx.UserHomeDir = oldHome })
 	repo := t.TempDir()
 	stateRoot := t.TempDir()
-	t.Setenv("KURRENT_STATE_DIR", stateRoot)
-	t.Setenv("KURRENT_DEPLOYMENT_FILE", filepath.Join(home, "deployment.yaml"))
+	t.Setenv("HEXCHORA_STATE_DIR", stateRoot)
+	t.Setenv("HEXCHORA_DEPLOYMENT_FILE", filepath.Join(home, "deployment.yaml"))
 	for _, d := range []string{"control_plane/state", "storager", "webui/app/dist"} {
 		if err := os.MkdirAll(filepath.Join(repo, d), 0o755); err != nil {
 			t.Fatal(err)
@@ -615,7 +615,7 @@ var _ = syscall.Stat_t{}
 func TestEnsureMasterKeyGeneratesOnceAndValidates(t *testing.T) {
 	stateRoot := t.TempDir()
 	keyPath := filepath.Join(t.TempDir(), "config", "ca-master.key")
-	t.Setenv("KURRENT_CA_MASTER_KEY_FILE", keyPath)
+	t.Setenv("HEXCHORA_CA_MASTER_KEY_FILE", keyPath)
 	q := DeployQuery{StateDir: stateRoot}
 	got, err := EnsureMasterKey(q)
 	if err != nil {
@@ -664,7 +664,7 @@ func TestEnsureMasterKeyGeneratesOnceAndValidates(t *testing.T) {
 
 func TestEnsureMasterKeySystemModeAndPlacement(t *testing.T) {
 	keyPath := filepath.Join(t.TempDir(), "ca-master.key")
-	t.Setenv("KURRENT_CA_MASTER_KEY_FILE", keyPath)
+	t.Setenv("HEXCHORA_CA_MASTER_KEY_FILE", keyPath)
 	if _, err := EnsureMasterKey(DeployQuery{StateDir: DefaultStateRoot}); err != nil {
 		t.Fatal(err)
 	}
@@ -674,7 +674,7 @@ func TestEnsureMasterKeySystemModeAndPlacement(t *testing.T) {
 	}
 	stateRoot := t.TempDir()
 	inside := filepath.Join(stateRoot, "ca-master.key")
-	t.Setenv("KURRENT_CA_MASTER_KEY_FILE", inside)
+	t.Setenv("HEXCHORA_CA_MASTER_KEY_FILE", inside)
 	if _, err := EnsureMasterKey(DeployQuery{StateDir: stateRoot}); err == nil || !strings.Contains(err.Error(), "outside the state root") {
 		t.Fatalf("err = %v, want placement rejection", err)
 	}

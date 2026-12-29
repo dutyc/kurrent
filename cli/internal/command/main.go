@@ -7,14 +7,14 @@ import (
 	"os"
 	"strings"
 
-	"kurrent/cli/internal/cli"
-	"kurrent/cli/internal/validate"
+	"hexchora/cli/internal/cli"
+	"hexchora/cli/internal/validate"
 )
 
 func Main(args []string) {
-	cli.Server = strings.TrimSpace(os.Getenv("KURRENT_CP_URL"))
-	cli.Token = strings.TrimSpace(os.Getenv("KURRENT_CP_TOKEN"))
-	cli.Credentials = os.Getenv("KURRENT_CREDENTIALS")
+	cli.Server = strings.TrimSpace(os.Getenv("HEXCHORA_CP_URL"))
+	cli.Token = strings.TrimSpace(os.Getenv("HEXCHORA_CP_TOKEN"))
+	cli.Credentials = os.Getenv("HEXCHORA_CREDENTIALS")
 
 	rest, err := parseGlobalFlags(args)
 	if errors.Is(err, errHelp) {

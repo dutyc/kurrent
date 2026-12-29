@@ -3,7 +3,7 @@
 // 控制面在容器内生成 admin.conf 后，按 <state>/control-plane/bootstrap/request
 // 的存在把凭据与证书复制到交换目录，重写为相对路径并写 ready（含 SHA-256）
 // 后删除 request。CLI 校验哈希、证书/私钥配对与 server 地址，安装到
-// ~/.kurrent 后用安装副本做一次 mTLS GET /whoami，全部通过才删除交换包。
+// ~/.hexchora 后用安装副本做一次 mTLS GET /whoami，全部通过才删除交换包。
 package creds
 
 import (
@@ -11,8 +11,8 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"fmt"
-	"kurrent/cli/internal/fsx"
-	"kurrent/cli/internal/validate"
+	"hexchora/cli/internal/fsx"
+	"hexchora/cli/internal/validate"
 	"net/http"
 	"net/url"
 	"os"
@@ -74,7 +74,7 @@ func WaitBootstrapExchange(dir string, timeout time.Duration) error {
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("the control plane did not publish management credentials within %s (looked for %s); inspect docker logs kurrent-control-plane", timeout, ready)
+			return fmt.Errorf("the control plane did not publish management credentials within %s (looked for %s); inspect docker logs hexchora-control-plane", timeout, ready)
 		}
 		time.Sleep(500 * time.Millisecond)
 	}

@@ -1,6 +1,6 @@
 #!/bin/sh
 # CRL、渲染的 TLS 片段变化或控制面请求 reload 时，nginx 自己重载配置。
-# 控制面不再经 docker.sock 操作本容器：它把递增计数器写进 kurrent-run 卷的
+# 控制面不再经 docker.sock 操作本容器：它把递增计数器写进 hexchora-run 卷的
 # nginx.reload，这里执行 `nginx -s reload` 成功后把同一计数写回 nginx.ack，
 # 控制面轮询 ack 确认吊销已生效（超时 → 500）。
 set -u
@@ -12,8 +12,8 @@ HTTP_REDIRECT=/etc/nginx/pki/http-redirect.conf
 LISTEN_HTTP=/etc/nginx/pki/listen-http.conf
 LISTEN_HTTPS=/etc/nginx/pki/listen-https.conf
 LISTEN_BOOT=/etc/nginx/pki/listen-boot.conf
-TRIGGER=/run/kurrent/nginx.reload
-ACK=/run/kurrent/nginx.ack
+TRIGGER=/run/hexchora/nginx.reload
+ACK=/run/hexchora/nginx.ack
 
 state_sig() {
   sha256sum "$CRL" "$TLS_MANAGEMENT" "$TLS_BOOT" "$HTTP_REDIRECT" \
@@ -36,9 +36,9 @@ while sleep 1; do
     last_sig="$cur_sig"
     last_sentinel="$cur_sentinel"
     echo "$cur_sentinel" > "$ACK" 2>/dev/null || true
-    echo "kurrent-nginx: reloaded (sentinel=$cur_sentinel)" >&2
+    echo "hexchora-nginx: reloaded (sentinel=$cur_sentinel)" >&2
   else
     # 不更新 last_*：下一轮重试；控制面会因 ack 超时返回 500
-    echo "kurrent-nginx: reload failed (sentinel=$cur_sentinel); will retry" >&2
+    echo "hexchora-nginx: reload failed (sentinel=$cur_sentinel); will retry" >&2
   fi
 done

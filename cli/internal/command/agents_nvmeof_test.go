@@ -46,7 +46,7 @@ func TestAgentsNvmeofHostSecretNeverOnCommandLine(t *testing.T) {
 	stub := newAPIStub(t, 201, `{"status":"ok","operation_id":"op-3"}`)
 	code, _, stderr := captureCLI(t, func() {
 		cmdAgentsNvmeof([]string{"hosts", "create", "a1b2c3d4e5f6",
-			"--hostnqn", "nqn.2026-07.com.test:host.client", "--secret", "DHHC-1:01:x"})
+			"--hostnqn", "nqn.2026-12.com.test:host.client", "--secret", "DHHC-1:01:x"})
 	})
 	if code != 2 || !strings.Contains(stderr, "does not accept plaintext") {
 		t.Fatalf("code=%d stderr=%s", code, stderr)
@@ -61,7 +61,7 @@ func TestAgentsNvmeofHostGenerateDoesNotEchoSecret(t *testing.T) {
 	stub := newAPIStub(t, 201, `{"status":"ok","operation_id":"op-4"}`)
 	code, stdout, stderr := captureCLI(t, func() {
 		cmdAgentsNvmeof([]string{"hosts", "create", "a1b2c3d4e5f6",
-			"--hostnqn", "nqn.2026-07.com.test:host.client", "--generate"})
+			"--hostnqn", "nqn.2026-12.com.test:host.client", "--generate"})
 	})
 	if code != 0 {
 		t.Fatalf("code=%d stderr=%s", code, stderr)
@@ -87,7 +87,7 @@ func TestAgentsNvmeofHostGenerateRejectsWorkerCredentialSource(t *testing.T) {
 	stub := newAPIStub(t, 201, `{"status":"ok"}`)
 	code, _, stderr := captureCLI(t, func() {
 		cmdAgentsNvmeof([]string{"hosts", "create", "a1b2c3d4e5f6",
-			"--hostnqn", "nqn.2026-07.com.test:host.client",
+			"--hostnqn", "nqn.2026-12.com.test:host.client",
 			"--credential-source", "worker:0a1b2c3d4e5f", "--generate"})
 	})
 	if code != 2 {
@@ -106,7 +106,7 @@ func TestAgentsNvmeofHostSetCredentialGenerateUsesGenerateEndpoint(t *testing.T)
 	stub := newAPIStub(t, 200, `{"status":"ok","operation_id":"op-5"}`)
 	code, _, stderr := captureCLI(t, func() {
 		cmdAgentsNvmeof([]string{"hosts", "set-credential", "a1b2c3d4e5f6",
-			"nqn.2026-07.com.test:host.client", "--generate"})
+			"nqn.2026-12.com.test:host.client", "--generate"})
 	})
 	if code != 0 {
 		t.Fatalf("code=%d stderr=%s", code, stderr)
@@ -115,7 +115,7 @@ func TestAgentsNvmeofHostSetCredentialGenerateUsesGenerateEndpoint(t *testing.T)
 	if len(calls) != 1 {
 		t.Fatalf("API calls = %+v", calls)
 	}
-	want := "/agents/a1b2c3d4e5f6/nvmeof/hosts/nqn.2026-07.com.test:host.client/credential/generate"
+	want := "/agents/a1b2c3d4e5f6/nvmeof/hosts/nqn.2026-12.com.test:host.client/credential/generate"
 	if calls[0].Method != "POST" || calls[0].Path != want {
 		t.Fatalf("want POST %s, got %s %s", want, calls[0].Method, calls[0].Path)
 	}
@@ -129,7 +129,7 @@ func TestAgentsNvmeofAdoptHostRejectsGenerate(t *testing.T) {
 	stub := newAPIStub(t, 201, `{"status":"ok","operation_id":"op-adopt"}`)
 	code, _, stderr := captureCLI(t, func() {
 		cmdAgentsNvmeof([]string{"adopt", "a1b2c3d4e5f6", "host",
-			"nqn.2026-07.com.test:host.client", "--generate"})
+			"nqn.2026-12.com.test:host.client", "--generate"})
 	})
 	if code != 2 {
 		t.Fatalf("code=%d want 2 (stderr=%s)", code, stderr)

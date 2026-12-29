@@ -2,7 +2,7 @@ package command
 
 import (
 	"errors"
-	"kurrent/cli/internal/cli"
+	"hexchora/cli/internal/cli"
 	"strings"
 	"testing"
 )

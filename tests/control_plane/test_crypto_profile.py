@@ -147,7 +147,7 @@ def test_render_http_redirect_snippet_default_port_and_ipv6():
 def test_write_http_redirect_snippet_uses_declared_san_and_env(tmp_path, monkeypatch):
     from control_plane.app.core import config
 
-    monkeypatch.setenv("KURRENT_HTTPS_PORT", "9443")
+    monkeypatch.setenv("HEXCHORA_HTTPS_PORT", "9443")
     monkeypatch.setattr(config.CONFIG.spec.server_cert, "san", "IP:127.0.0.1,DNS:portal.internal")
     path = crypto_profile.write_http_redirect_snippet(tmp_path)
     assert path == tmp_path / "nginx" / "http-redirect.conf"

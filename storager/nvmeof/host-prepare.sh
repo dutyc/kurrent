@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# kurrent 存储节点宿主前置：nvmet 数据面（内核模块加载 + configfs 挂载 + tlshd + 重启持久化）。
+# hexchora 存储节点宿主前置：nvmet 数据面（内核模块加载 + configfs 挂载 + tlshd + 重启持久化）。
 #
 # 内核 nvmet target 无法容器化：4421 数据面由宿主内核提供，节点部署前须加载
 # nvmet / nvmet-tcp 并挂载 configfs，且跨重启持久化（否则重启后节点静默失效）；
@@ -8,17 +8,17 @@
 #
 # 用法：
 #   sudo bash host-prepare.sh     # 就位（modprobe + mount + /etc/modules-load.d + /etc/fstab）
-# 只读诊断用 `kurrent host check --role storage`（无需 root，部署前排查用）。
+# 只读诊断用 `hexchora host check --role storage`（无需 root，部署前排查用）。
 set -u
 
 if [ "$#" -ne 0 ]; then
-	printf 'unsupported argument %s: this script only performs root-required setup; for read-only diagnostics use kurrent host check --role storage\n' "$*" >&2
+	printf 'unsupported argument %s: this script only performs root-required setup; for read-only diagnostics use hexchora host check --role storage\n' "$*" >&2
 	exit 2
 fi
 
 TARGET=/sys/kernel/config
 MODULES="nvmet nvmet-tcp"
-CONF=/etc/modules-load.d/kurrent-nvmet.conf
+CONF=/etc/modules-load.d/hexchora-nvmet.conf
 TLSHD_MIN=1.5.0
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 failed=0
@@ -56,7 +56,7 @@ tlshd_version() {
 version_ge() { [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n1)" = "$2" ]; }
 
 if [ "$(id -u)" -ne 0 ]; then
-	printf 'must run as root (sudo bash %s); for read-only diagnostics use kurrent host check --role storage\n' "$0" >&2
+	printf 'must run as root (sudo bash %s); for read-only diagnostics use hexchora host check --role storage\n' "$0" >&2
 	exit 1
 fi
 
@@ -74,7 +74,7 @@ for m in $MODULES; do
 	if module_persisted "$m"; then
 		ok "persistent across reboot: $m"
 	else
-		[ -f "$CONF" ] || printf '# kurrent 存储节点：nvmet 数据面模块（由 host-prepare.sh 维护）\n' > "$CONF"
+		[ -f "$CONF" ] || printf '# hexchora 存储节点：nvmet 数据面模块（由 host-prepare.sh 维护）\n' > "$CONF"
 		printf '%s\n' "$m" >> "$CONF"
 		todo "wrote $CONF: $m (loaded automatically on boot)"
 	fi

@@ -44,14 +44,14 @@ def users_file(client):
 
 @pytest.fixture()
 def secure(monkeypatch):
-    monkeypatch.setenv("KURRENT_CP_INSECURE", "")
+    monkeypatch.setenv("HEXCHORA_CP_INSECURE", "")
 
 
 def test_allow_event_has_identity_evidence(client, secure):
     headers = {
         "X-Client-Cert-DN": "/CN=admin",
         "X-Client-Class": "human",
-        "X-Client-Cert-Issuer": "/CN=kurrent-ca-users",
+        "X-Client-Cert-Issuer": "/CN=hexchora-ca-users",
         "X-Client-Cert-Serial": "1a2b3c",
         "X-Client-Cert-Fingerprint": "ab" * 32,
         "X-Client-Cert-Verify": "SUCCESS",
@@ -120,7 +120,7 @@ def test_component_on_management_route_alarms(client, secure):
 def test_unknown_issuer_or_crl_alarms(client, secure):
     res = client.get("/agents", headers={
         "X-Client-Cert-DN": "/CN=agent-node-01",
-        "X-Client-Cert-Issuer": "/CN=kurrent-ca-evil",
+        "X-Client-Cert-Issuer": "/CN=hexchora-ca-evil",
         "X-Client-Cert-Serial": "44",
         "X-Client-Cert-Verify": "FAILED:certificate revoked",
     })
@@ -189,7 +189,7 @@ class TestAlarmWebhook:
     """可选告警外投：入队不阻塞、队列满丢弃、同步重试契约。"""
 
     def test_disabled_without_url(self, monkeypatch):
-        monkeypatch.delenv("KURRENT_CP_ALARM_WEBHOOK", raising=False)
+        monkeypatch.delenv("HEXCHORA_CP_ALARM_WEBHOOK", raising=False)
         assert audit._enqueue_alarm({"alarm": "x"}) is False
 
     def test_alarm_enqueues_audit_payload(self, monkeypatch):
@@ -199,7 +199,7 @@ class TestAlarmWebhook:
             def put_nowait(self, payload):
                 sent.append(payload)
 
-        monkeypatch.setenv("KURRENT_CP_ALARM_WEBHOOK", "https://alerts.example/hook")
+        monkeypatch.setenv("HEXCHORA_CP_ALARM_WEBHOOK", "https://alerts.example/hook")
         monkeypatch.setattr(audit, "_alarm_queue", lambda: FakeQueue())
         audit.alarm("crl_updated", detail="cn=alice", route="pki")
         assert len(sent) == 1
@@ -213,7 +213,7 @@ class TestAlarmWebhook:
 
         box = queue.Queue(maxsize=1)
         box.put_nowait({})
-        monkeypatch.setenv("KURRENT_CP_ALARM_WEBHOOK", "https://alerts.example/hook")
+        monkeypatch.setenv("HEXCHORA_CP_ALARM_WEBHOOK", "https://alerts.example/hook")
         monkeypatch.setattr(audit, "_alarm_queue", lambda: box)
         assert audit._enqueue_alarm({"alarm": "x"}) is False
 
@@ -280,7 +280,7 @@ def test_cert_sha1_fingerprint_audited_as_sha256(client, secure):
     res = client.get("/whoami", headers={
         "X-Client-Cert-DN": "/CN=admin",
         "X-Client-Class": "human",
-        "X-Client-Cert-Issuer": "/CN=kurrent-ca-users",
+        "X-Client-Cert-Issuer": "/CN=hexchora-ca-users",
         "X-Client-Cert-Serial": format(cert.serial_number, "x"),
         "X-Client-Cert-Fingerprint": sha1,
         "X-Client-Cert-Verify": "SUCCESS",
@@ -330,7 +330,7 @@ def test_component_cert_audit_fingerprint_mapped_to_sha256(client, secure):
     res = client.get("/agents", headers={
         "X-Client-Cert-DN": "/CN=agent-23456789abcd",
         "X-Client-Class": "component",
-        "X-Client-Cert-Issuer": "/CN=kurrent-ca-nodes",
+        "X-Client-Cert-Issuer": "/CN=hexchora-ca-nodes",
         "X-Client-Cert-Serial": format(cert.serial_number, "x"),
         "X-Client-Cert-Fingerprint": sha1,
         "X-Client-Cert-Verify": "SUCCESS",

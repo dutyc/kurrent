@@ -303,7 +303,7 @@ Tab 切换：Identity / Disks / Boot / CD（条件展示）/ NVMe-oF Credential�
 - 节点名称显示：控制面台账的 `remark` 为主，未设置时以机器身份（12 位 hex）为主并改用等宽字体；
   机器身份不重复显示。备注是控制面侧的唯一人类标签，不来自节点声明，页面不要求也不允许手填节点标识
 - 接入弹窗：控制面地址一个输入项；节点标识由控制面在 `POST /pki/tokens` 签发时分配
-  （12 位 hex）并随响应返回，前端只把返回的 `agent_id` 写进 join 命令（`kurrent token create`
+  （12 位 hex）并随响应返回，前端只把返回的 `agent_id` 写进 join 命令（`hexchora token create`
   省略 `--agent-id` 时同理由控制面分配，join 落盘到节点状态文件），接入后可在 Agent 台账
   设置备注；签发的一次性引导 token 明文只显示本次
 - 敏感操作确认：用户证书吊销、节点证书吊销与 CA 根下线需在弹窗中键入对应确认短语；
@@ -311,7 +311,7 @@ Tab 切换：Identity / Disks / Boot / CD（条件展示）/ NVMe-oF Credential�
 - 吊销弹窗：目标身份、信任域、待吊销序列号、生效后果、原因
   （`unspecified` / `key_compromise` / `superseded` / `cessation_of_operation`）；写 CRL 后
   节点 ≤60 秒生效，用户证书即时生效并踢掉关联会话
-- 恢复弹窗（仅节点）：可编辑控制面地址 → 签发一次性 bootstrap token → 展示 `kurrent join`
+- 恢复弹窗（仅节点）：可编辑控制面地址 → 签发一次性 bootstrap token → 展示 `hexchora join`
   命令与复制按钮；关闭即清空明文，「刷新」重新取数。节点恢复不需要手工删除本地证书
 - 窄屏（≤1100px）表格切换为卡片布局，状态与操作列全部可见
 - 数据来源：`GET /pki/users`、`GET /pki/components`、`GET /pki/control`、`GET /pki/tokens`、
@@ -360,7 +360,7 @@ async function request(path, options) {
 前端**不落任何凭据**在 localStorage：
 
 1. 启动探测 `GET /whoami`（`raw: true`，不触发 401 跳转）→ 已认证（浏览器导入了管理证书时走 mTLS 自动通过）直接进入
-2. 未认证 → 登录页粘贴**管理 token**（`kurrent token create --usage admin`）→ `POST /session` 换取 HttpOnly 服务端会话 Cookie（12 小时 TTL，剩余不足一半才滑动续期；登记在控制面，删登记即失效）
+2. 未认证 → 登录页粘贴**管理 token**（`hexchora token create --usage admin`）→ `POST /session` 换取 HttpOnly 服务端会话 Cookie（12 小时 TTL，剩余不足一半才滑动续期；登记在控制面，删登记即失效）
 3. 任意请求 401 → `setUnauthorizedHandler` 把状态置回 `unauthed`（回登录页）
 4. 登出 = `DELETE /session`（无状态签名会话，服务端无吊销态）
 
@@ -369,7 +369,7 @@ async function request(path, options) {
 | 环境 | `/api/cp/*` 代理 | 配置位置 |
 |---|---|---|
 | `npm run dev` | Vite proxy → `https://127.0.0.1`（nginx 443，`secure:false`；保留 `/api/cp` 前缀，`VITE_CP_PROXY` 可覆盖） | `vite.config.js` |
-| 生产部署 | nginx `proxy_pass` → unix socket `/run/kurrent/cp.sock`（剥离 `/api/cp/` 前缀） | `deploy/nginx/nginx.conf` |
+| 生产部署 | nginx `proxy_pass` → unix socket `/run/hexchora/cp.sock`（剥离 `/api/cp/` 前缀） | `deploy/nginx/nginx.conf` |
 
 ---
 
@@ -378,7 +378,7 @@ async function request(path, options) {
 ### 编排位置
 
 WebUI 不再独立编排：`deploy/` 只提供 nginx 镜像，服务定义在**仓库根 `docker-compose.yml`** 的
-`kurrent-nginx` 服务中（与 dnsmasq / control-plane 同一 compose 网络与入口）。
+`hexchora-nginx` 服务中（与 dnsmasq / control-plane 同一 compose 网络与入口）。
 
 ### 引导链
 
@@ -392,19 +392,19 @@ WebUI 不再独立编排：`deploy/` 只提供 nginx 镜像，服务定义在**�
 
 引导链状态由控制面解析 `dnsmasq.conf` 与 iPXE 脚本生成，nginx 只做代理与静态文件服务。
 
-### Docker Compose（仓库根 `docker-compose.yml` 的 `kurrent-nginx`）
+### Docker Compose（仓库根 `docker-compose.yml` 的 `hexchora-nginx`）
 
 ```yaml
 services:
-  kurrent-nginx:
+  hexchora-nginx:
     build: { context: ./webui/deploy, dockerfile: Dockerfile }
     ports:
       - "80:80"                                  # 仅 301 升级到 443
-      - "${KURRENT_HTTPS_PORT:-443}:443"          # 唯一对外入口（WebUI + API + 引导链 + 文件）
+      - "${HEXCHORA_HTTPS_PORT:-443}:443"          # 唯一对外入口（WebUI + API + 引导链 + 文件）
     volumes:
       - ./webui/app/dist:/usr/share/nginx/html:ro                 # WebUI 静态文件
-      - ${KURRENT_STATE_DIR}/control-plane/state/certs:/etc/nginx/certs:ro    # TOFU 自签证书
-      - ${KURRENT_STATE_DIR}/control-plane/state/pki/nginx:/etc/nginx/pki:ro  # 信任包（users+nodes 公钥，无私钥）
+      - ${HEXCHORA_STATE_DIR}/control-plane/state/certs:/etc/nginx/certs:ro    # TOFU 自签证书
+      - ${HEXCHORA_STATE_DIR}/control-plane/state/pki/nginx:/etc/nginx/pki:ro  # 信任包（users+nodes 公钥，无私钥）
       - ./tftp:/tftp:ro                                          # iPXE 菜单/覆盖脚本（HTTPS 同源）
 ```
 

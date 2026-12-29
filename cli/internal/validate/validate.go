@@ -33,7 +33,7 @@ func ValidateTokenID(raw string) (string, error) {
 		return "", fmt.Errorf("token_id is the prefix before the dot; do not paste the full token: %q", raw)
 	}
 	if !tokenIDRe.MatchString(id) {
-		return "", fmt.Errorf("token_id must be 6 lowercase hex characters (see kurrent token list): %q", raw)
+		return "", fmt.Errorf("token_id must be 6 lowercase hex characters (see hexchora token list): %q", raw)
 	}
 	return id, nil
 }

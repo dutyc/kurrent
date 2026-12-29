@@ -15,7 +15,7 @@ AGENT_BODY = {
     "role": {"disk": True, "cd": False}, "tags": ["storage", "nvmet"],
 }
 NVMET_CAPS = {
-    "base_nqn": "nqn.2026-07.com.test", "cd": False, "backend": "nvmet",
+    "base_nqn": "nqn.2026-12.com.test", "cd": False, "backend": "nvmet",
     "port": {"port_id": "1", "trsvcid": "4421", "traddr": "0.0.0.0",
              "adrfam": "ipv4", "tsas": "tls1.3"},
 }
@@ -99,8 +99,8 @@ def test_rotation_partial_failure_rolls_back_delivered(client, auth_headers, moc
     worker_id, old = _setup(client, auth_headers, mock_agent_client)
     agent_b = dict(AGENT_BODY, id="b2c3d4e5f601")
     assert client.post("/agents", json=agent_b, headers=auth_headers).status_code == 201
-    targets = {"a1b2c3d4e5f6": ["nqn.2026-07.com.test:w1"],
-               "b2c3d4e5f601": ["nqn.2026-07.com.test:w1-b"]}
+    targets = {"a1b2c3d4e5f6": ["nqn.2026-12.com.test:w1"],
+               "b2c3d4e5f601": ["nqn.2026-12.com.test:w1-b"]}
     calls = []
 
     def fake_sync(worker_id, agent_id, secret, generation, **kw):
@@ -135,12 +135,12 @@ def test_rotation_skips_without_nvmet_targets(client, auth_headers, mock_agent_c
 
 def test_rotation_disabled_when_period_zero(client, auth_headers, mock_agent_client, monkeypatch):
     _setup(client, auth_headers, mock_agent_client)
-    monkeypatch.setenv("KURRENT_CP_CREDENTIAL_ROTATION_HOURS", "0")
+    monkeypatch.setenv("HEXCHORA_CP_CREDENTIAL_ROTATION_HOURS", "0")
     assert rotate_due_credentials() == {"rotated": 0, "failed": 0, "skipped": 0}
 
 
 def test_rotation_period_in_hours(client, auth_headers, mock_agent_client, monkeypatch):
-    monkeypatch.setenv("KURRENT_CP_CREDENTIAL_ROTATION_HOURS", "2")
+    monkeypatch.setenv("HEXCHORA_CP_CREDENTIAL_ROTATION_HOURS", "2")
     worker_id, _ = _setup(client, auth_headers, mock_agent_client, age_hours=1)
     assert rotate_due_credentials() == {"rotated": 0, "failed": 0, "skipped": 0}
     _backdate(worker_id, 3)
@@ -157,7 +157,7 @@ def test_rotation_boundary_at_default_period(client, auth_headers, mock_agent_cl
 def test_rotation_skips_non_nvmet_push_na(client, auth_headers, mock_agent_client):
     """目标 Agent 返回 PUSH_NA（无匹配 nvmet host）不能算已送达：跳过轮换、密钥不变。"""
     mock_agent_client.capabilities = lambda: {
-        "base_nqn": "nqn.2026-07.com.test", "cd": False, "backend": "stgt",
+        "base_nqn": "nqn.2026-12.com.test", "cd": False, "backend": "stgt",
     }
     assert client.post("/agents", json=AGENT_BODY, headers=auth_headers).status_code == 201
     worker_id = _create_worker(client, auth_headers)

@@ -23,7 +23,7 @@ usage() {
 
 [[ $# -ge 1 && $# -le 2 ]] || usage
 OUT_ARG="$1"
-ARTIFACT_CN="${2:-kurrent-firmware artifact signing}"
+ARTIFACT_CN="${2:-hexchora-firmware artifact signing}"
 
 command -v openssl >/dev/null || { echo "ERROR: openssl not found" >&2; exit 1; }
 

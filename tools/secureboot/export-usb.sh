@@ -74,7 +74,7 @@ for artifact in "${ARTIFACTS[@]}"; do
     || { echo "ERROR: artifact is not signed by $ARTIFACT_CERT: $artifact" >&2; exit 1; }
 done
 
-DEST="$USB_ROOT/kurrent-secureboot"
+DEST="$USB_ROOT/hexchora-secureboot"
 mkdir -p "$DEST"
 
 for artifact in "${ARTIFACTS[@]}"; do
@@ -85,7 +85,7 @@ cp "$BOOT_CA" "$DEST/boot-ca.crt"
 openssl x509 -in "$ARTIFACT_CERT" -outform DER -out "$DEST/db-cert.cer"
 
 cat > "$DEST/README.txt" <<'EOF'
-kurrent Secure Boot provisioning
+hexchora Secure Boot provisioning
 ===============================
 
 Public material only. No private key is included.

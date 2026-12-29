@@ -41,7 +41,7 @@ def _config_doc(*, san: str = "", ipv6: dict | None = None) -> dict:
     if ipv6 is not None:
         networking["ipv6"] = ipv6
     return {
-        "apiVersion": "kurrent.io/v1",
+        "apiVersion": "hexchora.io/v1",
         "kind": "ControlPlaneConfiguration",
         "metadata": {"name": "test-cp"},
         "spec": {
@@ -109,7 +109,7 @@ def test_effective_cert_san_without_ipv6_is_declared_value():
 
 
 def test_effective_cert_san_does_not_mutate_declaration_file(tmp_path):
-    path = tmp_path / "kurrent.yaml"
+    path = tmp_path / "hexchora.yaml"
     original = yaml.safe_dump(
         _config_doc(san="IP:192.168.80.1,DNS:cp.example", ipv6=_ipv6()),
         sort_keys=False)
@@ -238,8 +238,8 @@ def test_render_listen_snippet_only_declared_families():
 
 def test_write_listen_snippets_ipv6_only_has_no_ipv4_listen(tmp_path, monkeypatch):
     monkeypatch.setattr(config.CONFIG.spec, "networking", _networking_doc(ipv6=True))
-    monkeypatch.setenv("KURRENT_HTTPS_PORT", "8443")
-    monkeypatch.setenv("KURRENT_BOOT_HTTPS_PORT", "9443")
+    monkeypatch.setenv("HEXCHORA_HTTPS_PORT", "8443")
+    monkeypatch.setenv("HEXCHORA_BOOT_HTTPS_PORT", "9443")
     written = crypto_profile.write_listen_snippets(tmp_path)
     assert set(written) == {"http", "https", "boot"}
     assert written["http"].name == "listen-http.conf"
@@ -259,8 +259,8 @@ def test_write_listen_snippets_ipv6_only_has_no_ipv4_listen(tmp_path, monkeypatc
 
 def test_write_listen_snippets_ipv4_only_has_no_ipv6_listen(tmp_path, monkeypatch):
     monkeypatch.setattr(config.CONFIG.spec, "networking", _networking_doc(ipv4=True))
-    monkeypatch.setenv("KURRENT_HTTPS_PORT", "443")
-    monkeypatch.setenv("KURRENT_BOOT_HTTPS_PORT", "4443")
+    monkeypatch.setenv("HEXCHORA_HTTPS_PORT", "443")
+    monkeypatch.setenv("HEXCHORA_BOOT_HTTPS_PORT", "4443")
     written = crypto_profile.write_listen_snippets(tmp_path)
     assert "listen 80;" in written["http"].read_text(encoding="utf-8")
     assert "listen 443 ssl;" in written["https"].read_text(encoding="utf-8")
@@ -271,8 +271,8 @@ def test_write_listen_snippets_ipv4_only_has_no_ipv6_listen(tmp_path, monkeypatc
 
 def test_write_listen_snippets_dual_stack_writes_both(tmp_path, monkeypatch):
     monkeypatch.setattr(config.CONFIG.spec, "networking", _networking_doc(ipv4=True, ipv6=True))
-    monkeypatch.setenv("KURRENT_HTTPS_PORT", "443")
-    monkeypatch.setenv("KURRENT_BOOT_HTTPS_PORT", "4443")
+    monkeypatch.setenv("HEXCHORA_HTTPS_PORT", "443")
+    monkeypatch.setenv("HEXCHORA_BOOT_HTTPS_PORT", "4443")
     written = crypto_profile.write_listen_snippets(tmp_path)
     https = written["https"].read_text(encoding="utf-8")
     assert "listen 443 ssl;" in https
@@ -281,7 +281,7 @@ def test_write_listen_snippets_dual_stack_writes_both(tmp_path, monkeypatch):
 
 def test_ipv6_only_http_redirect_uses_effective_san_without_loopback():
     cfg = ControlPlaneConfiguration.model_validate({
-        "apiVersion": "kurrent.io/v1",
+        "apiVersion": "hexchora.io/v1",
         "kind": "ControlPlaneConfiguration",
         "metadata": {"name": "test-cp"},
         "spec": {
@@ -297,12 +297,12 @@ def test_ipv6_only_http_redirect_uses_effective_san_without_loopback():
 
 
 def test_boot_probe_base_uses_declared_address(monkeypatch):
-    monkeypatch.setenv("KURRENT_HTTPS_PORT", "8443")
+    monkeypatch.setenv("HEXCHORA_HTTPS_PORT", "8443")
     monkeypatch.setattr(config.CONFIG.spec, "networking", _networking_doc(ipv4=True))
     assert config.settings.boot_probe_base == "https://127.0.0.1:8443"
     monkeypatch.setattr(config.CONFIG.spec, "networking", _networking_doc(ipv6=True))
     assert config.settings.boot_probe_base == "https://[fd00:80::2]:8443"
-    assert "kurrent-nginx" not in config.settings.boot_probe_base
+    assert "hexchora-nginx" not in config.settings.boot_probe_base
 
 
 def test_parse_http_url_rejects_empty_port():

@@ -1,8 +1,8 @@
-"""Agent（nvmet 后端）单测夹具：临时 kurrent.yaml + 直接 import app.main。
+"""Agent（nvmet 后端）单测夹具：临时 hexchora.yaml + 直接 import app.main。
 
 storager/agent/app 注入 sys.path（顶层 app 包名与 control_plane.app / nvmet_host_main
-均不冲突），节点声明式配置写为临时 kurrent.yaml 并经 KURRENT_CONFIG_FILE 指向
-（main.py/config.py 顶层 import 即加载，不再读 KURRENT_* 业务 env）。
+均不冲突），节点声明式配置写为临时 hexchora.yaml 并经 HEXCHORA_CONFIG_FILE 指向
+（main.py/config.py 顶层 import 即加载，不再读 HEXCHORA_* 业务 env）。
 PKI 引导跳过：预生成占位 client.crt（长有效期）使 ensure_pki() 走 ready 分支，
 单测不连控制面（引导/轮换/证书落盘由部署集成测试覆盖）。
 """
@@ -22,19 +22,19 @@ sys.path.insert(0, str(PROJECT_ROOT / "tests"))  # pki_testkit 共享工具
 from pki_testkit import gen_pki_dir  # noqa: E402
 
 # TestClient 没有 TLS peer cert；单测跳过 CN/CRL 闸门（闸门本身由 test_component_security 覆盖）
-os.environ["KURRENT_COMPONENT_INSECURE"] = "1"
+os.environ["HEXCHORA_COMPONENT_INSECURE"] = "1"
 # 单测不连控制面：关闭启动吊销自检（自检本身由 tests/component/test_pki_selfcheck 覆盖）
-os.environ["KURRENT_PKI_SELF_CHECK"] = "0"
+os.environ["HEXCHORA_PKI_SELF_CHECK"] = "0"
 
 _STATE = Path(tempfile.mkdtemp(prefix="storager-agent-test-"))
 _PKI_DIR = gen_pki_dir(_STATE / "pki")
 _NODE_ID_FILE = _STATE / "state" / "agent.id"
 _NODE_ID_FILE.parent.mkdir(parents=True, exist_ok=True)
 _NODE_ID_FILE.write_text("0123456789ae\n", encoding="utf-8")
-os.environ["KURRENT_NODE_ID_FILE"] = str(_NODE_ID_FILE)
-_CONF_FILE = _STATE / "kurrent.yaml"
+os.environ["HEXCHORA_NODE_ID_FILE"] = str(_NODE_ID_FILE)
+_CONF_FILE = _STATE / "hexchora.yaml"
 _CONF_FILE.write_text(
-    f"""apiVersion: kurrent.io/v1
+    f"""apiVersion: hexchora.io/v1
 kind: NodeConfiguration
 spec:
   agent:
@@ -42,13 +42,13 @@ spec:
     storagerIp: 192.168.1.10
     advertiseUrl: "https://127.0.0.1:4840"
     diskDir: {_STATE / "disks"}
-    nqnBase: nqn.2026-07.com.test
+    nqnBase: nqn.2026-12.com.test
   controlPlane:
     url: "https://127.0.0.1"
 """,
     encoding="utf-8",
 )
-os.environ["KURRENT_CONFIG_FILE"] = str(_CONF_FILE)
+os.environ["HEXCHORA_CONFIG_FILE"] = str(_CONF_FILE)
 
 import app.config as _cfg  # noqa: E402
 # 容器内路径/凭据常量重定向到测试状态目录：pki/cp-ca/盘目录挂载点/日志/引导凭据属部署清单 compose 职责，
@@ -315,7 +315,7 @@ def backend(fake_host, tmp_path):
     disk_dir.mkdir()
     executor = NvmeofExecutor(host, str(disk_dir), str(tmp_path / "desired.json"),
                               default_port_id="1")
-    b = NvmetBackend(host, executor, str(disk_dir), "nqn.2026-07.com.test")
+    b = NvmetBackend(host, executor, str(disk_dir), "nqn.2026-12.com.test")
     return b, executor, calls
 
 
@@ -330,7 +330,7 @@ def agent_client(monkeypatch, fake_host, tmp_path):
     disk_dir.mkdir()
     executor = NvmeofExecutor(host, str(disk_dir), str(tmp_path / "agent-desired.json"),
                               default_port_id="1")
-    fake = NvmetBackend(host, executor, str(disk_dir), "nqn.2026-07.com.test")
+    fake = NvmetBackend(host, executor, str(disk_dir), "nqn.2026-12.com.test")
     monkeypatch.setattr(routes_mod, "backend", fake)
     routes_mod._backend_probe_cache.update(ts=0.0, value=None)
     client = TestClient(agent_main.app, base_url="https://testserver")

@@ -98,10 +98,10 @@ test('buildJoinCommand：拼接控制面、节点与数据面地址', () => {
       agentId: '7f3a9c2b10de',
       storagerIp: ' fd00:80::10 ',
     }),
-    'kurrent join https://[fd00:80::2] --token tok --agent-id 7f3a9c2b10de --storager-ip fd00:80::10',
+    'hexchora join https://[fd00:80::2] --token tok --agent-id 7f3a9c2b10de --storager-ip fd00:80::10',
   )
   assert.equal(
     buildJoinCommand({ cpUrl: 'https://cp.example.com', token: 'tok', agentId: '7f3a9c2b10de' }),
-    'kurrent join https://cp.example.com --token tok --agent-id 7f3a9c2b10de',
+    'hexchora join https://cp.example.com --token tok --agent-id 7f3a9c2b10de',
   )
 })

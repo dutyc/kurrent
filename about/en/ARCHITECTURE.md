@@ -12,15 +12,15 @@ The system is split along one clean line: the **control plane** handles identity
 
 The brain. A containerized node running:
 
-- the **Control Plane HTTP service** (in-container unix socket `/run/kurrent/cp.sock`, reached by nginx only; no TCP listener) — device ledger & pool, device↔Worker binding, worker lifecycle, storage scheduling (system disk create / delete), boot-variable projection, audit log
+- the **Control Plane HTTP service** (in-container unix socket `/run/hexchora/cp.sock`, reached by nginx only; no TCP listener) — device ledger & pool, device↔Worker binding, worker lifecycle, storage scheduling (system disk create / delete), boot-variable projection, audit log
 - **nginx** (host network; `:443` management entry, `:4443` boot HTTPS, `:80` redirect only) — WebUI SPA, management API (`/api/cp/`), boot-chain bare paths (`/devices/…`, `/boot-vars`) and iPXE menus (`/tftp/`); listener address families follow the `spec.networking` declaration
 - **dnsmasq** (host network) — DHCP/DHCPv6, RA, TFTP/TFTPv6 and boot-file distribution
 - the **Web UI** — one client of the REST API, not a separate system; it authenticates with a session cookie
-- the **CLI** (`kurrent`) — `config print` emits the declaration → `init` converges the control plane → `token create` issues bootstrap credentials → `join` brings a node in
+- the **CLI** (`hexchora`) — `config print` emits the declaration → `init` converges the control plane → `token create` issues bootstrap credentials → `join` brings a node in
 
 All runtime containers use host networking and listen directly on host ports.
 
-Control-plane ledgers, sessions, users and both audit streams are persisted in `control-plane/state/kurrent.db` (SQLite, WAL, 0600) under the state root outside the repository; key material and derived files stay on disk. The system state root is `/var/lib/kurrent` (root 0700) and the deployment record is `<state>/deployment.yaml`. The in-repository `control_plane/kurrent.yaml` is the source declaration; a system deployment installs it at `/etc/kurrent/kurrent.yaml` through `kurrent init --system` and mounts it read-only, and artifacts such as `dnsmasq.conf` are rendered from it at control-plane startup. State is decoupled from the repository, so moving or renaming the checkout does not change the deployment. Every capability is exposed as REST — the Web UI and the CLI are just clients of it.
+Control-plane ledgers, sessions, users and both audit streams are persisted in `control-plane/state/hexchora.db` (SQLite, WAL, 0600) under the state root outside the repository; key material and derived files stay on disk. The system state root is `/var/lib/hexchora` (root 0700) and the deployment record is `<state>/deployment.yaml`. The in-repository `control_plane/hexchora.yaml` is the source declaration; a system deployment installs it at `/etc/hexchora/hexchora.yaml` through `hexchora init --system` and mounts it read-only, and artifacts such as `dnsmasq.conf` are rendered from it at control-plane startup. State is decoupled from the repository, so moving or renaming the checkout does not change the deployment. Every capability is exposed as REST — the Web UI and the CLI are just clients of it.
 
 ### Storager
 
@@ -73,9 +73,9 @@ Two orthogonal layers of trust.
 
 **① Management-plane authentication** — three credential types tried in order, all producing one `Identity{name, groups, method, class}`:
 
-- mTLS client certificate (nginx validates the chain and passes DN / issuer / serial / fingerprint / class through; CN = user, groups resolved from the `users` table in `state/kurrent.db`; `POST /pki/users/{cn}` issues one for a registered user; users-CA revocation goes through a CRL (per serial is supported) and is rejected on the next handshake; the CRL is re-signed every 12 hours and reloaded by an in-container nginx watcher)
+- mTLS client certificate (nginx validates the chain and passes DN / issuer / serial / fingerprint / class through; CN = user, groups resolved from the `users` table in `state/hexchora.db`; `POST /pki/users/{cn}` issues one for a registered user; users-CA revocation goes through a CRL (per serial is supported) and is rejected on the next handshake; the CRL is re-signed every 12 hours and reloaded by an in-container nginx watcher)
 - management token (Bearer; only a sha256 digest is stored; scopes `admin` / `readonly` / `enroll`; TTL defaults to 24 hours, max 30 days; `last_used_at` is written back with throttling)
-- server-side session (the `__Host-kurrent_session` cookie carries only `{jti, exp, epoch}`; identity and groups come from the `sessions` table in `state/kurrent.db`; 12-hour TTL, deleting the registry entry invalidates the next request, with per-session and sign-out-all revocation)
+- server-side session (the `__Host-hexchora_session` cookie carries only `{jti, exp, epoch}`; identity and groups come from the `sessions` table in `state/hexchora.db`; 12-hour TTL, deleting the registry entry invalidates the next request, with per-session and sign-out-all revocation)
 
 Credentials are split into three independent roots: `users` (human certificates), `nodes` (agent / nvmet-host), and `control` (control-plane clients). nginx trusts only the users + nodes public bundle and derives the principal class (`human` / `component`) from the certificate issuer; every control-plane route declares its accepted classes and **denies by default** — component certificates cannot reach the management plane, and human certificates cannot call `/enroll/renew`. Bootstrap tokens are bound to a node identity (`agent_id`) and are **single-use by default** (60-minute TTL; bulk onboarding opts into `max_uses` explicitly); the old "any node can use it" generic token no longer exists.
 
@@ -83,7 +83,7 @@ Component certificates are revocable immediately: they are registered by serial 
 
 Authorization: read requests only need to be authenticated; write requests require the `admin` group. A token with the `enroll` scope may only issue bootstrap tokens, never admin tokens. Self-bootstrap: at startup the control plane creates the three CAs, signs the admin certificate with the users CA (CN=admin, no O) and renders `admin.conf`, and records the admin group mapping in the `users` table.
 
-**Audit and alarms**: every request appends one record to the auth audit table in `state/kurrent.db` (principal class / principal / issuer / serial / fingerprint / route / decision / reason / request_id) with no secrets or token plaintext; if the write fails the request returns `503` (fail-closed). Eight detections are written as `event=alarm`: boot credential `injected && !verified`, component/control on a management route, unknown issuer / CRL hit (CRL rejection happens at the nginx handshake layer; the audit
+**Audit and alarms**: every request appends one record to the auth audit table in `state/hexchora.db` (principal class / principal / issuer / serial / fingerprint / route / decision / reason / request_id) with no secrets or token plaintext; if the write fails the request returns `503` (fail-closed). Eight detections are written as `event=alarm`: boot credential `injected && !verified`, component/control on a management route, unknown issuer / CRL hit (CRL rejection happens at the nginx handshake layer; the audit
 records issuer evidence that reaches the app), an authentication-failure burst, bootstrap identity/CN mismatch, user/admin certificate issuance / CRL update / CA generation, user-directory changes, and audit write failure.
 
 **Trust premise**: `X-Client-Cert-*` and `X-Client-Class` headers are only trusted from nginx (cleared by default on every other proxied location), so **443 is the only external entry and the control plane listens on a unix socket only** — remove either one and an administrator identity can be forged.

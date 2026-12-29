@@ -2,7 +2,7 @@
 package command
 
 import (
-	"kurrent/cli/internal/deploy"
+	"hexchora/cli/internal/deploy"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,8 +17,8 @@ func TestConfigValidateControlPlane(t *testing.T) {
 	}
 	log := readLog(t, logFile)
 	for _, want := range []string{
-		"compose --project-name kurrent build kurrent-control-plane",
-		"kurrent-control-plane -m app.core.config_tool validate",
+		"compose --project-name hexchora build hexchora-control-plane",
+		"hexchora-control-plane -m app.core.config_tool validate",
 	} {
 		if !strings.Contains(log, want) {
 			t.Errorf("missing call %s\n%s", want, log)
@@ -32,19 +32,19 @@ func TestConfigValidateWithoutStateRoot(t *testing.T) {
 	}
 	repo, cp, _, logFile := newFakeRepo(t)
 	writeControlPlaneConfig(t, cp, cpYAML)
-	t.Setenv("KURRENT_STATE_DIR", "")
-	t.Setenv("KURRENT_DEPLOYMENT_FILE", "")
+	t.Setenv("HEXCHORA_STATE_DIR", "")
+	t.Setenv("HEXCHORA_DEPLOYMENT_FILE", "")
 	if err := configInspect("validate", parseConfigArgs(t, "--dir", repo)); err != nil {
 		t.Fatal(err)
 	}
-	if log := readLog(t, logFile); !strings.Contains(log, "build kurrent-control-plane") {
+	if log := readLog(t, logFile); !strings.Contains(log, "build hexchora-control-plane") {
 		t.Fatalf("validation did not run:\n%s", log)
 	}
 }
 
 func TestConfigShowNode(t *testing.T) {
 	repo, _, storager, logFile := newFakeRepo(t)
-	if err := os.WriteFile(filepath.Join(storager, "kurrent.yaml"), []byte(nodeYAML), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(storager, "hexchora.yaml"), []byte(nodeYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	var runErr error
@@ -61,11 +61,11 @@ func TestConfigShowNode(t *testing.T) {
 	if !strings.Contains(log, "storager-agent -m app.config_tool show") {
 		t.Errorf("node image show was not called:\n%s", log)
 	}
-	if !strings.Contains(log, filepath.Join(repo, "storager", "nvmeof")+" compose --project-name kurrent-storage build storager-agent") {
+	if !strings.Contains(log, filepath.Join(repo, "storager", "nvmeof")+" compose --project-name hexchora-storage build storager-agent") {
 		t.Errorf("node default backend must use the nvmeof compose:\n%s", log)
 	}
 	// 节点 compose 的挂载源以 ${VAR:?} 声明：校验镜像的 build 也必须拿到插值变量
-	if !strings.Contains(log, "compose --project-name kurrent-storage build storager-agent KURRENT_DISK_DIR=/mnt/disks") {
+	if !strings.Contains(log, "compose --project-name hexchora-storage build storager-agent HEXCHORA_DISK_DIR=/mnt/disks") {
 		t.Errorf("node validation image build is missing interpolated env:\n%s", log)
 	}
 }
@@ -73,14 +73,14 @@ func TestConfigShowNode(t *testing.T) {
 func TestConfigDispatchNodeBackendComposeDir(t *testing.T) {
 	repo, _, storager, logFile := newFakeRepo(t)
 	stgt := strings.Replace(nodeYAML, "backend: nvmet", "backend: stgt", 1)
-	if err := os.WriteFile(filepath.Join(storager, "kurrent.yaml"), []byte(stgt), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(storager, "hexchora.yaml"), []byte(stgt), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := configInspect("validate", parseConfigArgs(t, "--dir", repo, "--node")); err != nil {
 		t.Fatal(err)
 	}
 	log := readLog(t, logFile)
-	if !strings.Contains(log, filepath.Join(repo, "storager", "iscsi")+" compose --project-name kurrent-storage build storager-agent") {
+	if !strings.Contains(log, filepath.Join(repo, "storager", "iscsi")+" compose --project-name hexchora-storage build storager-agent") {
 		t.Errorf("stgt backend must use the iscsi compose:\n%s", log)
 	}
 }

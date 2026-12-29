@@ -14,16 +14,16 @@ from pathlib import Path
 import pytest
 
 # Windows 路径段不允许冒号（WinError 267）：mock configfs 的 NQN 用点分隔（真实 NQN 冒号语义不受影响）
-NQN = "nqn.2026-07.com.test.worker-01.ubuntu"
+NQN = "nqn.2026-12.com.test.worker-01.ubuntu"
 BACKING = "/srv/iscsi/worker-01.ubuntu.img"
 # device_path 由宿主按默认盘目录前缀重拼
 DEVICE_PATH = "/srv/nvmet-disks/worker-01.ubuntu.img"
-HOST_NQN = "nqn.2026-07.com.kurrent.host.worker-01"
-HOST_NQN_2 = "nqn.2026-07.com.kurrent.host.worker-02"
+HOST_NQN = "nqn.2026-12.com.hexchora.host.worker-01"
+HOST_NQN_2 = "nqn.2026-12.com.hexchora.host.worker-02"
 SECRET = "DHHC-1:01:YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXo="
 SECRET_2 = "DHHC-1:01:bmV3c2VjcmV0bmV3c2VjcmV0bmV3c2VjcmV0"
 # 多盘同 worker：同一 hostnqn 被两个子系统（两块盘）共用
-NQN_B = "nqn.2026-07.com.test.worker-01-b.ubuntu"
+NQN_B = "nqn.2026-12.com.test.worker-01-b.ubuntu"
 BACKING_B = "/srv/iscsi/worker-01-b.ubuntu.img"
 DEVICE_PATH_B = "/srv/nvmet-disks/worker-01-b.ubuntu.img"
 PSK_HEX = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -188,11 +188,11 @@ def test_config_url_validation_requires_bracketed_ipv6(nvmet):
 
     def node(url):
         return {
-            "apiVersion": "kurrent.io/v1",
+            "apiVersion": "hexchora.io/v1",
             "kind": "NodeConfiguration",
             "spec": {
                 "agent": {"storagerIp": "192.168.1.10", "diskDir": "/tmp/disks",
-                          "nqnBase": "nqn.2026-07.com.test"},
+                          "nqnBase": "nqn.2026-12.com.test"},
                 "controlPlane": {"url": url},
             },
         }
@@ -815,7 +815,7 @@ def test_set_host_key_creates_global_only(client, configfs):
 
 
 def test_set_host_key_invalid(client, configfs):
-    bad = "nqn.2026-07.com.test:../../hosts"
+    bad = "nqn.2026-12.com.test:../../hosts"
     assert client.post("/hosts", json={"hostnqn": bad, "secret": SECRET}).status_code == 400
     assert client.post("/hosts", json={"hostnqn": "", "secret": SECRET}).status_code == 400
     assert client.post("/hosts", json={"hostnqn": HOST_NQN, "secret": ""}).status_code == 400
@@ -1320,11 +1320,11 @@ def test_gc_orphan_tls_keys(configfs, nvmet, keyring):
     """启动 GC：只清无对应子系统的 key，不动仍存在子系统的 key。"""
     os.makedirs(configfs / "subsystems" / NQN, exist_ok=True)
     keyring.set_key(HOST_NQN, NQN, bytes.fromhex(PSK_HEX))
-    keyring.set_key(HOST_NQN, "nqn.2026-07.com.test.gone", bytes.fromhex(PSK_HEX))
+    keyring.set_key(HOST_NQN, "nqn.2026-12.com.test.gone", bytes.fromhex(PSK_HEX))
     removed = nvmet.manager.gc_orphan_tls_keys()
-    assert (HOST_NQN, "nqn.2026-07.com.test.gone") in removed
+    assert (HOST_NQN, "nqn.2026-12.com.test.gone") in removed
     assert (HOST_NQN, NQN) in keyring.keys
-    assert (HOST_NQN, "nqn.2026-07.com.test.gone") not in keyring.keys
+    assert (HOST_NQN, "nqn.2026-12.com.test.gone") not in keyring.keys
 
 
 # ============================ 路径穿越与非法输入 ============================
@@ -1332,13 +1332,13 @@ def test_gc_orphan_tls_keys(configfs, nvmet, keyring):
 
 def test_subsystem_nqn_traversal_rejected(client, configfs):
     """NQN 直接拼进 configfs 路径：非 nqn. 形态、含 `..` 或分隔符一律 400。"""
-    for nqn in ("nqn.2026-07.com.test:../../probe", "nqn.2026-07.com.test:..",
-                "nqn.2026-07.com.test/a", "probe"):
+    for nqn in ("nqn.2026-12.com.test:../../probe", "nqn.2026-12.com.test:..",
+                "nqn.2026-12.com.test/a", "probe"):
         res = client.post("/subsystems", json={"nqn": nqn})
         assert res.status_code == 400, nqn
     base = configfs / "subsystems"
     assert not base.exists() or list(base.iterdir()) == []
-    assert client.delete("/subsystems/nqn.2026-07.com.test:..").status_code == 400
+    assert client.delete("/subsystems/nqn.2026-12.com.test:..").status_code == 400
 
 
 def test_namespace_nsid_traversal_rejected(client, nvmet, configfs):
@@ -1354,7 +1354,7 @@ def test_namespace_nsid_traversal_rejected(client, nvmet, configfs):
 def test_host_nqn_traversal_rejected(client, configfs, keyring, tls_port):
     """hostnqn 拼进 hosts/<hostnqn> 与 keyring identity：含 `..`/分隔符一律 400，且不落盘。"""
     client.post("/subsystems", json={"nqn": NQN})
-    bad = "nqn.2026-07.com.test:../../hosts"
+    bad = "nqn.2026-12.com.test:../../hosts"
     assert client.post("/hosts", json={"hostnqn": bad, "secret": SECRET}).status_code == 400
     assert client.put(f"/subsystems/{NQN}/hosts",
                       json={"hostnqn": bad}).status_code == 400
@@ -1464,9 +1464,9 @@ def test_key_serials_describe_linked_key_missing_from_proc(nvmet, tmp_path, monk
 def test_operation_id_header_logged_and_echoed(client, caplog):
     with caplog.at_level("INFO", logger="nvmet-host"):
         res = client.get("/capabilities",
-                         headers={"X-Kurrent-Operation-Id": "op-trace-1"})
+                         headers={"X-Hexchora-Operation-Id": "op-trace-1"})
     assert res.status_code == 200
-    assert res.headers.get("X-Kurrent-Operation-Id") == "op-trace-1"
+    assert res.headers.get("X-Hexchora-Operation-Id") == "op-trace-1"
     assert any("operation_id=op-trace-1" in rec.getMessage() for rec in caplog.records)
 
 
@@ -1477,7 +1477,7 @@ def test_ensure_strict_and_enable_namespace_routes(client, configfs, tls_port):
     res = client.put(f"/subsystems/{NQN}/strict")
     assert res.status_code == 200 and res.json()["allow_any_host"] is False
     assert (sub / "attr_allow_any_host").read_text().strip() == "0"
-    assert client.put("/subsystems/nqn.2026-07.com.absent/strict").status_code == 404
+    assert client.put("/subsystems/nqn.2026-12.com.absent/strict").status_code == 404
 
     assert client.post(f"/subsystems/{NQN}/namespaces",
                        json={"nsid": 1, "backing": BACKING}).status_code == 201

@@ -2,7 +2,7 @@
 
 生成时机：控制面启动时（main.py 钩子）。yml 变更 → 重启控制面即覆盖 conf；
 dnsmasq 容器挂载本文件（docker-compose.yml
-${KURRENT_STATE_DIR}/control-plane/dnsmasq/dnsmasq.conf:/etc/dnsmasq.conf）。
+${HEXCHORA_STATE_DIR}/control-plane/dnsmasq/dnsmasq.conf:/etc/dnsmasq.conf）。
 dnsmasq.conf 只在进程启动时读取，改 networking 需重启 dnsmasq 容器；而 hosts 台账
 （dhcp-hostsfile）由 dnsmasq 自己监听文件变化，控制面不需要 reload。
 
@@ -21,7 +21,7 @@ from ..core.utils import align_owner
 log = logging.getLogger("control-plane")
 
 _HEADER = """\
-# Generated from control_plane/kurrent.yaml spec.networking when the control plane starts; do not edit.
+# Generated from control_plane/hexchora.yaml spec.networking when the control plane starts; do not edit.
 # Authoritative source: {source}
 
 # Listen on the declared interface (effective with host networking; from spec.networking.interface)

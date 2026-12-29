@@ -11,7 +11,7 @@
 - alarm：同类告警写入节流（防告警本身成为审计写入放大源）；
 - *_alarm：对应限速的告警节流（同一来源每分钟一次，global 为全局限一次）。
 
-阈值可用 KURRENT_CP_RATE_LIMIT_<SCOPE> 覆盖（每分钟次数，<=0 关闭）。
+阈值可用 HEXCHORA_CP_RATE_LIMIT_<SCOPE> 覆盖（每分钟次数，<=0 关闭）。
 """
 
 import os
@@ -35,7 +35,7 @@ _BUCKETS: dict[tuple[str, str], deque[float]] = {}
 
 
 def limit_for(scope: str) -> int:
-    raw = os.getenv(f"KURRENT_CP_RATE_LIMIT_{scope.upper()}")
+    raw = os.getenv(f"HEXCHORA_CP_RATE_LIMIT_{scope.upper()}")
     default = DEFAULT_LIMITS.get(scope, 0)
     if raw is None:
         return default

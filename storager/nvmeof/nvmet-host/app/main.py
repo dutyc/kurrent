@@ -1,6 +1,6 @@
 """nvmet 宿主管理服务（NVMe-oF 存储接入 C4：宿主原生 nvmet + Agent HTTP 调用）。
 
-运行形态：容器 `kurrent-nvmet-host`（`storager/nvmeof/docker-compose.yml`）——host 网络模式，
+运行形态：容器 `hexchora-nvmet-host`（`storager/nvmeof/docker-compose.yml`）——host 网络模式，
 管理面只监听共享卷 UDS（`config.DEFAULT_HOST_SOCKET`，无 TCP 面），提供 mTLS（nodes CA，与 agent 同构：派生
 bootstrap token 引导 + 证书轮换 + 客户端证书鉴权；token 绑 agent_id、TTL 内可复用）；因 Ubuntu
 docker-default AppArmor 会拒绝 configfs 写入，容器需豁免 AppArmor（见 nvmet-host README）。
@@ -1218,7 +1218,7 @@ app = FastAPI(title="nvmet-host")
 
 @app.middleware("http")
 async def operation_trace(request: Request, call_next):
-    operation_id = request.headers.get("x-kurrent-operation-id", "")
+    operation_id = request.headers.get("x-hexchora-operation-id", "")
     response = await call_next(request)
     if response.status_code >= 400:
         log.warning("request %s %s failed status=%s operation_id=%s",
@@ -1229,7 +1229,7 @@ async def operation_trace(request: Request, call_next):
                  request.method, request.url.path, response.status_code,
                  operation_id)
     if operation_id:
-        response.headers["X-Kurrent-Operation-Id"] = operation_id
+        response.headers["X-Hexchora-Operation-Id"] = operation_id
     return response
 
 

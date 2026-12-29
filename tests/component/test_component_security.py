@@ -71,52 +71,52 @@ def _scope(*, cn: str, issuer: str, serial: int) -> dict:
 
 
 def test_peer_identity_parses_cn_issuer_serial():
-    ident = agent_security.peer_identity(_scope(cn="control-plane", issuer="kurrent-ca-control",
+    ident = agent_security.peer_identity(_scope(cn="control-plane", issuer="hexchora-ca-control",
                                                 serial=0x1A))
-    assert (ident.cn, ident.issuer_cn, ident.serial) == ("control-plane", "kurrent-ca-control", 26)
+    assert (ident.cn, ident.issuer_cn, ident.serial) == ("control-plane", "hexchora-ca-control", 26)
     assert agent_security.peer_identity({}) is None
 
 
 def test_verify_peer_allows_valid_and_denies(monkeypatch):
     monkeypatch.delenv(agent_security.INSECURE_ENV, raising=False)
-    key, ca = _ca("kurrent-ca-control")
+    key, ca = _ca("hexchora-ca-control")
     store = agent_security.CrlStore()
     store.update("control", x509.load_pem_x509_crl(
         _crl(key, ca, revoked=[99]).encode()))
-    kwargs = dict(allowed_cns={"control-plane"}, issuer_cn="kurrent-ca-control",
+    kwargs = dict(allowed_cns={"control-plane"}, issuer_cn="hexchora-ca-control",
                   crl_kind="control", store=store)
 
     ident = agent_security.verify_peer(
-        _scope(cn="control-plane", issuer="kurrent-ca-control", serial=10), **kwargs)
+        _scope(cn="control-plane", issuer="hexchora-ca-control", serial=10), **kwargs)
     assert ident.cn == "control-plane"
 
     with pytest.raises(HTTPException) as exc:
         agent_security.verify_peer(
-            _scope(cn="control-plane", issuer="kurrent-ca-users", serial=10), **kwargs)
+            _scope(cn="control-plane", issuer="hexchora-ca-users", serial=10), **kwargs)
     assert exc.value.status_code == 403
 
     with pytest.raises(HTTPException) as exc:
         agent_security.verify_peer(
-            _scope(cn="agent-x", issuer="kurrent-ca-control", serial=10), **kwargs)
+            _scope(cn="agent-x", issuer="hexchora-ca-control", serial=10), **kwargs)
     assert exc.value.status_code == 403
 
     with pytest.raises(HTTPException) as exc:
         agent_security.verify_peer(
-            _scope(cn="control-plane", issuer="kurrent-ca-control", serial=99), **kwargs)
+            _scope(cn="control-plane", issuer="hexchora-ca-control", serial=99), **kwargs)
     assert exc.value.status_code == 403
     assert "revoked" in exc.value.detail
 
 
 def test_verify_peer_fails_closed_without_fresh_crl(monkeypatch):
     monkeypatch.delenv(agent_security.INSECURE_ENV, raising=False)
-    scope = _scope(cn="control-plane", issuer="kurrent-ca-control", serial=10)
-    kwargs = dict(allowed_cns={"control-plane"}, issuer_cn="kurrent-ca-control",
+    scope = _scope(cn="control-plane", issuer="hexchora-ca-control", serial=10)
+    kwargs = dict(allowed_cns={"control-plane"}, issuer_cn="hexchora-ca-control",
                   crl_kind="control", store=agent_security.CrlStore())
     with pytest.raises(HTTPException) as exc:
         agent_security.verify_peer(scope, **kwargs)
     assert exc.value.status_code == 503
 
-    key, ca = _ca("kurrent-ca-control")
+    key, ca = _ca("hexchora-ca-control")
     expired = agent_security.CrlStore()
     expired.update("control", x509.load_pem_x509_crl(
         _crl(key, ca, next_update_days=-1).encode()))
@@ -130,8 +130,8 @@ def test_verify_peer_fails_closed_without_fresh_crl(monkeypatch):
 
 
 def test_write_crls_validates_issuer_and_updates_store(tmp_path):
-    nodes_key, nodes_ca = _ca("kurrent-ca-nodes")
-    control_key, control_ca = _ca("kurrent-ca-control")
+    nodes_key, nodes_ca = _ca("hexchora-ca-nodes")
+    control_key, control_ca = _ca("hexchora-ca-control")
     (tmp_path / "ca-nodes.crt").write_bytes(nodes_ca.public_bytes(serialization.Encoding.PEM))
     (tmp_path / "ca-control.crt").write_bytes(control_ca.public_bytes(serialization.Encoding.PEM))
     store = agent_security.CrlStore()
@@ -155,9 +155,9 @@ def test_write_crls_validates_issuer_and_updates_store(tmp_path):
 @pytest.mark.parametrize("mod", [agent_security, nvmet_security])
 def test_write_crls_merges_multiple_roots(mod, tmp_path):
     """拼接 CA 包与 CRL 包：每张 CRL 按签发根验签，吊销集合并集、next_update 取最早。"""
-    key1, ca1 = _ca("kurrent-ca-nodes")
-    key2, ca2 = _ca("kurrent-ca-nodes")
-    control_key, control_ca = _ca("kurrent-ca-control")
+    key1, ca1 = _ca("hexchora-ca-nodes")
+    key2, ca2 = _ca("hexchora-ca-nodes")
+    control_key, control_ca = _ca("hexchora-ca-control")
     ca_bundle = (ca1.public_bytes(serialization.Encoding.PEM)
                  + ca2.public_bytes(serialization.Encoding.PEM)).decode()
     crl_bundle = (_crl(key1, ca1, revoked=[7], next_update_days=30)
@@ -207,9 +207,9 @@ def test_write_text_replace_failure_cleans_temp(mod, tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("mod", [agent_security, nvmet_security])
 def test_write_crls_rejects_untrusted_root(mod, tmp_path):
-    key1, ca1 = _ca("kurrent-ca-nodes")
-    rogue_key, rogue_ca = _ca("kurrent-ca-nodes")
-    control_key, control_ca = _ca("kurrent-ca-control")
+    key1, ca1 = _ca("hexchora-ca-nodes")
+    rogue_key, rogue_ca = _ca("hexchora-ca-nodes")
+    control_key, control_ca = _ca("hexchora-ca-control")
     (tmp_path / "ca-nodes.crt").write_bytes(ca1.public_bytes(serialization.Encoding.PEM))
     (tmp_path / "ca-control.crt").write_bytes(control_ca.public_bytes(serialization.Encoding.PEM))
     store = mod.CrlStore()
@@ -224,11 +224,11 @@ def test_write_crls_rejects_untrusted_root(mod, tmp_path):
 @pytest.mark.parametrize("mod", [agent_security, nvmet_security])
 def test_write_crls_rejects_forged_signature(mod, tmp_path):
     """issuer 名称可伪造：签名必须用本地信任锚公钥验过才落盘。"""
-    nodes_key, nodes_ca = _ca("kurrent-ca-nodes")
-    control_key, control_ca = _ca("kurrent-ca-control")
+    nodes_key, nodes_ca = _ca("hexchora-ca-nodes")
+    control_key, control_ca = _ca("hexchora-ca-control")
     (tmp_path / "ca-nodes.crt").write_bytes(nodes_ca.public_bytes(serialization.Encoding.PEM))
     (tmp_path / "ca-control.crt").write_bytes(control_ca.public_bytes(serialization.Encoding.PEM))
-    forged_key, _ = _ca("kurrent-ca-nodes")
+    forged_key, _ = _ca("hexchora-ca-nodes")
     store = mod.CrlStore()
     with pytest.raises(ValueError, match="signature mismatch"):
         mod.write_crls(tmp_path, {
@@ -241,8 +241,8 @@ def test_write_crls_rejects_forged_signature(mod, tmp_path):
 
 def test_write_crls_aligns_owner_to_state_directory(tmp_path, monkeypatch):
     """CRL 由 root 容器写入宿主挂载：每次落盘后都要把属主对齐状态目录。"""
-    nodes_key, nodes_ca = _ca("kurrent-ca-nodes")
-    control_key, control_ca = _ca("kurrent-ca-control")
+    nodes_key, nodes_ca = _ca("hexchora-ca-nodes")
+    control_key, control_ca = _ca("hexchora-ca-control")
     (tmp_path / "ca-nodes.crt").write_bytes(nodes_ca.public_bytes(serialization.Encoding.PEM))
     (tmp_path / "ca-control.crt").write_bytes(control_ca.public_bytes(serialization.Encoding.PEM))
     calls = []
@@ -291,13 +291,13 @@ def test_server_context_requires_client_cert(tmp_path):
 
 def test_nvmet_host_gate_uses_nodes_issuer(monkeypatch):
     monkeypatch.delenv(nvmet_security.INSECURE_ENV, raising=False)
-    key, ca = _ca("kurrent-ca-nodes")
+    key, ca = _ca("hexchora-ca-nodes")
     store = nvmet_security.CrlStore()
     store.update("nodes", x509.load_pem_x509_crl(_crl(key, ca).encode()))
     ident = nvmet_security.verify_peer(
-        _scope(cn="agent-23456789abcd", issuer="kurrent-ca-nodes", serial=1),
+        _scope(cn="agent-23456789abcd", issuer="hexchora-ca-nodes", serial=1),
         allowed_cns={"agent-23456789abcd", "nvmet-23456789abcd"},
-        issuer_cn="kurrent-ca-nodes", crl_kind="nodes", store=store)
+        issuer_cn="hexchora-ca-nodes", crl_kind="nodes", store=store)
     assert ident.cn == "agent-23456789abcd"
 
 

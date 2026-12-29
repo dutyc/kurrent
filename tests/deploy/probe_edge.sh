@@ -3,14 +3,14 @@
 # token scope、CRL 落盘与审计字段。前置：docker compose up -d 已运行；宿主机有 curl/python3/ss。
 #
 # 管理地址（默认取 admin.conf 的 server，否则 127.0.0.1）：
-#   KURRENT_MANAGEMENT_ADDR=192.168.80.2 bash tests/deploy/probe_edge.sh
-#   KURRENT_MANAGEMENT_ADDR='[fd00:80::2]' bash tests/deploy/probe_edge.sh
-#   KURRENT_MANAGEMENT_ADDR='[::1]' bash tests/deploy/probe_edge.sh
+#   HEXCHORA_MANAGEMENT_ADDR=192.168.80.2 bash tests/deploy/probe_edge.sh
+#   HEXCHORA_MANAGEMENT_ADDR='[fd00:80::2]' bash tests/deploy/probe_edge.sh
+#   HEXCHORA_MANAGEMENT_ADDR='[::1]' bash tests/deploy/probe_edge.sh
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 # 运行时状态在仓库外的状态根；旧布局仍在仓库内时回退到 control_plane/state。
-STATE="${KURRENT_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/kurrent}"
+STATE="${HEXCHORA_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/hexchora}"
 if [ -f "$STATE/control-plane/state/admin.conf" ]; then
     ADMIN_STATE="$STATE/control-plane/state"
 else
@@ -20,7 +20,7 @@ CERT="$ADMIN_STATE/pki/users/admin/client.crt"
 KEY="$ADMIN_STATE/pki/users/admin/client.key"
 
 # 管理地址：显式环境变量优先；否则从 admin.conf 的 server 字段取主机与端口；最后回退 127.0.0.1。
-MANAGEMENT_RAW="${KURRENT_MANAGEMENT_ADDR:-}"
+MANAGEMENT_RAW="${HEXCHORA_MANAGEMENT_ADDR:-}"
 if [ -z "$MANAGEMENT_RAW" ] && [ -f "$ADMIN_STATE/admin.conf" ]; then
     ADMIN_SERVER=$(sed -n 's/^server:[[:space:]]*//p' "$ADMIN_STATE/admin.conf" | head -n 1)
     if [ -n "$ADMIN_SERVER" ]; then
@@ -97,19 +97,19 @@ check_code() { # 期望码 描述 实际码
 }
 
 # ── I1：管理面没有 TCP 监听 ──
-if docker exec kurrent-control-plane test -S /run/kurrent/cp.sock; then
+if docker exec hexchora-control-plane test -S /run/hexchora/cp.sock; then
     pass "control-plane unix socket exists"
 else
     fail "control-plane unix socket missing"
 fi
 check_code 000 "host ${MGMT_HOST}:4839 unreachable" "$(code "${MGMT_HTTP}:4839/healthz")"
-DNSMASQ_RUNNING=$(docker inspect --format '{{.State.Running}}' kurrent-dnsmasq 2>/dev/null || true)
+DNSMASQ_RUNNING=$(docker inspect --format '{{.State.Running}}' hexchora-dnsmasq 2>/dev/null || true)
 if [ "$DNSMASQ_RUNNING" != "true" ]; then
     fail "dnsmasq container is not running; cannot verify ${MGMT_HOST}:4839 unreachable"
-elif ! docker exec kurrent-dnsmasq sh -c 'command -v wget >/dev/null 2>&1'; then
+elif ! docker exec hexchora-dnsmasq sh -c 'command -v wget >/dev/null 2>&1'; then
     fail "dnsmasq container has no wget; cannot verify ${MGMT_HOST}:4839 unreachable"
 else
-    DNSMASQ_WGET_ERR=$(docker exec kurrent-dnsmasq wget -q -T 2 -O- "${MGMT_HTTP}:4839/healthz" 2>&1 >/dev/null)
+    DNSMASQ_WGET_ERR=$(docker exec hexchora-dnsmasq wget -q -T 2 -O- "${MGMT_HTTP}:4839/healthz" 2>&1 >/dev/null)
     DNSMASQ_WGET_RC=$?
     case "$DNSMASQ_WGET_RC" in
         0)
@@ -132,7 +132,7 @@ else
 fi
 
 # ── I11：PEP 不持有 CA 私钥 ──
-if docker exec kurrent-webui test -e /etc/nginx/pki/ca.key; then
+if docker exec hexchora-webui test -e /etc/nginx/pki/ca.key; then
     fail "ca.key is present in the nginx container"
 else
     pass "ca.key is not present in the nginx container"
@@ -174,9 +174,9 @@ COMP_CERT="" COMP_KEY=""
 for dir in "$ADMIN_STATE"/pki/components/agent-*; do
     [ -d "$dir" ] || continue
     name=$(basename "$dir")
-    docker cp "kurrent-control-plane:/app/state/pki/components/$name/client.crt" \
+    docker cp "hexchora-control-plane:/app/state/pki/components/$name/client.crt" \
         "$COMP_TMP/client.crt" >/dev/null 2>&1
-    docker cp "kurrent-control-plane:/app/state/pki/components/$name/client.key" \
+    docker cp "hexchora-control-plane:/app/state/pki/components/$name/client.key" \
         "$COMP_TMP/client.key" >/dev/null 2>&1
     if [ -s "$COMP_TMP/client.crt" ] && [ -s "$COMP_TMP/client.key" ]; then
         COMP_CERT="$COMP_TMP/client.crt"
@@ -195,8 +195,8 @@ check_code 403 "human certificate cannot renew (class=human)" \
         "$BASE/api/cp/enroll/renew")"
 
 # ── 信任锚：nginx 只拿到 users+nodes 公钥包，无任何私钥 ──
-if docker exec kurrent-webui test -s /etc/nginx/pki/ca-bundle.pem; then
-    BUNDLE=$(docker exec kurrent-webui sh -c \
+if docker exec hexchora-webui test -s /etc/nginx/pki/ca-bundle.pem; then
+    BUNDLE=$(docker exec hexchora-webui sh -c \
         'grep -c "BEGIN CERTIFICATE" /etc/nginx/pki/ca-bundle.pem' 2>/dev/null)
     if [ "$BUNDLE" = 2 ]; then
         pass "nginx trust bundle contains both users and nodes roots"
@@ -206,7 +206,7 @@ if docker exec kurrent-webui test -s /etc/nginx/pki/ca-bundle.pem; then
 else
     fail "nginx container is missing /etc/nginx/pki/ca-bundle.pem"
 fi
-NGINX_KEYS=$(docker exec kurrent-webui sh -c \
+NGINX_KEYS=$(docker exec hexchora-webui sh -c \
     'for f in /etc/nginx/pki/*.key; do [ -e "$f" ] && printf "%s\n" "$f"; done; exit 0')
 NGINX_KEYS_RC=$?
 if [ "$NGINX_KEYS_RC" -ne 0 ]; then
@@ -218,8 +218,8 @@ else
 fi
 
 # ── P3：CRL 与审计（I9/I10）──
-if docker exec kurrent-webui test -s /etc/nginx/pki/clients.crl; then
-    CRL_COUNT=$(docker exec kurrent-webui sh -c \
+if docker exec hexchora-webui test -s /etc/nginx/pki/clients.crl; then
+    CRL_COUNT=$(docker exec hexchora-webui sh -c \
         'grep -c "BEGIN X509 CRL" /etc/nginx/pki/clients.crl' 2>/dev/null)
     if [ "$CRL_COUNT" = 2 ]; then
         pass "nginx client CRL contains both users and nodes lists"
@@ -229,19 +229,19 @@ if docker exec kurrent-webui test -s /etc/nginx/pki/clients.crl; then
 else
     fail "nginx container is missing /etc/nginx/pki/clients.crl"
 fi
-if docker exec kurrent-control-plane test -s /app/state/kurrent.db; then
-    if docker exec kurrent-control-plane python -c 'import sqlite3,sys; c=sqlite3.connect("/app/state/audit.db"); sys.exit(0 if c.execute("select 1 from auth_audit where length(request_id) > 0 limit 1").fetchone() else 1)'; then
+if docker exec hexchora-control-plane test -s /app/state/hexchora.db; then
+    if docker exec hexchora-control-plane python -c 'import sqlite3,sys; c=sqlite3.connect("/app/state/audit.db"); sys.exit(0 if c.execute("select 1 from auth_audit where length(request_id) > 0 limit 1").fetchone() else 1)'; then
         pass "audit events contain request_id"
     else
         fail "audit events are missing request_id"
     fi
 else
-    fail "the control plane did not write /app/state/kurrent.db"
+    fail "the control plane did not write /app/state/hexchora.db"
 fi
 
 # ── F-11：组件面 CRL 分发（nodes/control 双表，fail-closed 的原料在盘上）──
 for crl in users.crl clients.crl nodes.crl control.crl; do
-    if docker exec kurrent-control-plane test -s "/app/state/pki/nginx/$crl"; then
+    if docker exec hexchora-control-plane test -s "/app/state/pki/nginx/$crl"; then
         pass "the control plane generated $crl"
     else
         fail "the control plane is missing /app/state/pki/nginx/$crl"
@@ -321,7 +321,7 @@ if [ -n "$TOKEN" ]; then
         "$(code -X DELETE -H "Authorization: Bearer $TOKEN" "$BASE/api/cp/devices/revoked")"
     check_code 200 "revoke the readonly token" \
         "$(code -X DELETE --cert "$CERT" --key "$KEY" "$BASE/api/cp/pki/tokens/$TOKEN_ID")"
-    AUDIT_DUMP=$(docker exec kurrent-control-plane python -c 'import sqlite3; c=sqlite3.connect("/app/state/audit.db"); [print("|".join(str(v) for v in r)) for r in c.execute("select * from auth_audit")]')
+    AUDIT_DUMP=$(docker exec hexchora-control-plane python -c 'import sqlite3; c=sqlite3.connect("/app/state/audit.db"); [print("|".join(str(v) for v in r)) for r in c.execute("select * from auth_audit")]')
     AUDIT_RC=$?
     if [ "$AUDIT_RC" -ne 0 ]; then
         fail "could not read the audit records (rc=$AUDIT_RC)"
@@ -395,17 +395,17 @@ else
         pass "the host does not listen on TCP 4841"
     fi
 fi
-if docker exec kurrent-nvmet-host test -S /run/kurrent/nvmet/nvmet-host.sock; then
+if docker exec hexchora-nvmet-host test -S /run/hexchora/nvmet/nvmet-host.sock; then
     pass "the nvmet-host UDS exists"
 else
-    fail "the nvmet-host container is missing /run/kurrent/nvmet/nvmet-host.sock"
+    fail "the nvmet-host container is missing /run/hexchora/nvmet/nvmet-host.sock"
 fi
-if docker exec storager-agent test -S /run/kurrent/nvmet/nvmet-host.sock; then
+if docker exec storager-agent test -S /run/hexchora/nvmet/nvmet-host.sock; then
     pass "the agent sees the same UDS"
 else
     fail "the agent container cannot see the nvmet-host UDS"
 fi
-UDS_MODE=$(docker exec kurrent-nvmet-host stat -c '%a' /run/kurrent/nvmet 2>/dev/null)
+UDS_MODE=$(docker exec hexchora-nvmet-host stat -c '%a' /run/hexchora/nvmet 2>/dev/null)
 if [ "$UDS_MODE" = "700" ]; then
     pass "the UDS directory is root-only (0700)"
 else

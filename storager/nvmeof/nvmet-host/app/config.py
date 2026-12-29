@@ -1,6 +1,6 @@
 """nvmet-host 组件配置加载：与 storager-agent 同源。
 
-读取同一份 storager/kurrent.yaml（节点级单文件权威配置），本组件消费
+读取同一份 storager/hexchora.yaml（节点级单文件权威配置），本组件消费
 spec.controlPlane（enroll 入口）；spec.agent 块由 agent 组件消费，此处以
 同构模型校验（不消费但节点级配置整体有效——extra="forbid" 语义两侧一致）。
 节点身份不在声明里：由 storager/state/agent.id 承载（join 写入，两侧只读挂载）。
@@ -28,19 +28,19 @@ from pydantic import (BaseModel, ConfigDict, Field, ValidationError,
 
 from .node_id import DEFAULT_NODE_ID_FILE, load_node_id
 
-# compose 卷挂载路径（storager/kurrent.yaml → 容器内，只读）
-DEFAULT_CONFIG_FILE = "/etc/kurrent/kurrent.yaml"
+# compose 卷挂载路径（storager/hexchora.yaml → 容器内，只读）
+DEFAULT_CONFIG_FILE = "/etc/hexchora/hexchora.yaml"
 
 # ── 部署细节常量（docker-compose.yml 职责，不在 yml 声明）──
 # 管理面只经共享卷 UDS 暴露（与 agent 同机固定拓扑）：无 TCP 监听，局域网不可达。
-DEFAULT_HOST_SOCKET = "/run/kurrent/nvmet/nvmet-host.sock"
+DEFAULT_HOST_SOCKET = "/run/hexchora/nvmet/nvmet-host.sock"
 DEFAULT_HOST_DISK_DIR = "/srv/nvmet-disks"   # compose: 宿主盘目录 → 本路径（device_path 重拼前缀）
-DEFAULT_PKI_DIR = "/etc/kurrent/pki"         # compose: ${KURRENT_NODE_STATE_DIR}/pki/nvmet-${KURRENT_AGENT_ID} → 本路径
-DEFAULT_CP_CA = "/etc/kurrent/cp-ca.crt"     # compose: ${KURRENT_CP_CA_FILE} → 本路径:ro
-DEFAULT_BOOTSTRAP_TOKEN_FILE = "/etc/kurrent/bootstrap/nvmet-host.token"  # nvmet-host 派生引导凭据（agent enroll 按能力
-                                                                           # 签发并落盘；compose: ${KURRENT_NODE_STATE_DIR}/bootstrap → 本目录:ro）
+DEFAULT_PKI_DIR = "/etc/hexchora/pki"         # compose: ${HEXCHORA_NODE_STATE_DIR}/pki/nvmet-${HEXCHORA_AGENT_ID} → 本路径
+DEFAULT_CP_CA = "/etc/hexchora/cp-ca.crt"     # compose: ${HEXCHORA_CP_CA_FILE} → 本路径:ro
+DEFAULT_BOOTSTRAP_TOKEN_FILE = "/etc/hexchora/bootstrap/nvmet-host.token"  # nvmet-host 派生引导凭据（agent enroll 按能力
+                                                                           # 签发并落盘；compose: ${HEXCHORA_NODE_STATE_DIR}/bootstrap → 本目录:ro）
 
-CONFIG_API_VERSION = "kurrent.io/v1"
+CONFIG_API_VERSION = "hexchora.io/v1"
 _NQN_BASE_RE = re.compile(r"^nqn\.[0-9]{4}-[0-9]{2}\.[A-Za-z0-9][A-Za-z0-9.-]{0,222}$")
 _HOSTNAME_LABEL_RE = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
 _HOSTNAME_RE = re.compile(rf"^(?:{_HOSTNAME_LABEL_RE}\.)*{_HOSTNAME_LABEL_RE}\.?$")
@@ -192,7 +192,7 @@ class AgentSpec(BaseModel):
         value = value.strip()
         if not _NQN_BASE_RE.fullmatch(value):
             raise ValueError(
-                "nqnBase must look like nqn.<yyyy-mm>.<reverse-domain>, e.g. nqn.2026-07.com.kurrent")
+                "nqnBase must look like nqn.<yyyy-mm>.<reverse-domain>, e.g. nqn.2026-12.com.hexchora")
         return value
 
 
@@ -220,18 +220,18 @@ class NodeConfiguration(BaseModel):
     """节点级配置根（apiVersion/kind/spec）。"""
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
-    api_version: Literal["kurrent.io/v1"] = Field(CONFIG_API_VERSION, alias="apiVersion")
+    api_version: Literal["hexchora.io/v1"] = Field(CONFIG_API_VERSION, alias="apiVersion")
     kind: Literal["NodeConfiguration"] = "NodeConfiguration"
     spec: NodeSpec
 
 
 def load_config(path: str | None = None) -> NodeConfiguration:
     """加载并校验节点配置；文件缺失/校验失败抛错阻断启动（启动即失败）。"""
-    cfg_path = Path(path or os.environ.get("KURRENT_CONFIG_FILE") or DEFAULT_CONFIG_FILE)
+    cfg_path = Path(path or os.environ.get("HEXCHORA_CONFIG_FILE") or DEFAULT_CONFIG_FILE)
     if not cfg_path.is_file():
         raise RuntimeError(
             f"missing node configuration: {cfg_path} "
-            "(run 'kurrent join' to generate storager/kurrent.yaml)")
+            "(run 'hexchora join' to generate storager/hexchora.yaml)")
     try:
         data = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
     except yaml.YAMLError as exc:

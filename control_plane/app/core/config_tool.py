@@ -1,7 +1,7 @@
 """控制面声明配置校验/展示（组件镜像内一次性执行）。
 
-CLI 的 `kurrent config validate|show` 与 `kurrent init` 预检经 stdin 调用本工具：
-`docker run --rm -i --entrypoint python kurrent-control-plane -m app.core.config_tool ...`。
+CLI 的 `hexchora config validate|show` 与 `hexchora init` 预检经 stdin 调用本工具：
+`docker run --rm -i --entrypoint python hexchora-control-plane -m app.core.config_tool ...`。
 与运行时共用 config_schema.py，不存在第二套字段白名单；本模块不加载运行态单例，
 配置有错时输出干净的字段级错误而不是 import 期 traceback。
 

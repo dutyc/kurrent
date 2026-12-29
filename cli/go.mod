@@ -1,4 +1,4 @@
-module kurrent/cli
+module hexchora/cli
 
 go 1.27
 

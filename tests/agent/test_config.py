@@ -1,8 +1,8 @@
-"""节点声明式配置（kurrent.yaml）加载与校验测试（pydantic v2）。
+"""节点声明式配置（hexchora.yaml）加载与校验测试（pydantic v2）。
 
 覆盖：合法加载、默认值注入、未知字段拒绝（extra="forbid"）、必填缺失报错、
-bad backend 拒绝、文件缺失/坏 yaml 阻断启动。conftest 已生成合法 kurrent.yaml
-并经 KURRENT_CONFIG_FILE 指向（import app.config 的模块级 CONFIG 即消费该文件）。
+bad backend 拒绝、文件缺失/坏 yaml 阻断启动。conftest 已生成合法 hexchora.yaml
+并经 HEXCHORA_CONFIG_FILE 指向（import app.config 的模块级 CONFIG 即消费该文件）。
 """
 
 import yaml
@@ -17,18 +17,18 @@ def _dump(data: dict) -> str:
 
 def _valid() -> dict:
     return {
-        "apiVersion": "kurrent.io/v1",
+        "apiVersion": "hexchora.io/v1",
         "kind": "NodeConfiguration",
         "spec": {
             "agent": {"storagerIp": "192.168.1.10", "diskDir": "/tmp/disks",
-                      "nqnBase": "nqn.2026-07.com.test"},
+                      "nqnBase": "nqn.2026-12.com.test"},
             "controlPlane": {"url": "https://127.0.0.1"},
         },
     }
 
 
 def _load(tmp_path, data: dict):
-    path = tmp_path / "kurrent.yaml"
+    path = tmp_path / "hexchora.yaml"
     path.write_text(_dump(data), encoding="utf-8")
     return load_config(str(path))
 
@@ -37,7 +37,7 @@ def test_load_valid(tmp_path):
     node = _load(tmp_path, _valid())
     assert "metadata" not in node.model_dump()
     assert node.spec.agent.disk_dir == "/tmp/disks"
-    assert node.spec.agent.nqn_base == "nqn.2026-07.com.test"
+    assert node.spec.agent.nqn_base == "nqn.2026-12.com.test"
     assert node.spec.control_plane.url == "https://127.0.0.1"
 
 
@@ -221,23 +221,23 @@ def test_bad_backend_rejected(tmp_path):
 
 
 def test_missing_file_rejected(tmp_path):
-    """文件缺失 → RuntimeError 阻断启动（提示先跑 kurrent join）。"""
+    """文件缺失 → RuntimeError 阻断启动（提示先跑 hexchora join）。"""
     with pytest.raises(RuntimeError, match="missing node configuration"):
         load_config(str(tmp_path / "nope.yaml"))
 
 
 def test_bad_yaml_rejected(tmp_path):
     """坏 yaml（语法错误）同样阻断启动。"""
-    path = tmp_path / "kurrent.yaml"
+    path = tmp_path / "hexchora.yaml"
     path.write_text("spec: [unclosed\n", encoding="utf-8")
     with pytest.raises(RuntimeError, match="invalid node configuration"):
         load_config(str(path))
 
 
 def test_join_generated_shape(tmp_path):
-    """kurrent join 渲染的完整配置形态可加载（仅节点级业务键；token 在独立凭据文件）。"""
+    """hexchora join 渲染的完整配置形态可加载（仅节点级业务键；token 在独立凭据文件）。"""
     data = {
-        "apiVersion": "kurrent.io/v1",
+        "apiVersion": "hexchora.io/v1",
         "kind": "NodeConfiguration",
         "spec": {
             "agent": {
@@ -245,7 +245,7 @@ def test_join_generated_shape(tmp_path):
                 "storagerIp": "10.0.0.1",
                 "advertiseUrl": "https://10.0.0.1:4840",
                 "diskDir": "/data/storager_img",
-                "nqnBase": "nqn.2026-07.com.kurrent",
+                "nqnBase": "nqn.2026-12.com.hexchora",
             },
             "controlPlane": {"url": "https://10.0.0.1"},
         },
@@ -258,7 +258,7 @@ def test_join_generated_shape(tmp_path):
 # ── 声明期语义校验（join/config validate 在写盘前暴露）──
 
 @pytest.mark.parametrize("mutate,needle", [
-    (lambda d: d.update(apiVersion="kurrent.io/v2"), "apiVersion"),
+    (lambda d: d.update(apiVersion="hexchora.io/v2"), "apiVersion"),
     (lambda d: d.update(kind="OtherConfiguration"), "kind"),
     (lambda d: d["spec"]["agent"].update(diskDir="relative/path"), "absolute"),
     (lambda d: d["spec"]["agent"].update(nqnBase="nqn.not-a-date"), "nqnBase"),

@@ -149,12 +149,12 @@ def test_incomplete_admin_conf_fails_without_ready(tmp_path):
 def test_admin_conf_server_uses_https_port(tmp_path, monkeypatch):
     pki_dir = tmp_path / "pki"
     ca_cert, ca_key = pki.ensure_ca(pki_dir, "users")
-    monkeypatch.setenv("KURRENT_HTTPS_PORT", "8443")
+    monkeypatch.setenv("HEXCHORA_HTTPS_PORT", "8443")
     conf = tmp_path / "admin.conf"
     pki.ensure_admin_credentials(pki_dir, ca_cert, ca_key, conf)
     assert "server: https://127.0.0.1:8443/api/cp" in conf.read_text(encoding="utf-8")
 
-    monkeypatch.setenv("KURRENT_HTTPS_PORT", "443")
+    monkeypatch.setenv("HEXCHORA_HTTPS_PORT", "443")
     conf2 = tmp_path / "admin-443.conf"
     pki.ensure_admin_credentials(pki_dir, ca_cert, ca_key, conf2)
     assert "server: https://127.0.0.1/api/cp" in conf2.read_text(encoding="utf-8")
@@ -174,7 +174,7 @@ def test_admin_conf_server_ipv6_only_uses_boot_server_ip(tmp_path, monkeypatch):
         },
     })
     monkeypatch.setattr(cp_config.CONFIG.spec, "networking", networking)
-    monkeypatch.setenv("KURRENT_HTTPS_PORT", "443")
+    monkeypatch.setenv("HEXCHORA_HTTPS_PORT", "443")
     pki_dir = tmp_path / "pki"
     ca_cert, ca_key = pki.ensure_ca(pki_dir, "users")
     conf = tmp_path / "admin.conf"
@@ -183,7 +183,7 @@ def test_admin_conf_server_ipv6_only_uses_boot_server_ip(tmp_path, monkeypatch):
     assert "server: https://[fd00:80::2]/api/cp" in text
     assert "127.0.0.1" not in text
 
-    monkeypatch.setenv("KURRENT_HTTPS_PORT", "8443")
+    monkeypatch.setenv("HEXCHORA_HTTPS_PORT", "8443")
     conf2 = tmp_path / "admin-8443.conf"
     pki.ensure_admin_credentials(pki_dir, ca_cert, ca_key, conf2)
     text2 = conf2.read_text(encoding="utf-8")
@@ -211,7 +211,7 @@ def test_admin_conf_default_server_refreshes_on_family_change(tmp_path, monkeypa
             }
         return NetworkingSpec.model_validate(raw)
 
-    monkeypatch.setenv("KURRENT_HTTPS_PORT", "443")
+    monkeypatch.setenv("HEXCHORA_HTTPS_PORT", "443")
     monkeypatch.setattr(cp_config.CONFIG.spec, "server_cert", ServerCertSpec(san=""))
     pki_dir = tmp_path / "pki"
     ca_cert, ca_key = pki.ensure_ca(pki_dir, "users")

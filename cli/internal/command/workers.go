@@ -4,8 +4,8 @@ package command
 import (
 	"encoding/json"
 	"fmt"
-	"kurrent/cli/internal/cli"
-	"kurrent/cli/internal/cpapi"
+	"hexchora/cli/internal/cli"
+	"hexchora/cli/internal/cpapi"
 	"net/url"
 	"os"
 	"strings"

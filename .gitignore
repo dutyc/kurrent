@@ -15,11 +15,11 @@ storager_img/
 /config/
 storager/state/
 storager/bootstrap/
-storager/kurrent.yaml
+storager/hexchora.yaml
 storager/agent/logs/ops.jsonl
 storager/agent/logs/nvmet-credentials.json
 control_plane/config/agents.yml
-control_plane/kurrent.yaml
+control_plane/hexchora.yaml
 control_plane/state/
 dnsmasq/dnsmasq.leases
 dnsmasq/dhcp-hosts.conf

@@ -47,7 +47,7 @@ def load_cert_der(path: Path) -> bytes:
 
 
 def export_db_esl() -> bytes:
-    tmpdir = Path(tempfile.mkdtemp(prefix="kurrent-db-esl-"))
+    tmpdir = Path(tempfile.mkdtemp(prefix="hexchora-db-esl-"))
     esl = tmpdir / "db.esl"
     try:
         try:

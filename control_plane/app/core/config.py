@@ -1,17 +1,17 @@
 """控制面声明式配置加载与运行时设置。
 
-配置来源：control_plane/kurrent.yaml（apiVersion/kind/metadata/spec 单文件权威配置，
-从 kurrent.yaml.example 复制后手工编辑）；容器内挂载路径固定 /etc/kurrent/kurrent.yaml
-（KURRENT_CONFIG_FILE 可覆盖，测试注入用）。
+配置来源：control_plane/hexchora.yaml（apiVersion/kind/metadata/spec 单文件权威配置，
+从 hexchora.yaml.example 复制后手工编辑）；容器内挂载路径固定 /etc/hexchora/hexchora.yaml
+（HEXCHORA_CONFIG_FILE 可覆盖，测试注入用）。
 
-分层职责：kurrent.yaml 只声明控制面业务策略（PXE 部署网络/组件 PKI 策略/
+分层职责：hexchora.yaml 只声明控制面业务策略（PXE 部署网络/组件 PKI 策略/
 服务器证书/引导行为/管理面与会话策略/注册窗口/凭据轮换/数据面参数），容器内文件
 路径与容器名属部署清单 docker-compose.yml 职责，此处以模块常量固化；运行时状态
 （注册窗口/强制设备认证等）在 state/kv_settings 表，不属声明配置。
 
 schema 在 config_schema.py（pydantic v2，单一权威）：未知字段拒绝（extra="forbid"）、
 必填缺失报错、默认值注入、apiVersion/kind 锁定、networking 跨字段语义校验——
-配置错误在 kurrent init 校验阶段即失败，杜绝 env 自由键值的静默偏差。
+配置错误在 hexchora init 校验阶段即失败，杜绝 env 自由键值的静默偏差。
 """
 
 import os
@@ -22,8 +22,8 @@ from .config_schema import (
     load_config_file,
 )
 
-# compose 卷挂载路径（control_plane/kurrent.yaml → 容器内，只读）
-DEFAULT_CONFIG_FILE = "/etc/kurrent/kurrent.yaml"
+# compose 卷挂载路径（control_plane/hexchora.yaml → 容器内，只读）
+DEFAULT_CONFIG_FILE = "/etc/hexchora/hexchora.yaml"
 
 # ── 容器内路径/拓扑常量（部署清单 docker-compose.yml 职责，不在 yml 声明）──
 DEFAULT_DNSMASQ_HOSTS_FILE = "/app/dnsmasq/dhcp-hosts.conf"
@@ -32,10 +32,10 @@ DEFAULT_TFTP_DIR = "/var/tftp"                          # 与 dnsmasq 容器 tft
 DEFAULT_CERT_DIR = "/app/state/certs"                   # TOFU 自签服务器证书（nginx 只读挂载）
 DEFAULT_PKI_DIR = "/app/state/pki"                      # 三分根 PKI（nginx 只读挂载 nginx/ 信任包）
 DEFAULT_CONTROL_PLANE_COMPONENT = "control-plane"       # 控制面自身 client cert 别名（CN=control-plane）
-DEFAULT_ADMIN_CONF = "/app/state/admin.conf"               # 管理凭据文件（kurrent 原生扁平 YAML，CLI 自动发现；证书路径为相对引用）
-DEFAULT_BOOTSTRAP_DIR = "/app/bootstrap"                    # 一次性管理凭据交换目录（kurrent init 写 request，控制面发布副本）
+DEFAULT_ADMIN_CONF = "/app/state/admin.conf"               # 管理凭据文件（hexchora 原生扁平 YAML，CLI 自动发现；证书路径为相对引用）
+DEFAULT_BOOTSTRAP_DIR = "/app/bootstrap"                    # 一次性管理凭据交换目录（hexchora init 写 request，控制面发布副本）
 DEFAULT_SESSION_KEY_FILE = "/app/state/session.key"        # 会话签名密钥（运行时秘密，0600）
-DEFAULT_DB_FILE = "/app/state/kurrent.db"                  # 控制面状态库（台账/会话；0600）
+DEFAULT_DB_FILE = "/app/state/hexchora.db"                  # 控制面状态库（台账/会话；0600）
 DEFAULT_AUDIT_DB_FILE = "/app/state/audit.db"             # 认证审计独立库（0600；不与业务台账争写锁）
 DEFAULT_CA_MASTER_KEY_FILE = "/run/secrets/ca-master.key"  # CA 私钥加密主密钥（状态根之外，只读挂载）
 BOOT_PROBE_TIMEOUT_SECONDS = 2.0
@@ -61,7 +61,7 @@ TOKEN_SCOPES = ("admin", "readonly", "enroll")
 
 def load_config(path: str | None = None) -> ControlPlaneConfiguration:
     """加载并校验控制面配置；文件缺失/校验失败抛错阻断启动（启动即失败）。"""
-    return load_config_file(path or os.environ.get("KURRENT_CONFIG_FILE") or DEFAULT_CONFIG_FILE)
+    return load_config_file(path or os.environ.get("HEXCHORA_CONFIG_FILE") or DEFAULT_CONFIG_FILE)
 
 
 # 模块级单例：import app.config 即加载（main.py / routers 共同消费）
@@ -110,14 +110,14 @@ _SPEC_FIELDS = {
 class Settings:
     """控制面运行时设置：字段动态读模块常量 / yml spec / env（属性访问即解析，不缓存）。
 
-    测试重定向 DEFAULT_* 常量或替换 KURRENT_CONFIG_FILE 后无需重建实例即生效。
-    两个凭据后台参数保留 env 覆盖（KURRENT_CP_CREDENTIAL_RECONCILE_INTERVAL /
-    KURRENT_CP_CREDENTIAL_ROTATION_HOURS），供测试与临时运维；声明值是缺省来源。
+    测试重定向 DEFAULT_* 常量或替换 HEXCHORA_CONFIG_FILE 后无需重建实例即生效。
+    两个凭据后台参数保留 env 覆盖（HEXCHORA_CP_CREDENTIAL_RECONCILE_INTERVAL /
+    HEXCHORA_CP_CREDENTIAL_ROTATION_HOURS），供测试与临时运维；声明值是缺省来源。
     """
 
     def __getattr__(self, name: str):
         if name == "ca_master_key_file":
-            raw = os.getenv("KURRENT_CP_CA_MASTER_KEY_FILE", "").strip()
+            raw = os.getenv("HEXCHORA_CP_CA_MASTER_KEY_FILE", "").strip()
             return Path(raw) if raw else Path(globals()["DEFAULT_CA_MASTER_KEY_FILE"])
         if name in _PATH_FIELDS:
             return Path(globals()[_PATH_FIELDS[name]])
@@ -141,7 +141,7 @@ class Settings:
         if name == "session_ttl_seconds":
             return int(CONFIG.spec.auth.session_ttl_hours) * 3600
         if name == "credential_reconcile_interval":
-            raw = os.getenv("KURRENT_CP_CREDENTIAL_RECONCILE_INTERVAL")
+            raw = os.getenv("HEXCHORA_CP_CREDENTIAL_RECONCILE_INTERVAL")
             if raw is None:
                 return float(CONFIG.spec.credentials.reconcile_interval_seconds)
             try:
@@ -149,7 +149,7 @@ class Settings:
             except ValueError:
                 return float(CONFIG.spec.credentials.reconcile_interval_seconds)
         if name == "credential_rotation_hours":
-            raw = os.getenv("KURRENT_CP_CREDENTIAL_ROTATION_HOURS")
+            raw = os.getenv("HEXCHORA_CP_CREDENTIAL_ROTATION_HOURS")
             if raw is None:
                 return float(CONFIG.spec.credentials.rotation_hours)
             try:
@@ -157,25 +157,25 @@ class Settings:
             except ValueError:
                 return float(CONFIG.spec.credentials.rotation_hours)
         if name == "insecure":
-            # 开发模式开关（唯一放行口；生产严禁）：KURRENT_CP_INSECURE=1 显式开启
-            return os.getenv("KURRENT_CP_INSECURE", "") == "1"
+            # 开发模式开关（唯一放行口；生产严禁）：HEXCHORA_CP_INSECURE=1 显式开启
+            return os.getenv("HEXCHORA_CP_INSECURE", "") == "1"
         if name == "https_port":
             # 管理面 HTTPS 外部端口（compose 映射到容器 443；443 时 URL 省略端口）
             try:
-                port = int(os.getenv("KURRENT_HTTPS_PORT", "443"))
+                port = int(os.getenv("HEXCHORA_HTTPS_PORT", "443"))
             except ValueError:
                 return 443
             return port if 1 <= port <= 65535 else 443
         if name == "boot_https_port":
             # Secure Boot 引导端点端口（nginx boot 监听）
             try:
-                port = int(os.getenv("KURRENT_BOOT_HTTPS_PORT", "4443"))
+                port = int(os.getenv("HEXCHORA_BOOT_HTTPS_PORT", "4443"))
             except ValueError:
                 return 4443
             return port if 1 <= port <= 65535 else 4443
         if name == "openapi_enabled":
             # 交互式 API 文档默认关闭（避免未鉴权枚举接口）；开发环境显式开启
-            return os.getenv("KURRENT_CP_OPENAPI", "") == "1"
+            return os.getenv("HEXCHORA_CP_OPENAPI", "") == "1"
         if name == "config_hash":
             return config_hash(CONFIG)
         raise AttributeError(name)

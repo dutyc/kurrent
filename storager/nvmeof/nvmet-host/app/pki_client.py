@@ -38,8 +38,8 @@ RENEW_THRESHOLD = 0.2  # 剩余生命周期低于该比例触发轮换（控制�
 POLICY_FILENAME = "policy.json"  # 控制面下发的组件策略（renew_threshold）
 PUBLIC_NODES_CRL_PATH = "/crl/nodes.crl"
 CRL_FETCH_TIMEOUT = 3.0
-SELF_CHECK_ENV = "KURRENT_PKI_SELF_CHECK"
-SERVING_DNS_NAME = "kurrent-nvmet-host"
+SELF_CHECK_ENV = "HEXCHORA_PKI_SELF_CHECK"
+SERVING_DNS_NAME = "hexchora-nvmet-host"
 
 
 def _load_pem_crls(data: bytes) -> list[x509.CertificateRevocationList]:
@@ -195,7 +195,7 @@ class PkiClient:
         self.bootstrap_token = bootstrap_token
 
     def _expected_serving_sans(self) -> list[str]:
-        """Agent 经 UDS 固定以 kurrent-nvmet-host 校验本服务端证书。"""
+        """Agent 经 UDS 固定以 hexchora-nvmet-host 校验本服务端证书。"""
         return [SERVING_DNS_NAME]
 
     def ready(self) -> bool:
@@ -243,7 +243,7 @@ class PkiClient:
                     self._enroll(renew=False)
                 except RuntimeError as exc:
                     raise RuntimeError(
-                        f"component certificate is expired or not yet valid; re-run kurrent join on the node: "
+                        f"component certificate is expired or not yet valid; re-run hexchora join on the node: "
                         f"{exc}") from None
                 return
             log.warning("pki: renewing client cert (cn=%s)", self.cn)
@@ -429,7 +429,7 @@ def build_client() -> PkiClient:
 
 
 def ensure_pki() -> None:
-    """模块级入口：从节点配置（kurrent.yaml）+ 引导凭据文件装配并执行引导/轮换。
+    """模块级入口：从节点配置（hexchora.yaml）+ 引导凭据文件装配并执行引导/轮换。
 
     nvmet-host 派生 token 在独立凭据文件（agent enroll 按能力签发并落盘，compose 只读
     挂载），不在 yml 声明。"""

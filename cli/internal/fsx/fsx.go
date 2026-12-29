@@ -31,15 +31,15 @@ var UserHomeDir = func() string {
 	return home
 }
 
-// UserCredentialsDir 用户级凭据目录（~/.kurrent）；主目录不可知时返回 ""。
+// UserCredentialsDir 用户级凭据目录（~/.hexchora）；主目录不可知时返回 ""。
 func UserCredentialsDir() string {
 	if home := UserHomeDir(); home != "" {
-		return filepath.Join(home, ".kurrent")
+		return filepath.Join(home, ".hexchora")
 	}
 	return ""
 }
 
-// UserCredentialsPath 用户级快照路径（~/.kurrent/admin.conf）；主目录不可知时返回 ""。
+// UserCredentialsPath 用户级快照路径（~/.hexchora/admin.conf）；主目录不可知时返回 ""。
 func UserCredentialsPath() string {
 	if dir := UserCredentialsDir(); dir != "" {
 		return filepath.Join(dir, "admin.conf")

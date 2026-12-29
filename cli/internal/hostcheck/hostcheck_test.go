@@ -5,7 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"kurrent/cli/internal/deploy"
+	"hexchora/cli/internal/deploy"
 	"os"
 	"path/filepath"
 	"strings"
@@ -101,9 +101,9 @@ func TestInferHostRole(t *testing.T) {
 		want   HostRole
 		wantEr bool
 	}{
-		{"control", "a|kurrent-control-plane|\n", RoleControl, false},
+		{"control", "a|hexchora-control-plane|\n", RoleControl, false},
 		{"storage", "a|storager-agent|\nb|nvmet-host|\n", RoleStorage, false},
-		{"all", "a|kurrent-control-plane|\nb|nvmet-host|\nb|storager-agent|\n", RoleAll, false},
+		{"all", "a|hexchora-control-plane|\nb|nvmet-host|\nb|storager-agent|\n", RoleAll, false},
 		{"none", "", "", true},
 	}
 	for _, tc := range cases {
@@ -260,8 +260,8 @@ func TestListenerAllowsBootHTTPSPort(t *testing.T) {
 		t.Fatalf("control role: listener=%s, default boot HTTPS port 4443 must be allowed", got)
 	}
 
-	t.Setenv("KURRENT_HTTPS_PORT", "8443")
-	t.Setenv("KURRENT_BOOT_HTTPS_PORT", "9443")
+	t.Setenv("HEXCHORA_HTTPS_PORT", "8443")
+	t.Setenv("HEXCHORA_BOOT_HTTPS_PORT", "9443")
 	ssOutput = "LISTEN 0 128 0.0.0.0:8443 0.0.0.0:*\n" +
 		"LISTEN 0 128 *:9443 *:*\n"
 	env.output = fakeCommands(listenerTables(ssOutput, ""))
@@ -462,10 +462,10 @@ func TestControlContainerChecks(t *testing.T) {
 		uid:      func() int { return 1000 },
 		output: fakeCommands(map[string]string{
 			commandKey("docker", "info"): "Server Version: 28\n",
-			psKey: "cp1|kurrent-control-plane|0.0.0.0:80->80/tcp\n" +
-				"w1|kurrent-nginx|",
+			psKey: "cp1|hexchora-control-plane|0.0.0.0:80->80/tcp\n" +
+				"w1|hexchora-nginx|",
 			cpInspectKey:    "/var/run/docker.sock:/var/run/docker.sock ",
-			webuiInspectKey: "/srv/kurrent/control_plane/state/pki/ca:/etc/nginx/ca ",
+			webuiInspectKey: "/srv/hexchora/control_plane/state/pki/ca:/etc/nginx/ca ",
 		}),
 	}
 	report := RunHostChecks(env, t.TempDir(), RoleControl)
@@ -485,8 +485,8 @@ func TestControlContainerChecksPass(t *testing.T) {
 		uid:      func() int { return 1000 },
 		output: fakeCommands(map[string]string{
 			commandKey("docker", "info"): "Server Version: 28\n",
-			psKey: "cp1|kurrent-control-plane|\n" +
-				"w1|kurrent-nginx|",
+			psKey: "cp1|hexchora-control-plane|\n" +
+				"w1|hexchora-nginx|",
 			cpInspectKey:    "/srv/control_plane/state/certs:/etc/nginx/certs ",
 			webuiInspectKey: "/srv/control_plane/state/pki/nginx:/etc/nginx/pki ",
 		}),
@@ -528,7 +528,7 @@ func TestCredentialChecks(t *testing.T) {
 	if err := os.MkdirAll(caDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(state, "kurrent.db"), []byte("db"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(state, "hexchora.db"), []byte("db"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(state, "audit.db"), []byte("audit"), 0o600); err != nil {
@@ -544,8 +544,8 @@ func TestCredentialChecks(t *testing.T) {
 		uid:             func() int { return 1000 },
 	}
 	report := RunHostChecks(env, root, RoleControl)
-	if got := statusOf(report, "control.credentials.kurrent.db"); got != checkOK {
-		t.Errorf("kurrent.db = %s, want ok", got)
+	if got := statusOf(report, "control.credentials.hexchora.db"); got != checkOK {
+		t.Errorf("hexchora.db = %s, want ok", got)
 	}
 	if got := statusOf(report, "control.credentials.audit.db"); got != checkOK {
 		t.Errorf("audit.db = %s, want ok", got)
@@ -652,10 +652,10 @@ func TestMasterKeyChecks(t *testing.T) {
 	}
 }
 
-const hostIPv6OnlyDeclaration = `apiVersion: kurrent.io/v1
+const hostIPv6OnlyDeclaration = `apiVersion: hexchora.io/v1
 kind: ControlPlaneConfiguration
 metadata:
-  name: kurrent-cp
+  name: hexchora-cp
 spec:
   networking:
     interface: br0
@@ -666,10 +666,10 @@ spec:
       bootServerIp: fd00:80::2
 `
 
-const hostIPv4OnlyDeclaration = `apiVersion: kurrent.io/v1
+const hostIPv4OnlyDeclaration = `apiVersion: hexchora.io/v1
 kind: ControlPlaneConfiguration
 metadata:
-  name: kurrent-cp
+  name: hexchora-cp
 spec:
   networking:
     interface: br0
@@ -680,26 +680,26 @@ spec:
       dns: 223.5.5.5
 `
 
-const hostNodeIPv6Declaration = `apiVersion: kurrent.io/v1
+const hostNodeIPv6Declaration = `apiVersion: hexchora.io/v1
 kind: NodeConfiguration
 spec:
   agent:
     backend: nvmet
     storagerIp: fd00:80::10
     diskDir: /storager_img
-    nqnBase: nqn.2026-07.com.kurrent
+    nqnBase: nqn.2026-12.com.hexchora
   controlPlane:
     url: https://[fd00:80::2]
 `
 
-const hostNodeIPv4Declaration = `apiVersion: kurrent.io/v1
+const hostNodeIPv4Declaration = `apiVersion: hexchora.io/v1
 kind: NodeConfiguration
 spec:
   agent:
     backend: nvmet
     storagerIp: 192.168.80.10
     diskDir: /storager_img
-    nqnBase: nqn.2026-07.com.kurrent
+    nqnBase: nqn.2026-12.com.hexchora
   controlPlane:
     url: https://192.168.80.2
 `
@@ -716,7 +716,7 @@ tftp-root=/var/tftp
 
 func writeHostDeclaration(t *testing.T, root, body string) string {
 	t.Helper()
-	path := filepath.Join(root, "control_plane", "kurrent.yaml")
+	path := filepath.Join(root, "control_plane", "hexchora.yaml")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -754,7 +754,7 @@ func writeHostDnsmasqAt(t *testing.T, path, body string) {
 
 func writeHostNodeDeclaration(t *testing.T, root, body string) string {
 	t.Helper()
-	path := filepath.Join(root, "storager", "kurrent.yaml")
+	path := filepath.Join(root, "storager", "hexchora.yaml")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -767,7 +767,7 @@ func writeHostNodeDeclaration(t *testing.T, root, body string) string {
 func hostIPv6Env(root string, tools []string, outputs map[string]string) HostEnv {
 	return HostEnv{
 		ProcSysRoot: filepath.Join(root, "proc-sys"),
-		ConfigFile:  filepath.Join(root, "control_plane", "kurrent.yaml"),
+		ConfigFile:  filepath.Join(root, "control_plane", "hexchora.yaml"),
 		lookPath:    fakeTools(tools...),
 		output:      fakeCommands(outputs),
 		uid:         func() int { return 0 },
@@ -882,7 +882,7 @@ func TestFirewallIPv4UsesUfwOrFilterRulesWithoutDockerUser(t *testing.T) {
 		commandKey("iptables", "-S"): "-P INPUT ACCEPT\n-P FORWARD ACCEPT\n-N DOCKER-USER\n-P DOCKER-USER RETURN\n",
 	}
 	env := HostEnv{
-		ConfigFile: filepath.Join(root, "control_plane", "kurrent.yaml"),
+		ConfigFile: filepath.Join(root, "control_plane", "hexchora.yaml"),
 		lookPath:   fakeTools("ufw", "iptables"),
 		output:     fakeCommands(outputs),
 		uid:        func() int { return 0 },
@@ -918,7 +918,7 @@ func TestFirewallIgnoresDockerDefaultChains(t *testing.T) {
 	root := t.TempDir()
 	writeHostDeclaration(t, root, hostIPv4OnlyDeclaration)
 	env := HostEnv{
-		ConfigFile: filepath.Join(root, "control_plane", "kurrent.yaml"),
+		ConfigFile: filepath.Join(root, "control_plane", "hexchora.yaml"),
 		lookPath:   fakeTools("ufw", "iptables"),
 		output: fakeCommands(map[string]string{
 			commandKey("ufw", "status"): "Status: inactive\n",
@@ -1002,7 +1002,7 @@ func TestFirewallStorageRoleUsesNodeDeclaration(t *testing.T) {
 	writeHostDeclaration(t, root, hostIPv4OnlyDeclaration)
 	writeHostNodeDeclaration(t, root, hostNodeIPv6Declaration)
 	env := HostEnv{
-		ConfigFile: filepath.Join(root, "control_plane", "kurrent.yaml"),
+		ConfigFile: filepath.Join(root, "control_plane", "hexchora.yaml"),
 		lookPath:   fakeTools("ufw", "iptables", "ip6tables"),
 		output: fakeCommands(map[string]string{
 			commandKey("ufw", "status"):   "Status: inactive\n",
@@ -1030,7 +1030,7 @@ func TestFirewallAllRoleRequiresIPv4WhenNodeDeclarationIsMissing(t *testing.T) {
 	root := t.TempDir()
 	writeHostDeclaration(t, root, hostIPv6OnlyDeclaration)
 	env := HostEnv{
-		ConfigFile: filepath.Join(root, "control_plane", "kurrent.yaml"),
+		ConfigFile: filepath.Join(root, "control_plane", "hexchora.yaml"),
 		lookPath:   fakeTools("ufw", "iptables", "ip6tables"),
 		output: fakeCommands(map[string]string{
 			commandKey("ufw", "status"):   "Status: inactive\n",
@@ -1058,7 +1058,7 @@ func TestFirewallStorageRoleIgnoresControlPlaneIPv6Declaration(t *testing.T) {
 	writeHostDeclaration(t, root, hostIPv6OnlyDeclaration)
 	writeHostNodeDeclaration(t, root, hostNodeIPv4Declaration)
 	env := HostEnv{
-		ConfigFile: filepath.Join(root, "control_plane", "kurrent.yaml"),
+		ConfigFile: filepath.Join(root, "control_plane", "hexchora.yaml"),
 		lookPath:   fakeTools("ufw", "iptables", "ip6tables"),
 		output: fakeCommands(map[string]string{
 			commandKey("ufw", "status"):   "Status: inactive\n",

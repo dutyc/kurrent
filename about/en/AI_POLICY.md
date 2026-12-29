@@ -2,9 +2,9 @@
 
 **By LECREATE**
 
-During the development of Kurrent, we have made extensive use of AI assistants (including Qwen, Codex, DeepSeek, and others). This project has never been averse to AI; on the contrary, we believe that AI is the most powerful productivity tool of our era.
+During the development of Hexchora, we have made extensive use of AI assistants (including Qwen, Codex, DeepSeek, and others). This project has never been averse to AI; on the contrary, we believe that AI is the most powerful productivity tool of our era.
 
-But as the barrier to AI-generated code drops to zero, the open-source world is being flooded with "automated noise" devoid of context. To preserve the architectural purity and engineering coherence of this project, we must make one thing explicitly clear here: **In Kurrent, where exactly is the boundary between human and AI.**
+But as the barrier to AI-generated code drops to zero, the open-source world is being flooded with "automated noise" devoid of context. To preserve the architectural purity and engineering coherence of this project, we must make one thing explicitly clear here: **In Hexchora, where exactly is the boundary between human and AI.**
 
 ## I. Chief Architect and Construction Crew
 
@@ -46,7 +46,7 @@ A poorly written function or a flawed interface is a flesh wound. Tear down that
 
 A wrong decision about "where identity should reside," a confusion between the control plane and data plane, a complex dependency introduced for temporary convenience—these do not stay confined to a single file. They propagate along the load-bearing structure, causing every future feature to inherit this distortion.
 
-**As long as the architecture stands, the project stands.** You could rewrite the entire codebase in another language, and as long as those decisions (identity injection at boot, decoupling disk from machine, cloud-native layers) remain, it is still Kurrent. Conversely, if the architecture is compromised to cater to some "best practice," even if not a single line of code changes, the project is already dead.
+**As long as the architecture stands, the project stands.** You could rewrite the entire codebase in another language, and as long as those decisions (identity injection at boot, decoupling disk from machine, cloud-native layers) remain, it is still Hexchora. Conversely, if the architecture is compromised to cater to some "best practice," even if not a single line of code changes, the project is already dead.
 
 Thus, we adopt pragmatism towards implementation-level flaws, but maintain zero tolerance for architectural compromises.
 

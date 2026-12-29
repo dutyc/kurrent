@@ -19,7 +19,7 @@ def make_secret(key: bytes = b"0123456789abcdef0123456789abcdef") -> str:
 
 
 NVMET_CAPS = {
-    "base_nqn": "nqn.2026-07.com.test", "cd": False, "backend": "nvmet",
+    "base_nqn": "nqn.2026-12.com.test", "cd": False, "backend": "nvmet",
     "port": {"port_id": "1", "trsvcid": "4421", "traddr": "0.0.0.0",
              "adrfam": "ipv4", "tsas": "tls1.3"},
 }

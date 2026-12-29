@@ -60,7 +60,7 @@ func TestDevicesHelp(t *testing.T) {
 	code, stdout, _ := captureCLI(t, func() {
 		helpCommand([]string{"devices", "set-mac"})
 	})
-	if code != 0 || !strings.Contains(stdout, "kurrent devices set-mac <old> <new>") {
+	if code != 0 || !strings.Contains(stdout, "hexchora devices set-mac <old> <new>") {
 		t.Fatalf("code=%d stdout=%s", code, stdout)
 	}
 }

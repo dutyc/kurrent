@@ -1,5 +1,5 @@
 /* 登录页：
-   - 无证书浏览器：粘贴管理 token（kurrent token create --usage admin）→
+   - 无证书浏览器：粘贴管理 token（hexchora token create --usage admin）→
      POST /session 换 HttpOnly 会话 Cookie
    - 已导入管理证书的浏览器不会看到本页（mTLS 自动认证，直接进入） */
 import { useState } from 'react'

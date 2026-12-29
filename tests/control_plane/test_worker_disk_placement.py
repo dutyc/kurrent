@@ -25,7 +25,7 @@ class AgentSpec:
         self.health = health or {"status": "ok"}
         self.masters = list(masters)
         self.luns = luns
-        self.caps = caps or {"base_nqn": "nqn.2026-07.com.test", "cd": False, "backend": "stgt"}
+        self.caps = caps or {"base_nqn": "nqn.2026-12.com.test", "cd": False, "backend": "stgt"}
 
 
 @pytest.fixture()
@@ -47,7 +47,7 @@ def fake_agents(monkeypatch):
                 list_masters=lambda: (calls["list_masters"].append(agent.id),
                                       {"masters": [{"name": n} for n in spec.masters]})[1],
                 list_luns=lambda: (calls["list_luns"].append(agent.id),
-                                   [{"nqn": f"nqn.2026-07.com.test:x{i}"} for i in range(spec.luns)])[1],
+                                   [{"nqn": f"nqn.2026-12.com.test:x{i}"} for i in range(spec.luns)])[1],
                 create_disk=lambda iqn, filename, **kw: {"iqn": iqn, "backing": f"/srv/iscsi/{filename}"},
                 create_cd=lambda iso, iqn: {"iqn": iqn, "backing": iso},
                 delete_lun=lambda iqn, delete_file=False: {"deleted": iqn},
@@ -315,7 +315,7 @@ class TestBaseNqnValidation:
     def test_invalid_base_nqn_excluded_from_placement(self, client, auth_headers, fake_agents):
         """节点自报的 base_nqn 不合格式 → 不能进入放置，也不得拼进盘 NQN。"""
         register(client, auth_headers, fake_agents, "a1b2c3d4e5f6",
-                 AgentSpec(caps={"base_nqn": "nqn.2026-07.com.test:injected",
+                 AgentSpec(caps={"base_nqn": "nqn.2026-12.com.test:injected",
                                  "cd": False, "backend": "stgt"}))
         [worker_id] = make_workers(client, auth_headers, 1)
         res = batch(client, auth_headers, workers=[worker_id])

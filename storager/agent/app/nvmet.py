@@ -24,7 +24,7 @@ from .security import load_pem_crls
 log = logging.getLogger("agent")
 
 # 共享卷 UDS 上 nvmet-host serving 证书的身份（控制面按 nodes CA 签发同名 SAN）
-NVMET_HOST_SERVER_NAME = "kurrent-nvmet-host"
+NVMET_HOST_SERVER_NAME = "hexchora-nvmet-host"
 
 _operation_id: contextvars.ContextVar[str] = contextvars.ContextVar(
     "nvmet_host_operation_id", default="")
@@ -152,7 +152,7 @@ class NvmetHostClient:
         headers = {}
         operation_id = _operation_id.get()
         if operation_id:
-            headers["X-Kurrent-Operation-Id"] = operation_id
+            headers["X-Hexchora-Operation-Id"] = operation_id
         if body is not None:
             data = json.dumps(body).encode("utf-8")
             headers["Content-Type"] = "application/json"

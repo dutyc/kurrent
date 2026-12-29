@@ -2,9 +2,9 @@
 
 回答「现在运行的是哪份声明、派生物是否与它一致」：
 - spec/configHash：进程启动时加载的生效配置（默认值已注入）与规范化哈希，
-  与 `kurrent config validate/show` 的输出可比对；
+  与 `hexchora config validate/show` 的输出可比对；
 - derived.dnsmasqConf.matchesDeclaration：磁盘上 dnsmasq.conf 是否等于当前声明
-  渲染结果（容器是否已重启读取该文件由 kurrent init 负责，不在本端点推断）；
+  渲染结果（容器是否已重启读取该文件由 hexchora init 负责，不在本端点推断）；
 - derived.serverCert：证书指纹/SAN/到期与声明漂移（rotateOnChange=false 时
   漂移只报告不轮换）；
 - startup.errors/warnings：启动期派生失败（errors 同时使 /healthz 返回 503）。

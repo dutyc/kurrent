@@ -1,14 +1,14 @@
 // deployment.go：部署记录、稳定状态根与 compose 项目身份。
 //
 // 职责分层：仓库只承载声明、代码与可构建资产；运行时状态放在仓库之外的状态根
-// （系统缺省 /var/lib/kurrent），因此移动/改名仓库不会改变部署身份。部署记录
+// （系统缺省 /var/lib/hexchora），因此移动/改名仓库不会改变部署身份。部署记录
 // （<state>/deployment.yaml）保存本机的 compose 项目名、仓库根、状态根与角色，
 // 是 CLI 解析部署上下文的唯一入口。
 package deploy
 
 import (
 	"fmt"
-	"kurrent/cli/internal/fsx"
+	"hexchora/cli/internal/fsx"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,15 +18,15 @@ import (
 )
 
 const (
-	DeploymentAPIVersion = "kurrent.io/v1"
+	DeploymentAPIVersion = "hexchora.io/v1"
 	DeploymentKind       = "DeploymentRecord"
 
-	DefaultComposeProject = "kurrent"
-	DefaultStorageProject = "kurrent-storage"
+	DefaultComposeProject = "hexchora"
+	DefaultStorageProject = "hexchora-storage"
 
 	// DefaultStateRoot 系统部署的状态根（root 0700）；配置文件在 SystemConfigDir。
-	DefaultStateRoot = "/var/lib/kurrent"
-	SystemConfigDir  = "/etc/kurrent"
+	DefaultStateRoot = "/var/lib/hexchora"
+	SystemConfigDir  = "/etc/hexchora"
 
 	StatusBootstrapping = "bootstrapping"
 	StatusReady         = "ready"
@@ -50,10 +50,10 @@ type DeploymentRecord struct {
 	UpdatedAt      string          `yaml:"updatedAt"`
 }
 
-// DeploymentRecordPath 部署记录路径：KURRENT_DEPLOYMENT_FILE 覆盖（测试/多部署预留），
+// DeploymentRecordPath 部署记录路径：HEXCHORA_DEPLOYMENT_FILE 覆盖（测试/多部署预留），
 // 否则 <state>/deployment.yaml；状态根未知时返回 ""。
 func DeploymentRecordPath(stateDir string) string {
-	if p := strings.TrimSpace(os.Getenv("KURRENT_DEPLOYMENT_FILE")); p != "" {
+	if p := strings.TrimSpace(os.Getenv("HEXCHORA_DEPLOYMENT_FILE")); p != "" {
 		if abs, err := filepath.Abs(p); err == nil {
 			return abs
 		}
@@ -132,14 +132,14 @@ func WriteDeploymentRecord(rec *DeploymentRecord) error {
 		return fmt.Errorf("create %s: %w", dir, err)
 	}
 	_ = os.Chmod(dir, 0o700)
-	header := "# kurrent deployment record (written by kurrent init/join; identifies the deployment independently of the checkout path)\n"
+	header := "# hexchora deployment record (written by hexchora init/join; identifies the deployment independently of the checkout path)\n"
 	if err := fsx.WriteFileAtomic(path, append([]byte(header), body...), 0o600); err != nil {
 		return fmt.Errorf("write deployment record %s: %w", path, err)
 	}
 	return nil
 }
 
-// AdoptLegacyDeploymentRecord 把旧位置 ~/.kurrent/deployment.yaml 的记录迁移到
+// AdoptLegacyDeploymentRecord 把旧位置 ~/.hexchora/deployment.yaml 的记录迁移到
 // <state>/deployment.yaml：仅当目标记录缺失、旧记录指向同一状态根时执行，
 // 写入目标成功后删除旧文件。返回是否发生迁移。
 func AdoptLegacyDeploymentRecord(stateDir string) (bool, error) {
@@ -171,7 +171,7 @@ func AdoptLegacyDeploymentRecord(stateDir string) (bool, error) {
 		return false, nil
 	}
 	if filepath.Clean(rec.StateDir) != filepath.Clean(stateDir) {
-		fmt.Fprintf(os.Stderr, "kurrent: legacy deployment record %s points to state root %s; leaving it in place for %s (remove it if that deployment is gone)\n",
+		fmt.Fprintf(os.Stderr, "hexchora: legacy deployment record %s points to state root %s; leaving it in place for %s (remove it if that deployment is gone)\n",
 			legacy, rec.StateDir, stateDir)
 		return false, nil
 	}
@@ -185,7 +185,7 @@ func AdoptLegacyDeploymentRecord(stateDir string) (bool, error) {
 }
 
 // RemoveLegacyDeploymentRecord 移除指向给定状态根的旧位置部署记录
-// （~/.kurrent/deployment.yaml）。记录不存在或属于其他状态根时保留。
+// （~/.hexchora/deployment.yaml）。记录不存在或属于其他状态根时保留。
 func RemoveLegacyDeploymentRecord(stateDir string) (bool, error) {
 	legacyDir := fsx.UserCredentialsDir()
 	if legacyDir == "" {
@@ -212,16 +212,16 @@ func RemoveLegacyDeploymentRecord(stateDir string) (bool, error) {
 	return true, nil
 }
 
-// ResolveStateRoot 解析状态根：--state-dir ＞ KURRENT_STATE_DIR ＞ /var/lib/kurrent。
+// ResolveStateRoot 解析状态根：--state-dir ＞ HEXCHORA_STATE_DIR ＞ /var/lib/hexchora。
 // 系统缺省需要 root；非 root 必须显式给出路径，避免运行时状态悄悄落在用户主目录。
 func ResolveStateRoot(explicit string) (string, error) {
 	state := strings.TrimSpace(explicit)
 	if state == "" {
-		state = strings.TrimSpace(os.Getenv("KURRENT_STATE_DIR"))
+		state = strings.TrimSpace(os.Getenv("HEXCHORA_STATE_DIR"))
 	}
 	if state == "" {
 		if effectiveUID() != 0 {
-			return "", fmt.Errorf("state root is not set: pass --state-dir or set KURRENT_STATE_DIR "+
+			return "", fmt.Errorf("state root is not set: pass --state-dir or set HEXCHORA_STATE_DIR "+
 				"(the system default %s is root-owned)", DefaultStateRoot)
 		}
 		state = DefaultStateRoot
@@ -324,25 +324,25 @@ func (q DeployQuery) StorageProject() string {
 	return DefaultStorageProject
 }
 
-// ConfigFile 控制面声明路径：KURRENT_CONFIG_FILE 覆盖；系统状态根用 /etc/kurrent，
-// 其他状态根用仓库内 control_plane/kurrent.yaml。
+// ConfigFile 控制面声明路径：HEXCHORA_CONFIG_FILE 覆盖；系统状态根用 /etc/hexchora，
+// 其他状态根用仓库内 control_plane/hexchora.yaml。
 func (q DeployQuery) ConfigFile() string {
-	if p := strings.TrimSpace(os.Getenv("KURRENT_CONFIG_FILE")); p != "" {
+	if p := strings.TrimSpace(os.Getenv("HEXCHORA_CONFIG_FILE")); p != "" {
 		if abs, err := filepath.Abs(p); err == nil {
 			return abs
 		}
 		return p
 	}
 	if filepath.Clean(q.StateDir) == filepath.Clean(DefaultStateRoot) {
-		return filepath.Join(SystemConfigDir, "kurrent.yaml")
+		return filepath.Join(SystemConfigDir, "hexchora.yaml")
 	}
-	return filepath.Join(q.RepoRoot, "control_plane", "kurrent.yaml")
+	return filepath.Join(q.RepoRoot, "control_plane", "hexchora.yaml")
 }
 
-// MasterKeyFile CA 主密钥路径：KURRENT_CA_MASTER_KEY_FILE 覆盖；系统部署用
-// /etc/kurrent，其他状态根用 ~/.config/kurrent，均位于状态根之外。
+// MasterKeyFile CA 主密钥路径：HEXCHORA_CA_MASTER_KEY_FILE 覆盖；系统部署用
+// /etc/hexchora，其他状态根用 ~/.config/hexchora，均位于状态根之外。
 func (q DeployQuery) MasterKeyFile() string {
-	if p := strings.TrimSpace(os.Getenv("KURRENT_CA_MASTER_KEY_FILE")); p != "" {
+	if p := strings.TrimSpace(os.Getenv("HEXCHORA_CA_MASTER_KEY_FILE")); p != "" {
 		if abs, err := filepath.Abs(p); err == nil {
 			return abs
 		}
@@ -352,13 +352,13 @@ func (q DeployQuery) MasterKeyFile() string {
 		return filepath.Join(SystemConfigDir, "ca-master.key")
 	}
 	if home := fsx.UserHomeDir(); home != "" {
-		return filepath.Join(home, ".config", "kurrent", "ca-master.key")
+		return filepath.Join(home, ".config", "hexchora", "ca-master.key")
 	}
 	return ""
 }
 
 // ResolveDeployment 解析状态根、部署记录与仓库根：
-//   - 状态根：--state-dir ＞ KURRENT_STATE_DIR ＞ /var/lib/kurrent（仅 root）；
+//   - 状态根：--state-dir ＞ HEXCHORA_STATE_DIR ＞ /var/lib/hexchora（仅 root）；
 //   - 记录：<state>/deployment.yaml（其 stateDir 必须与状态根一致）；
 //   - 仓库根：--dir/显式路径 ＞ 部署记录 ＞ 从 cwd 上溯。
 //
@@ -397,15 +397,15 @@ func NormalizeComposeProject(name string) string {
 
 // composeEnv 渲染 compose 插值变量：状态根是唯一权威，容器路径全部由它派生。
 func (q DeployQuery) ComposeEnv() []string {
-	httpsPort := strings.TrimSpace(os.Getenv("KURRENT_HTTPS_PORT"))
+	httpsPort := strings.TrimSpace(os.Getenv("HEXCHORA_HTTPS_PORT"))
 	if httpsPort == "" {
 		httpsPort = "443"
 	}
 	return []string{
-		"KURRENT_STATE_DIR=" + q.StateDir,
-		"KURRENT_CONFIG_FILE=" + q.ConfigFile(),
-		"KURRENT_CA_MASTER_KEY_FILE=" + q.MasterKeyFile(),
-		"KURRENT_HTTPS_PORT=" + httpsPort,
+		"HEXCHORA_STATE_DIR=" + q.StateDir,
+		"HEXCHORA_CONFIG_FILE=" + q.ConfigFile(),
+		"HEXCHORA_CA_MASTER_KEY_FILE=" + q.MasterKeyFile(),
+		"HEXCHORA_HTTPS_PORT=" + httpsPort,
 	}
 }
 
@@ -413,10 +413,10 @@ func (q DeployQuery) ComposeEnv() []string {
 func (q DeployQuery) NodeComposeEnv(agentID, diskDir, cpCA string) []string {
 	paths := q.Storager(agentID)
 	return []string{
-		"KURRENT_NODE_STATE_DIR=" + paths.Root,
-		"KURRENT_AGENT_ID=" + agentID,
-		"KURRENT_DISK_DIR=" + diskDir,
-		"KURRENT_CP_CA_FILE=" + cpCA,
+		"HEXCHORA_NODE_STATE_DIR=" + paths.Root,
+		"HEXCHORA_AGENT_ID=" + agentID,
+		"HEXCHORA_DISK_DIR=" + diskDir,
+		"HEXCHORA_CP_CA_FILE=" + cpCA,
 	}
 }
 
@@ -444,7 +444,7 @@ func resolveRepoRoot(explicit string, rec *DeploymentRecord) (string, error) {
 		if fsx.IsDir(filepath.Join(rec.RepoRoot, "control_plane")) && fsx.IsDir(filepath.Join(rec.RepoRoot, "storager")) {
 			return rec.RepoRoot, nil
 		}
-		return "", fmt.Errorf("the deployment record points at %s, but that checkout no longer exists; pass --dir with its new location (or run kurrent init --dir <new-checkout>)", rec.RepoRoot)
+		return "", fmt.Errorf("the deployment record points at %s, but that checkout no longer exists; pass --dir with its new location (or run hexchora init --dir <new-checkout>)", rec.RepoRoot)
 	}
 	if start == "" {
 		cwd, err := os.Getwd()

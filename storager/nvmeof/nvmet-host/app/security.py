@@ -42,8 +42,8 @@ def _align_owner(path: Path, ref: Path) -> None:
         pass
 
 CRL_CA_FILES = {"nodes": "ca-nodes.crt", "control": "ca-control.crt"}
-INSECURE_ENV = "KURRENT_COMPONENT_INSECURE"
-REFRESH_ENV = "KURRENT_COMPONENT_CRL_REFRESH_SECONDS"
+INSECURE_ENV = "HEXCHORA_COMPONENT_INSECURE"
+REFRESH_ENV = "HEXCHORA_COMPONENT_CRL_REFRESH_SECONDS"
 DEFAULT_REFRESH_SECONDS = 60
 
 
@@ -109,7 +109,7 @@ def install_peer_cert_hook() -> None:
     """把 TLS peer cert 注入 ASGI scope（幂等）。"""
     from uvicorn.protocols.http import h11_impl
 
-    if getattr(h11_impl.RequestResponseCycle, "_kurrent_peer_cert", False):
+    if getattr(h11_impl.RequestResponseCycle, "_hexchora_peer_cert", False):
         return
     original = h11_impl.RequestResponseCycle.__init__
     if "transport" not in inspect.signature(original).parameters:
@@ -122,7 +122,7 @@ def install_peer_cert_hook() -> None:
         }
 
     h11_impl.RequestResponseCycle.__init__ = _init
-    h11_impl.RequestResponseCycle._kurrent_peer_cert = True
+    h11_impl.RequestResponseCycle._hexchora_peer_cert = True
 
 
 def _name_cn(name) -> str:
@@ -139,7 +139,7 @@ def _name_cn(name) -> str:
 
 @functools.lru_cache(maxsize=8)
 def ca_subject_cn(ca_file: str) -> str:
-    """信任锚的主体 CN：兼容遗留单 CA（kurrent-ca）与三分根（kurrent-ca-nodes）。"""
+    """信任锚的主体 CN：兼容遗留单 CA（hexchora-ca）与三分根（hexchora-ca-nodes）。"""
     cert = x509.load_pem_x509_certificate(Path(ca_file).read_bytes())
     return _name_cn(cert.subject)
 

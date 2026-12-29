@@ -69,7 +69,7 @@ def issue_user_cert(cn: str, request: Request, req: IssueUserCertRequest | None 
     if not req or not req.csr.strip():
         raise HTTPException(
             status_code=400,
-            detail="csr required: generate a key and CSR locally (kurrent cert keygen)",
+            detail="csr required: generate a key and CSR locally (hexchora cert keygen)",
         )
     try:
         issued = pki.issue_user_cert(settings.pki_dir, cn, req.csr.encode(),

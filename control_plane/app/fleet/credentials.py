@@ -33,7 +33,7 @@ log = logging.getLogger("control-plane")
 
 
 def _base_nqn_from_target(nqn: str | None) -> str | None:
-    """盘 NQN 的命名空间前缀：`nqn.2026-07.com.kurrent:worker-01.ubuntu.<os_tag>` → 前缀。
+    """盘 NQN 的命名空间前缀：`nqn.2026-12.com.hexchora:worker-01.ubuntu.<os_tag>` → 前缀。
     盘 NQN 由控制面按统一模板 `base:worker_id.os.<os_tag>` 生成（无存量盘），前缀重拼 = 盘记录权威值；
     盘记录缺 nqn → 返回 None（不派生，不兼容遗留）。"""
     if nqn and ":" in nqn:
@@ -545,7 +545,7 @@ def _derive_tls_psk(secret: str) -> str:
     `_push_one` 每次现算）。目标端（nvmet-host keyring）与发起端（initramfs /boot-vars）
     用同一串，identity 见 .local/blueprint/nvme-tcp-tls-in-kernel.md §5。"""
     raw = base64.b64decode(secret.split(":", 2)[2], validate=True)[:32]
-    return hmac.new(raw, b"kurrent-nvme-tls-psk-v1", hashlib.sha256).hexdigest()
+    return hmac.new(raw, b"hexchora-nvme-tls-psk-v1", hashlib.sha256).hexdigest()
 
 
 def _credential_meta(entry: dict[str, Any]) -> dict[str, Any]:

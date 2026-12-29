@@ -7,7 +7,7 @@ CLI 不再维护第二套字段白名单。
 校验语义：
 - 未知字段拒绝（extra="forbid"）、默认值注入、apiVersion/kind 锁定；
 - networking 是部署事实（必填）且做网段/池/网关的跨字段校验，错误在
-  kurrent init 之前暴露，而不是等控制面容器崩溃；
+  hexchora init 之前暴露，而不是等控制面容器崩溃；
 - 协议契约与安全边界（nonce TTL、超时等）留在代码，不进入声明。
 """
 
@@ -29,7 +29,7 @@ from .netaddr import (
     parse_dhcp_range, parse_network_cidr,
 )
 
-CONFIG_API_VERSION = "kurrent.io/v1"
+CONFIG_API_VERSION = "hexchora.io/v1"
 
 # DNS SAN：允许主机名、localhost 与通配符（nginx 服务器名场景）
 _DNS_RE = re.compile(
@@ -437,7 +437,7 @@ class ControlPlaneConfiguration(BaseModel):
     """控制面配置根（apiVersion/kind/metadata/spec）。"""
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
-    api_version: Literal["kurrent.io/v1"] = Field(CONFIG_API_VERSION, alias="apiVersion")
+    api_version: Literal["hexchora.io/v1"] = Field(CONFIG_API_VERSION, alias="apiVersion")
     kind: Literal["ControlPlaneConfiguration"] = "ControlPlaneConfiguration"
     metadata: MetadataSpec
     spec: Spec
@@ -473,7 +473,7 @@ def load_config_file(path: str | Path) -> ControlPlaneConfiguration:
     if not cfg_path.is_file():
         raise RuntimeError(
             f"missing control plane configuration: {cfg_path} "
-            "(copy control_plane/kurrent.yaml.example to control_plane/kurrent.yaml)")
+            "(copy control_plane/hexchora.yaml.example to control_plane/hexchora.yaml)")
     try:
         data = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
     except yaml.YAMLError as exc:

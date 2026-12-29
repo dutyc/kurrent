@@ -86,7 +86,7 @@ def test_revoke_writes_nodes_crl(tmp_pki):
     crls = [x509.load_pem_x509_crl(b.encode()) for b in
             re.findall(r"-----BEGIN X509 CRL-----.*?-----END X509 CRL-----", text, re.S)]
     nodes = [c for c in crls
-             if c.issuer.get_attributes_for_oid(NameOID.COMMON_NAME)[0].value == "kurrent-ca-nodes"]
+             if c.issuer.get_attributes_for_oid(NameOID.COMMON_NAME)[0].value == "hexchora-ca-nodes"]
     assert len(nodes) == 1 and {e.serial_number for e in nodes[0]} == serials
     assert pki.list_component_certs(tmp_pki)[0]["reason"] == "key_compromise"
 

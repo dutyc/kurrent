@@ -1,1 +1,1 @@
-"""Kurrent control plane package."""
+"""Hexchora control plane package."""

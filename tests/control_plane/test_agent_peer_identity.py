@@ -106,8 +106,8 @@ class _Server:
 @pytest.fixture()
 def pki(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "pki_dir", tmp_path)
-    control_key, control_cert = _ca("kurrent-ca-control")
-    nodes_key, nodes_cert = _ca("kurrent-ca-nodes")
+    control_key, control_cert = _ca("hexchora-ca-control")
+    nodes_key, nodes_cert = _ca("hexchora-ca-nodes")
     cp_key, cp_cert = _leaf(control_key, control_cert, "control-plane",
                             ExtendedKeyUsageOID.CLIENT_AUTH)
     now = dt.datetime.now(dt.timezone.utc)

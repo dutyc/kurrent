@@ -11,9 +11,9 @@ package command
 import (
 	"encoding/json"
 	"fmt"
-	"kurrent/cli/internal/cli"
-	"kurrent/cli/internal/cpapi"
-	"kurrent/cli/internal/validate"
+	"hexchora/cli/internal/cli"
+	"hexchora/cli/internal/cpapi"
+	"hexchora/cli/internal/validate"
 	"net/url"
 	"os"
 	"strconv"
@@ -202,9 +202,9 @@ func tokenCreate(args []string) {
 		fmt.Printf("admin token: %s (scopes %s, expires %s)\n",
 			out.Token, strings.Join(out.Scopes, ","), out.ExpiresAt)
 		fmt.Printf("\n# Usage (management credential equivalent to the admin.conf certificate identity):\n")
-		fmt.Printf("#   CLI: kurrent --server <CP> --token %s agents list\n", out.Token)
+		fmt.Printf("#   CLI: hexchora --server <CP> --token %s agents list\n", out.Token)
 		fmt.Printf("#   WebUI: paste on the sign-in page; scripts: curl -H \"Authorization: Bearer <token>\"\n")
-		fmt.Printf("#   Revoke: kurrent token revoke %s (or the WebUI Credentials page)\n", strings.SplitN(out.Token, ".", 2)[0])
+		fmt.Printf("#   Revoke: hexchora token revoke %s (or the WebUI Credentials page)\n", strings.SplitN(out.Token, ".", 2)[0])
 		return
 	}
 	fmt.Printf("bootstrap token: %s (expires %s, bound node %s, %s)\n",
@@ -214,12 +214,12 @@ func tokenCreate(args []string) {
 		storagerArg = "DATA_PLANE_IP"
 	}
 	fmt.Printf("\n# Run on the bound node (--agent-id is written to <state>/storager/state/agent.id):\n")
-	fmt.Printf("kurrent join %s --token %s --agent-id %s --storager-ip %s\n",
+	fmt.Printf("hexchora join %s --token %s --agent-id %s --storager-ip %s\n",
 		joinURL, out.Token, out.AgentID, storagerArg)
 	if storagerIP == "" {
 		fmt.Printf("# Replace DATA_PLANE_IP with the storage node data-plane address (required for a new nvmet declaration).\n")
 	}
-	fmt.Printf("# After joining, verify with: kurrent agents list (or the WebUI Agents page, health=ok)\n")
+	fmt.Printf("# After joining, verify with: hexchora agents list (or the WebUI Agents page, health=ok)\n")
 }
 
 func parseScopes(raw string) ([]string, error) {

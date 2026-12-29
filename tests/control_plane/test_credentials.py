@@ -138,7 +138,7 @@ def test_set_credential_idempotent(client, auth_headers):
 def test_credential_requires_auth(client, auth_headers, monkeypatch):
     """无凭据 401（关闭开发模式；认证器链行为见 test_auth.py）。"""
     worker_id = _create_worker(client, auth_headers)
-    monkeypatch.setenv("KURRENT_CP_INSECURE", "")
+    monkeypatch.setenv("HEXCHORA_CP_INSECURE", "")
     res = client.put(f"/workers/{worker_id}/credential", json={"secret": make_secret()})
     assert res.status_code == 401
 
@@ -199,13 +199,13 @@ def test_boot_vars_injects_nvmeof_secret(
     assert res.status_code == 200
     assert f"set nvmeof-secret {secret}" in res.text
     # Host NQN 与盘 NQN 同域派生（_host_nqn_for，base = 盘 NQN 前缀），与 nvmet hosts/ 登记值一致
-    assert f"set hostnqn nqn.2026-07.com.test:host.{worker_id}" in res.text
+    assert f"set hostnqn nqn.2026-12.com.test:host.{worker_id}" in res.text
 
     # JSON 格式同样投影 nvmeof_secret / hostnqn / worker_id
     res = signed_boot_vars(MAC_A, "worker-01", format_="json")
     assert res.json()["worker_id"] == worker_id
     assert res.json()["nvmeof_secret"] == secret
-    assert res.json()["hostnqn"] == f"nqn.2026-07.com.test:host.{worker_id}"
+    assert res.json()["hostnqn"] == f"nqn.2026-12.com.test:host.{worker_id}"
 
 
 def _nvmet_port(trsvcid="4421", *, ready=True, adrfam="ipv4", traddr="0.0.0.0"):
@@ -252,7 +252,7 @@ def _setup_worker_with_disk(
     if storager_ip:
         agent["storager_ip"] = storager_ip
     client.post("/agents", json=agent, headers=auth_headers)
-    caps = {"base_nqn": "nqn.2026-07.com.test", "cd": False, "backend": backend}
+    caps = {"base_nqn": "nqn.2026-12.com.test", "cd": False, "backend": backend}
     if port is not None:
         caps["port"] = port
     mock_agent_client.capabilities = lambda: caps
@@ -710,8 +710,8 @@ def test_boot_vars_disabled_omits_secret_for_non_nvmet(
 # ============================ C4：控制面推送驱动（Agent 转调宿主服务） ============================
 
 # Host NQN = worker 维度派生（发起端身份；base = 持盘 Agent 上报的 nqnBase，
-# 测试 mock capabilities.base_nqn = nqn.2026-07.com.test）
-NQN_BASE = "nqn.2026-07.com.test"
+# 测试 mock capabilities.base_nqn = nqn.2026-12.com.test）
+NQN_BASE = "nqn.2026-12.com.test"
 
 
 def _host_nqn(worker_id: str) -> str:
@@ -744,7 +744,7 @@ def _setup_agent_and_disk(client, auth_headers, hostname="worker-01") -> dict:
 def _nvmet_agent_and_disk(client, auth_headers, mock_agent_client, hostname="worker-01"):
     """注册 nvmet 节点 + worker + 系统盘；返回 (worker_id, nqn)。"""
     mock_agent_client.capabilities = lambda: {
-        "base_nqn": "nqn.2026-07.com.test", "cd": False, "backend": "nvmet",
+        "base_nqn": "nqn.2026-12.com.test", "cd": False, "backend": "nvmet",
         "port": {"port_id": "1", "trsvcid": "4421", "traddr": "0.0.0.0",
                  "adrfam": "ipv4", "tsas": "tls1.3"},
     }
@@ -835,7 +835,7 @@ def test_push_on_disk_create(client, auth_headers, register_claimed_device, mock
     """建盘即签发并下发：快照包含新子系统、host、grant 与默认端口挂载。"""
     worker_id = _bound_worker(client, auth_headers, register_claimed_device)
     mock_agent_client.capabilities = lambda: {
-        "base_nqn": "nqn.2026-07.com.test", "cd": False, "backend": "nvmet",
+        "base_nqn": "nqn.2026-12.com.test", "cd": False, "backend": "nvmet",
         "port": {"port_id": "1", "trsvcid": "4421", "traddr": "0.0.0.0",
                  "adrfam": "ipv4", "tsas": "tls1.3"},
     }
@@ -873,7 +873,7 @@ def test_push_failure_nonblocking(client, auth_headers, register_claimed_device,
 
 # ============================ 建盘即签发（nvmet 子系统与密钥同时就位） ============================
 
-NVMET_CAPS = {"base_nqn": "nqn.2026-07.com.test", "cd": False, "backend": "nvmet"}
+NVMET_CAPS = {"base_nqn": "nqn.2026-12.com.test", "cd": False, "backend": "nvmet"}
 
 
 def _make_nvmet(mock_agent_client) -> None:
@@ -998,7 +998,7 @@ def test_batch_disk_create_issues_credentials(client, auth_headers, mock_agent_c
 
 # 已知答案（KAT）：固定 DHHC 密钥 → 固定 TLS-PSK，钉住派生契约（域标签/算法/HMAC 源）
 # 目标端 nvmet-host keyring 与发起端 initramfs 必须得到同一串，改动派生即测试红
-TLS_PSK_KAT = "b99690bb15d5cecfd8388bede984fa660398e879388215d8019d21c98800d4ab"
+TLS_PSK_KAT = "8b6cd940ec609625f01a3b81e6de2442d3b0b35828a8cdf48d085c4449747ef3"
 
 
 def test_derive_tls_psk_known_answer():
@@ -1102,7 +1102,7 @@ def test_boot_diagnostic_redacts_secrets_and_requires_auth(
     assert _derive_tls_psk(secret) not in res.text
     # 浏览器匿名请求同样不可能直接读取诊断投影（关闭开发模式后无凭据 → 401）
     with monkeypatch.context() as m:
-        m.setenv("KURRENT_CP_INSECURE", "")
+        m.setenv("HEXCHORA_CP_INSECURE", "")
         assert client.get(f"/workers/{worker_id}/boot-diagnostic").status_code == 401
     # 吊销后诊断如实反映拒绝原因且仍不含密钥
     client.delete(f"/workers/{worker_id}/credential", headers=auth_headers)
@@ -1170,5 +1170,5 @@ def test_generate_worker_credential_creates_rotates_and_never_echoes(client, aut
 
 def test_generate_worker_credential_requires_auth(client, auth_headers, monkeypatch):
     worker_id = _create_worker(client, auth_headers)
-    monkeypatch.setenv("KURRENT_CP_INSECURE", "")
+    monkeypatch.setenv("HEXCHORA_CP_INSECURE", "")
     assert client.post(f"/workers/{worker_id}/credential/generate").status_code == 401

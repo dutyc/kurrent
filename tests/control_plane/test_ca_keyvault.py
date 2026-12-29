@@ -37,13 +37,13 @@ def test_missing_or_wrong_master_key_fails_closed(tmp_path, monkeypatch):
     blob = key_path.read_bytes()
     context = f"users|{key_path.parent.name}"
 
-    monkeypatch.setenv("KURRENT_CP_CA_MASTER_KEY_FILE", str(tmp_path / "missing.key"))
+    monkeypatch.setenv("HEXCHORA_CP_CA_MASTER_KEY_FILE", str(tmp_path / "missing.key"))
     with pytest.raises(keyvault.KeyVaultError, match="unreadable"):
         keyvault.decrypt_private_key(blob, context=context)
 
     wrong = tmp_path / "wrong.key"
     wrong.write_bytes(os.urandom(32))
-    monkeypatch.setenv("KURRENT_CP_CA_MASTER_KEY_FILE", str(wrong))
+    monkeypatch.setenv("HEXCHORA_CP_CA_MASTER_KEY_FILE", str(wrong))
     with pytest.raises(keyvault.KeyVaultError, match="authentication failed"):
         keyvault.decrypt_private_key(blob, context=context)
 
@@ -56,11 +56,11 @@ def test_master_key_length_and_context_binding(tmp_path, monkeypatch):
 
     bad = tmp_path / "short.key"
     bad.write_bytes(b"too-short")
-    monkeypatch.setenv("KURRENT_CP_CA_MASTER_KEY_FILE", str(bad))
+    monkeypatch.setenv("HEXCHORA_CP_CA_MASTER_KEY_FILE", str(bad))
     with pytest.raises(keyvault.KeyVaultError, match="exactly 32 bytes"):
         keyvault.decrypt_private_key(blob, context=f"nodes|{root_id}")
 
-    monkeypatch.delenv("KURRENT_CP_CA_MASTER_KEY_FILE", raising=False)
+    monkeypatch.delenv("HEXCHORA_CP_CA_MASTER_KEY_FILE", raising=False)
     with pytest.raises(keyvault.KeyVaultError, match="authentication failed"):
         keyvault.decrypt_private_key(blob, context=f"users|{root_id}")
 
@@ -85,19 +85,19 @@ def test_tampered_ciphertext_is_rejected(tmp_path):
 
 def test_validate_master_key_checks_readability_and_length(tmp_path, monkeypatch):
     missing = tmp_path / "missing.key"
-    monkeypatch.setenv("KURRENT_CP_CA_MASTER_KEY_FILE", str(missing))
+    monkeypatch.setenv("HEXCHORA_CP_CA_MASTER_KEY_FILE", str(missing))
     with pytest.raises(keyvault.KeyVaultError, match="unreadable"):
         keyvault.validate_master_key()
 
     short = tmp_path / "short.key"
     short.write_bytes(b"short")
-    monkeypatch.setenv("KURRENT_CP_CA_MASTER_KEY_FILE", str(short))
+    monkeypatch.setenv("HEXCHORA_CP_CA_MASTER_KEY_FILE", str(short))
     with pytest.raises(keyvault.KeyVaultError, match="exactly 32 bytes"):
         keyvault.validate_master_key()
 
     valid = tmp_path / "valid.key"
     valid.write_bytes(os.urandom(32))
-    monkeypatch.setenv("KURRENT_CP_CA_MASTER_KEY_FILE", str(valid))
+    monkeypatch.setenv("HEXCHORA_CP_CA_MASTER_KEY_FILE", str(valid))
     assert keyvault.validate_master_key() == valid
 
 

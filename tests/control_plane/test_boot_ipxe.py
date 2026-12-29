@@ -24,9 +24,9 @@ def _configure(monkeypatch, boot_server_ip, *, port: int | None = None):
     monkeypatch.setattr(
         cfg.CONFIG.spec, "networking", SimpleNamespace(ipv6=ipv6))
     if port is None:
-        monkeypatch.delenv("KURRENT_HTTPS_PORT", raising=False)
+        monkeypatch.delenv("HEXCHORA_HTTPS_PORT", raising=False)
     else:
-        monkeypatch.setenv("KURRENT_HTTPS_PORT", str(port))
+        monkeypatch.setenv("HEXCHORA_HTTPS_PORT", str(port))
 
 
 def test_boot_ipxe_renders_script_from_config_and_default_port(client, monkeypatch):
@@ -83,7 +83,7 @@ def test_boot_ipxe_script_contains_no_secrets(client, monkeypatch):
 
 def test_boot_ipxe_is_rate_limited_per_source(client, monkeypatch):
     _configure(monkeypatch, "fd00:80::2")
-    monkeypatch.setenv("KURRENT_CP_RATE_LIMIT_BOOT_IPXE", "1")
+    monkeypatch.setenv("HEXCHORA_CP_RATE_LIMIT_BOOT_IPXE", "1")
     ratelimit.reset()
     src = {"X-Real-IP": "10.0.0.21"}
     assert client.get("/boot/ipxe", headers=src).status_code == 200
@@ -93,7 +93,7 @@ def test_boot_ipxe_is_rate_limited_per_source(client, monkeypatch):
 
 
 def test_boot_ipxe_has_default_rate_limit(monkeypatch):
-    monkeypatch.delenv("KURRENT_CP_RATE_LIMIT_BOOT_IPXE", raising=False)
+    monkeypatch.delenv("HEXCHORA_CP_RATE_LIMIT_BOOT_IPXE", raising=False)
     assert ratelimit.limit_for("boot_ipxe") == 240
 
 

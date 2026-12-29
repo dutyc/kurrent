@@ -4,8 +4,8 @@ package command
 import (
 	"fmt"
 	"io"
-	"kurrent/cli/internal/cli"
-	"kurrent/cli/internal/deploy"
+	"hexchora/cli/internal/cli"
+	"hexchora/cli/internal/deploy"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -162,7 +162,7 @@ func TestResetUsageErrorsHaveNoSideEffects(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			isolateCLI(t)
-			t.Setenv("KURRENT_DEPLOYMENT_FILE", "")
+			t.Setenv("HEXCHORA_DEPLOYMENT_FILE", "")
 			exec := stubResetExec(t)
 			api := newResetAPI(t, "[]")
 			code, _, stderr := captureCLI(t, func() { resetDeployment(c.args) })
@@ -182,7 +182,7 @@ func TestResetHelpNoSideEffects(t *testing.T) {
 	exec := stubResetExec(t)
 	api := newResetAPI(t, "[]")
 	code, stdout, stderr := captureCLI(t, func() { resetDeployment([]string{"--help"}) })
-	if code != 0 || !strings.Contains(stdout, "Usage: kurrent reset") {
+	if code != 0 || !strings.Contains(stdout, "Usage: hexchora reset") {
 		t.Fatalf("code=%d stderr=%s stdout=%s", code, stderr, stdout)
 	}
 	if len(api.Calls()) != 0 || len(exec.compose) != 0 || exec.creds != 0 {
@@ -192,7 +192,7 @@ func TestResetHelpNoSideEffects(t *testing.T) {
 
 func TestResetDryRunIsReadOnly(t *testing.T) {
 	isolateCLI(t)
-	t.Setenv("KURRENT_DEPLOYMENT_FILE", "")
+	t.Setenv("HEXCHORA_DEPLOYMENT_FILE", "")
 	repo, state := resetRepo(t)
 	writeAgentID(t, state, "aaaaaaaaaaaa")
 	exec := stubResetExec(t)
@@ -221,7 +221,7 @@ func TestResetDryRunIsReadOnly(t *testing.T) {
 
 func TestResetDryRunPlanIsRoleScoped(t *testing.T) {
 	isolateCLI(t)
-	t.Setenv("KURRENT_DEPLOYMENT_FILE", "")
+	t.Setenv("HEXCHORA_DEPLOYMENT_FILE", "")
 	repo, state := resetRepo(t)
 	stubResetExec(t)
 	newResetAPI(t, "[]")
@@ -242,7 +242,7 @@ func TestResetDryRunPlanIsRoleScoped(t *testing.T) {
 
 func TestResetRefusesUnreachableWithRecordOnly(t *testing.T) {
 	isolateCLI(t)
-	t.Setenv("KURRENT_DEPLOYMENT_FILE", "")
+	t.Setenv("HEXCHORA_DEPLOYMENT_FILE", "")
 	repo, state := resetRepo(t)
 	if err := deploy.WriteDeploymentRecord(&deploy.DeploymentRecord{RepoRoot: repo, StateDir: state}); err != nil {
 		t.Fatal(err)
@@ -261,7 +261,7 @@ func TestResetRefusesUnreachableWithRecordOnly(t *testing.T) {
 
 func TestResetRefusesNonEmptyLedger(t *testing.T) {
 	isolateCLI(t)
-	t.Setenv("KURRENT_DEPLOYMENT_FILE", "")
+	t.Setenv("HEXCHORA_DEPLOYMENT_FILE", "")
 	repo, state := resetRepo(t)
 	exec := stubResetExec(t)
 	api := newResetAPI(t, `[{"worker_id":"w1","disks":[]}]`)
@@ -288,7 +288,7 @@ func TestResetRefusesNonEmptyLedger(t *testing.T) {
 
 func TestResetControlRoleKeepsWorkers(t *testing.T) {
 	isolateCLI(t)
-	t.Setenv("KURRENT_DEPLOYMENT_FILE", "")
+	t.Setenv("HEXCHORA_DEPLOYMENT_FILE", "")
 	repo, state := resetRepo(t)
 	writeAgentID(t, state, "aaaaaaaaaaaa")
 	exec := stubResetExec(t)
@@ -317,10 +317,10 @@ func TestResetControlRoleKeepsWorkers(t *testing.T) {
 
 func TestResetKeepsDisksAndStateByDefault(t *testing.T) {
 	isolateCLI(t)
-	t.Setenv("KURRENT_DEPLOYMENT_FILE", "")
+	t.Setenv("HEXCHORA_DEPLOYMENT_FILE", "")
 	repo, state := resetRepo(t)
 	writeAgentID(t, state, "aaaaaaaaaaaa")
-	controlFile := filepath.Join(state, "control-plane", "state", "kurrent.db")
+	controlFile := filepath.Join(state, "control-plane", "state", "hexchora.db")
 	if err := os.MkdirAll(filepath.Dir(controlFile), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -364,7 +364,7 @@ func TestResetKeepsDisksAndStateByDefault(t *testing.T) {
 
 func TestResetPurgeDeletesDisksAndState(t *testing.T) {
 	isolateCLI(t)
-	t.Setenv("KURRENT_DEPLOYMENT_FILE", "")
+	t.Setenv("HEXCHORA_DEPLOYMENT_FILE", "")
 	repo, state := resetRepo(t)
 	exec := stubResetExec(t)
 	api := newResetAPI(t, `[{"worker_id":"w1","disks":[{"agent":"aaaaaaaaaaaa","backing":"/disks/a.img"}]}]`)
@@ -394,13 +394,13 @@ func TestResetPurgeDeletesDisksAndState(t *testing.T) {
 
 func TestResetPurgeBacksUpFirst(t *testing.T) {
 	isolateCLI(t)
-	t.Setenv("KURRENT_DEPLOYMENT_FILE", "")
+	t.Setenv("HEXCHORA_DEPLOYMENT_FILE", "")
 	repo, state := resetRepo(t)
 	rec := &deploy.DeploymentRecord{RepoRoot: repo, StateDir: state}
 	if err := deploy.WriteDeploymentRecord(rec); err != nil {
 		t.Fatal(err)
 	}
-	marker := filepath.Join(state, "control-plane", "state", "kurrent.db")
+	marker := filepath.Join(state, "control-plane", "state", "hexchora.db")
 	if err := os.MkdirAll(filepath.Dir(marker), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -443,9 +443,9 @@ func TestResetPurgeBacksUpFirst(t *testing.T) {
 
 func TestResetBackupFailureKeepsState(t *testing.T) {
 	isolateCLI(t)
-	t.Setenv("KURRENT_DEPLOYMENT_FILE", "")
+	t.Setenv("HEXCHORA_DEPLOYMENT_FILE", "")
 	repo, state := resetRepo(t)
-	marker := filepath.Join(state, "control-plane", "state", "kurrent.db")
+	marker := filepath.Join(state, "control-plane", "state", "hexchora.db")
 	if err := os.MkdirAll(filepath.Dir(marker), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -470,9 +470,9 @@ func TestResetBackupFailureKeepsState(t *testing.T) {
 
 func TestResetRefusesBackupInsideStateRoot(t *testing.T) {
 	isolateCLI(t)
-	t.Setenv("KURRENT_DEPLOYMENT_FILE", "")
+	t.Setenv("HEXCHORA_DEPLOYMENT_FILE", "")
 	repo, state := resetRepo(t)
-	marker := filepath.Join(state, "control-plane", "state", "kurrent.db")
+	marker := filepath.Join(state, "control-plane", "state", "hexchora.db")
 	if err := os.MkdirAll(filepath.Dir(marker), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -499,7 +499,7 @@ func TestResetRefusesBackupInsideStateRoot(t *testing.T) {
 
 func TestResetStorageRoleSelectsLocalWorkers(t *testing.T) {
 	isolateCLI(t)
-	t.Setenv("KURRENT_DEPLOYMENT_FILE", "")
+	t.Setenv("HEXCHORA_DEPLOYMENT_FILE", "")
 	repo, state := resetRepo(t)
 	writeAgentID(t, state, "aaaaaaaaaaaa")
 	exec := stubResetExec(t)
@@ -536,7 +536,7 @@ func TestResetIscsiBackendsSelectIscsiCompose(t *testing.T) {
 	for _, backend := range []string{"stgt", "lio"} {
 		t.Run(backend, func(t *testing.T) {
 			isolateCLI(t)
-			t.Setenv("KURRENT_DEPLOYMENT_FILE", "")
+			t.Setenv("HEXCHORA_DEPLOYMENT_FILE", "")
 			repo, state := resetRepo(t)
 			if err := os.MkdirAll(filepath.Join(repo, "storager", "iscsi"), 0o755); err != nil {
 				t.Fatal(err)
@@ -545,8 +545,8 @@ func TestResetIscsiBackendsSelectIscsiCompose(t *testing.T) {
 			if err := os.WriteFile(compose, []byte("services: {}\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			decl := "apiVersion: kurrent.io/v1\nkind: NodeConfiguration\nspec:\n  agent:\n    backend: " + backend + "\n"
-			if err := os.WriteFile(filepath.Join(repo, "storager", "kurrent.yaml"), []byte(decl), 0o644); err != nil {
+			decl := "apiVersion: hexchora.io/v1\nkind: NodeConfiguration\nspec:\n  agent:\n    backend: " + backend + "\n"
+			if err := os.WriteFile(filepath.Join(repo, "storager", "hexchora.yaml"), []byte(decl), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			exec := stubResetExec(t)
@@ -566,7 +566,7 @@ func TestResetIscsiBackendsSelectIscsiCompose(t *testing.T) {
 
 func TestResetUnreachableControlPlaneRequiresForce(t *testing.T) {
 	isolateCLI(t)
-	t.Setenv("KURRENT_DEPLOYMENT_FILE", "")
+	t.Setenv("HEXCHORA_DEPLOYMENT_FILE", "")
 	repo, state := resetRepo(t)
 	writeAgentID(t, state, "aaaaaaaaaaaa")
 	exec := stubResetExec(t)
@@ -586,7 +586,7 @@ func TestResetUnreachableControlPlaneRequiresForce(t *testing.T) {
 
 func TestResetUnreachableWithForceStillTearsDownLocal(t *testing.T) {
 	isolateCLI(t)
-	t.Setenv("KURRENT_DEPLOYMENT_FILE", "")
+	t.Setenv("HEXCHORA_DEPLOYMENT_FILE", "")
 	repo, state := resetRepo(t)
 	writeAgentID(t, state, "aaaaaaaaaaaa")
 	marker := filepath.Join(state, "storager", "logs", "agent.log")
@@ -621,11 +621,11 @@ func TestResetUnreachableWithForceStillTearsDownLocal(t *testing.T) {
 }
 
 func TestBackupStateRootCreatesArchive(t *testing.T) {
-	state := filepath.Join(t.TempDir(), "kurrent-state")
+	state := filepath.Join(t.TempDir(), "hexchora-state")
 	if err := os.MkdirAll(filepath.Join(state, "control-plane", "state"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(state, "control-plane", "state", "kurrent.db"), []byte("db"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(state, "control-plane", "state", "hexchora.db"), []byte("db"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	backup := filepath.Join(t.TempDir(), "dump.tar.gz")
@@ -636,13 +636,13 @@ func TestBackupStateRootCreatesArchive(t *testing.T) {
 	if err != nil {
 		t.Fatalf("tar -tzf: %v (%s)", err, out)
 	}
-	if !strings.Contains(string(out), "kurrent-state/control-plane/state/kurrent.db") {
+	if !strings.Contains(string(out), "hexchora-state/control-plane/state/hexchora.db") {
 		t.Fatalf("archive does not contain the state file:\n%s", out)
 	}
 }
 
 func TestBackupStateRootDirGetsTimestampedName(t *testing.T) {
-	state := filepath.Join(t.TempDir(), "kurrent-state")
+	state := filepath.Join(t.TempDir(), "hexchora-state")
 	if err := os.MkdirAll(state, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -654,7 +654,7 @@ func TestBackupStateRootDirGetsTimestampedName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 1 || !strings.HasPrefix(entries[0].Name(), "kurrent-state-") ||
+	if len(entries) != 1 || !strings.HasPrefix(entries[0].Name(), "hexchora-state-") ||
 		!strings.HasSuffix(entries[0].Name(), ".tar.gz") {
 		t.Fatalf("unexpected backup directory contents: %v", entries)
 	}
@@ -662,7 +662,7 @@ func TestBackupStateRootDirGetsTimestampedName(t *testing.T) {
 
 func TestResetWorkerFailureContinuesAndFails(t *testing.T) {
 	isolateCLI(t)
-	t.Setenv("KURRENT_DEPLOYMENT_FILE", "")
+	t.Setenv("HEXCHORA_DEPLOYMENT_FILE", "")
 	repo, state := resetRepo(t)
 	exec := stubResetExec(t)
 	api := newResetAPI(t, `[{"worker_id":"w1","disks":[{"agent":"aaaaaaaaaaaa","backing":"/disks/a.img"}]}]`)
@@ -684,7 +684,7 @@ func TestResetWorkerFailureContinuesAndFails(t *testing.T) {
 
 func TestResetComposeFailureIsAggregated(t *testing.T) {
 	isolateCLI(t)
-	t.Setenv("KURRENT_DEPLOYMENT_FILE", "")
+	t.Setenv("HEXCHORA_DEPLOYMENT_FILE", "")
 	repo, state := resetRepo(t)
 	exec := stubResetExec(t)
 	exec.composeErr = fmt.Errorf("docker unavailable")

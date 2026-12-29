@@ -8,9 +8,9 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
-	"kurrent/cli/internal/cli"
-	"kurrent/cli/internal/creds"
-	"kurrent/cli/internal/fsx"
+	"hexchora/cli/internal/cli"
+	"hexchora/cli/internal/creds"
+	"hexchora/cli/internal/fsx"
 	"math/big"
 	"net"
 	"os"
@@ -59,7 +59,7 @@ func writeFile(t *testing.T, path string, data []byte) {
 	}
 }
 
-// stubUserHome 注入临时用户主目录（隔离真实 ~/.kurrent；返回注入的 home）。
+// stubUserHome 注入临时用户主目录（隔离真实 ~/.hexchora；返回注入的 home）。
 func stubUserHome(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
@@ -72,7 +72,7 @@ func stubUserHome(t *testing.T) string {
 // clearCredentialFlags 清空凭据相关全局 flag 与环境变量（发现链前两跳归零，走纯自动发现）。
 func clearCredentialFlags(t *testing.T) {
 	t.Helper()
-	t.Setenv("KURRENT_CREDENTIALS", "")
+	t.Setenv("HEXCHORA_CREDENTIALS", "")
 	oldCred, oldServer, oldToken := cli.Credentials, cli.Server, cli.Token
 	cli.Credentials, cli.Server, cli.Token = "", "", ""
 	t.Cleanup(func() { cli.Credentials, cli.Server, cli.Token = oldCred, oldServer, oldToken })
@@ -99,7 +99,7 @@ func makeRepoCredentials(t *testing.T, root string) string {
 			t.Fatal(err)
 		}
 	}
-	caPEM, _ := selfSignedCert(t, "kurrent-ca", nil)
+	caPEM, _ := selfSignedCert(t, "hexchora-ca", nil)
 	clientCertPEM, clientKeyPEM := selfSignedCert(t, "admin", nil)
 	writeFile(t, filepath.Join(stateDir, "certs", "server.crt"), caPEM)
 	writeFile(t, filepath.Join(stateDir, "pki", "users", "admin", "client.crt"), clientCertPEM)
@@ -171,7 +171,7 @@ func TestCredentialsInstall(t *testing.T) {
 	if err != nil {
 		t.Fatalf("install: %v", err)
 	}
-	wantTarget := filepath.Join(home, ".kurrent", "admin.conf")
+	wantTarget := filepath.Join(home, ".hexchora", "admin.conf")
 	if target != wantTarget || source != conf {
 		t.Fatalf("install returned target=%q source=%q, want %q / %q", target, source, wantTarget, conf)
 	}
@@ -267,7 +267,7 @@ func TestCredentialsInstallRefuseSelf(t *testing.T) {
 	stubExeDir(t, filepath.Join(t.TempDir(), "cli"))
 	t.Chdir(t.TempDir())
 
-	snapDir := filepath.Join(home, ".kurrent")
+	snapDir := filepath.Join(home, ".hexchora")
 	if err := os.MkdirAll(filepath.Join(snapDir, "pki"), 0o700); err != nil {
 		t.Fatal(err)
 	}

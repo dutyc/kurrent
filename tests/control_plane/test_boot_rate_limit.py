@@ -16,11 +16,11 @@ def limits(monkeypatch):
     def _set(report: int | None = None, challenge: int | None = None,
              boot_vars: int | None = None):
         if report is not None:
-            monkeypatch.setenv("KURRENT_CP_RATE_LIMIT_REPORT", str(report))
+            monkeypatch.setenv("HEXCHORA_CP_RATE_LIMIT_REPORT", str(report))
         if challenge is not None:
-            monkeypatch.setenv("KURRENT_CP_RATE_LIMIT_CHALLENGE", str(challenge))
+            monkeypatch.setenv("HEXCHORA_CP_RATE_LIMIT_CHALLENGE", str(challenge))
         if boot_vars is not None:
-            monkeypatch.setenv("KURRENT_CP_RATE_LIMIT_BOOT_VARS", str(boot_vars))
+            monkeypatch.setenv("HEXCHORA_CP_RATE_LIMIT_BOOT_VARS", str(boot_vars))
         ratelimit.reset()
     return _set
 
@@ -84,7 +84,7 @@ def test_limit_zero_disables(client, limits):
 
 
 def test_window_expiry(monkeypatch):
-    monkeypatch.setenv("KURRENT_CP_RATE_LIMIT_REPORT", "1")
+    monkeypatch.setenv("HEXCHORA_CP_RATE_LIMIT_REPORT", "1")
     ratelimit.reset()
     assert ratelimit.check("report", "10.0.0.6", now=1000.0) is None
     assert ratelimit.check("report", "10.0.0.6", now=1001.0) is not None

@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"kurrent/cli/internal/cli"
-	"kurrent/cli/internal/fsx"
+	"hexchora/cli/internal/cli"
+	"hexchora/cli/internal/fsx"
 )
 
 func writeFile(t *testing.T, path string, data []byte) {
@@ -27,7 +27,7 @@ func writeFile(t *testing.T, path string, data []byte) {
 	}
 }
 
-// stubUserHome 注入临时用户主目录（隔离真实 ~/.kurrent；返回注入的 home）。
+// stubUserHome 注入临时用户主目录（隔离真实 ~/.hexchora；返回注入的 home）。
 func stubUserHome(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
@@ -46,7 +46,7 @@ func stubExeDir(t *testing.T, dir string) {
 
 func clearCredentialFlags(t *testing.T) {
 	t.Helper()
-	t.Setenv("KURRENT_CREDENTIALS", "")
+	t.Setenv("HEXCHORA_CREDENTIALS", "")
 	oldCred, oldServer, oldToken := cli.Credentials, cli.Server, cli.Token
 	cli.Credentials, cli.Server, cli.Token = "", "", ""
 	t.Cleanup(func() { cli.Credentials, cli.Server, cli.Token = oldCred, oldServer, oldToken })
@@ -224,7 +224,7 @@ func TestAuthHint(t *testing.T) {
 	t.Chdir(empty)
 	stubExeDir(t, filepath.Join(empty, "cli"))
 	hint := AuthHint()
-	if !strings.Contains(hint, "No management credentials found") || !strings.Contains(hint, "kurrent credentials install") {
+	if !strings.Contains(hint, "No management credentials found") || !strings.Contains(hint, "hexchora credentials install") {
 		t.Fatalf("missing credentials should hint the discovery path and install command, got %q", hint)
 	}
 	cli.Token = "1a78c3.2dea22c2a4888435"
@@ -243,7 +243,7 @@ func TestCredentialsDiscoveryPriority(t *testing.T) {
 
 	env := filepath.Join(dir, "env.conf")
 	writeFile(t, env, []byte(adminConfBody))
-	t.Setenv("KURRENT_CREDENTIALS", env)
+	t.Setenv("HEXCHORA_CREDENTIALS", env)
 	if p := DiscoverCredentials(); p != env {
 		t.Fatalf("env var should win over records: %q", p)
 	}

@@ -1,4 +1,4 @@
-"""控制面声明式配置（kurrent.yaml）校验与 dnsmasq.conf 派生生成测试（pydantic v2）。
+"""控制面声明式配置（hexchora.yaml）校验与 dnsmasq.conf 派生生成测试（pydantic v2）。
 
 覆盖：未知字段拒绝（extra="forbid"）、必填缺失报错、默认值注入、networking 五键声明、
 dnsmasq.conf 渲染（subnet CIDR → netmask 推导）与幂等写。
@@ -14,7 +14,7 @@ from control_plane.app.core.config_schema import (
 )
 from control_plane.app.boot.conf import ensure_dnsmasq_conf, render_dnsmasq_conf
 
-MINIMAL = """apiVersion: kurrent.io/v1
+MINIMAL = """apiVersion: hexchora.io/v1
 kind: ControlPlaneConfiguration
 metadata:
   name: test-cp
@@ -56,7 +56,7 @@ def _ipv6() -> Ipv6NetworkingSpec:
 
 
 def _load(tmp_path, body: str) -> ControlPlaneConfiguration:
-    f = tmp_path / "kurrent.yaml"
+    f = tmp_path / "hexchora.yaml"
     f.write_text(body, encoding="utf-8")
     return load_config(f)
 
@@ -105,7 +105,7 @@ def test_unknown_field_rejected(tmp_path):
 
 
 def test_missing_networking_rejected(tmp_path):
-    body = """apiVersion: kurrent.io/v1
+    body = """apiVersion: hexchora.io/v1
 kind: ControlPlaneConfiguration
 metadata:
   name: test-cp
@@ -144,7 +144,7 @@ def test_renew_threshold_bounds(tmp_path):
 def test_render_dnsmasq_conf():
     rendered = render_dnsmasq_conf("enp3s0", ipv4=_ipv4())
     assert rendered == """\
-# Generated from control_plane/kurrent.yaml spec.networking when the control plane starts; do not edit.
+# Generated from control_plane/hexchora.yaml spec.networking when the control plane starts; do not edit.
 # Authoritative source: spec.networking.{interface,ipv4}
 
 # Listen on the declared interface (effective with host networking; from spec.networking.interface)
@@ -298,7 +298,7 @@ def test_ensure_dnsmasq_conf_ipv6_uses_settings_https_port(tmp_path, monkeypatch
 
     net = SimpleNamespace(interface="eth-test0", ipv4=None, ipv6=_ipv6())
     monkeypatch.setattr(cfg.CONFIG.spec, "networking", net)
-    monkeypatch.setenv("KURRENT_HTTPS_PORT", "8443")
+    monkeypatch.setenv("HEXCHORA_HTTPS_PORT", "8443")
     conf = tmp_path / "dnsmasq.conf"
     assert ensure_dnsmasq_conf(conf) is True
     rendered = conf.read_text(encoding="utf-8")
@@ -309,7 +309,7 @@ def test_ensure_dnsmasq_conf_ipv6_uses_settings_https_port(tmp_path, monkeypatch
     assert "dhcp-range=192.168" not in rendered
 
 
-# ── 声明期语义校验（错误在 kurrent init 之前暴露）──
+# ── 声明期语义校验（错误在 hexchora init 之前暴露）──
 
 @pytest.mark.parametrize("old,new,needle", [
     ("192.168.80.2", "10.1.1.1", "outside subnet"),                    # 网关不在服务网段
@@ -468,7 +468,7 @@ def test_ipv6_networking_rejects_unknown_field(tmp_path):
 
 def test_api_version_is_locked(tmp_path):
     with pytest.raises(RuntimeError, match="apiVersion"):
-        _load(tmp_path, MINIMAL.replace("kurrent.io/v1", "kurrent.io/v2", 1))
+        _load(tmp_path, MINIMAL.replace("hexchora.io/v1", "hexchora.io/v2", 1))
 
 
 def test_server_cert_san_rejected_when_invalid(tmp_path):
@@ -544,8 +544,8 @@ def test_settings_reflect_declaration(tmp_path, monkeypatch):
 '''
     loaded = _load(tmp_path, body)
     monkeypatch.setattr(cfg, "CONFIG", loaded)
-    monkeypatch.delenv("KURRENT_CP_CREDENTIAL_ROTATION_HOURS", raising=False)
-    monkeypatch.delenv("KURRENT_CP_CREDENTIAL_RECONCILE_INTERVAL", raising=False)
+    monkeypatch.delenv("HEXCHORA_CP_CREDENTIAL_ROTATION_HOURS", raising=False)
+    monkeypatch.delenv("HEXCHORA_CP_CREDENTIAL_RECONCILE_INTERVAL", raising=False)
     assert cfg.settings.session_ttl_seconds == 7200
     assert cfg.settings.registration_window_max_ttl_minutes == 15
     assert cfg.settings.registration_window_max_devices == 7
@@ -556,7 +556,7 @@ def test_settings_reflect_declaration(tmp_path, monkeypatch):
 # ── 对称地址族声明与旧平铺字段拒绝 ──
 
 def test_legacy_flat_networking_fields_rejected(tmp_path):
-    body = """apiVersion: kurrent.io/v1
+    body = """apiVersion: hexchora.io/v1
 kind: ControlPlaneConfiguration
 metadata:
   name: test-cp
@@ -573,7 +573,7 @@ spec:
 
 
 def test_networking_requires_at_least_one_family(tmp_path):
-    body = """apiVersion: kurrent.io/v1
+    body = """apiVersion: hexchora.io/v1
 kind: ControlPlaneConfiguration
 metadata:
   name: test-cp
@@ -587,7 +587,7 @@ spec:
 
 @pytest.mark.parametrize("block", ["null", "[]", "ipv4-text"])
 def test_networking_rejects_null_or_nonmapping_blocks(tmp_path, block):
-    body = """apiVersion: kurrent.io/v1
+    body = """apiVersion: hexchora.io/v1
 kind: ControlPlaneConfiguration
 metadata:
   name: test-cp
@@ -606,7 +606,7 @@ spec:
 
 
 def test_ipv6_only_default_san_has_no_loopback(tmp_path):
-    body = """apiVersion: kurrent.io/v1
+    body = """apiVersion: hexchora.io/v1
 kind: ControlPlaneConfiguration
 metadata:
   name: test-cp

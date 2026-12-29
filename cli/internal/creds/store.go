@@ -1,14 +1,14 @@
 // 管理凭据发现与 mTLS。
 //
 // CLI 自动发现管理凭据文件（部署记录指向的 <state>/control-plane/state/admin.conf，
-// kurrent 原生扁平 YAML：server + 三个证书路径键），携带 admin 客户端证书经 443 mTLS 访问控制面：
+// hexchora 原生扁平 YAML：server + 三个证书路径键），携带 admin 客户端证书经 443 mTLS 访问控制面：
 // nginx 校验客户端证书链（内部 CA）后透传 DN，控制面认证器链据此识别管理身份；
 // 服务端证书用凭据文件内 CA（TOFU server.crt）校验。
-// 发现顺序：--credentials ＞ KURRENT_CREDENTIALS ＞ 部署记录指向的实时 admin.conf ＞
-// cwd 逐级上溯/可执行文件旁的旧布局 → 用户级快照 ~/.kurrent/admin.conf（见 DiscoverCredentials）；
+// 发现顺序：--credentials ＞ HEXCHORA_CREDENTIALS ＞ 部署记录指向的实时 admin.conf ＞
+// cwd 逐级上溯/可执行文件旁的旧布局 → 用户级快照 ~/.hexchora/admin.conf（见 DiscoverCredentials）；
 // 未发现时回退 Bearer/明文通道（--server + --token），此时 401 会附带 AuthHint 指明是
 // "没找到凭据"而非控制面拒绝。
-// 用户级快照由 kurrent credentials install 复制生成（自包含：admin.conf + pki/ 证书副本），
+// 用户级快照由 hexchora credentials install 复制生成（自包含：admin.conf + pki/ 证书副本），
 // 使二进制脱离仓库后（PATH 安装/异地执行）仍可 mTLS；仓库源在场时优先实时源，轮换后重跑
 // install 刷新快照（快照是快照：不跟随源，过期靠重新获取）。
 package creds
@@ -17,10 +17,10 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
-	"kurrent/cli/internal/cli"
-	"kurrent/cli/internal/deploy"
-	"kurrent/cli/internal/fsx"
-	"kurrent/cli/internal/validate"
+	"hexchora/cli/internal/cli"
+	"hexchora/cli/internal/deploy"
+	"hexchora/cli/internal/fsx"
+	"hexchora/cli/internal/validate"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -30,8 +30,8 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// CredentialsFile：管理凭据文件结构（kurrent 原生扁平 YAML，四键；证书路径相对本文件目录）。
-// installed-from/installed-at 仅用户级快照写入（kurrent credentials install 溯源 + 陈旧判断）。
+// CredentialsFile：管理凭据文件结构（hexchora 原生扁平 YAML，四键；证书路径相对本文件目录）。
+// installed-from/installed-at 仅用户级快照写入（hexchora credentials install 溯源 + 陈旧判断）。
 type CredentialsFile struct {
 	Server        string `yaml:"server"`
 	CA            string `yaml:"certificate-authority"`
@@ -67,14 +67,14 @@ func RecordCredentialsPath() string {
 	return ""
 }
 
-// DiscoverCredentials 按 --credentials ＞ KURRENT_CREDENTIALS ＞ 部署记录 ＞ 自动发现发现凭据文件。
+// DiscoverCredentials 按 --credentials ＞ HEXCHORA_CREDENTIALS ＞ 部署记录 ＞ 自动发现发现凭据文件。
 //
 // 自动发现顺序（只认 cwd 会导致从仓库子目录 cli/ 调用时静默回退成无凭据通道，
 // 表现为难以定位的 HTTP 401）：
 //  1. 部署记录指向的实时 admin.conf（新布局的权威位置）；
 //  2. 从 cwd 逐级上溯 control_plane/state/admin.conf（git 式，兼容未迁移的旧布局）；
 //  3. 可执行文件旁 <exe 目录>/../control_plane/state/admin.conf；
-//  4. 垫底用户级快照 ~/.kurrent/admin.conf（kurrent init 安装）——实时源在场时
+//  4. 垫底用户级快照 ~/.hexchora/admin.conf（hexchora init 安装）——实时源在场时
 //     优先实时源（不经快照、不受陈旧影响），脱离仓库才吃快照。
 //
 // 均不存在返回 ""（回退 Bearer/明文通道）；命中返回绝对路径（错误提示据此指明实际使用的凭据）。
@@ -82,7 +82,7 @@ func DiscoverCredentials() string {
 	if cli.Credentials != "" {
 		return cli.Credentials
 	}
-	if env := os.Getenv("KURRENT_CREDENTIALS"); env != "" {
+	if env := os.Getenv("HEXCHORA_CREDENTIALS"); env != "" {
 		return env
 	}
 	if candidate := RecordCredentialsPath(); candidate != "" {
@@ -123,8 +123,8 @@ func AuthHint() string {
 	if server == "" {
 		server = "(--server not specified)"
 	}
-	return fmt.Sprintf("\n  No management credentials found (checked the deployment record, control_plane/state/admin.conf by walking up from the cwd, next to the executable, and ~/.kurrent/admin.conf), and no --token was given;\n"+
-		"  this request uses the credential-less channel against %s. Fix: kurrent init (installs credentials) | kurrent credentials install (refresh) | --credentials <admin.conf path> | --server + --token (the management API no longer listens on a local loopback port)",
+	return fmt.Sprintf("\n  No management credentials found (checked the deployment record, control_plane/state/admin.conf by walking up from the cwd, next to the executable, and ~/.hexchora/admin.conf), and no --token was given;\n"+
+		"  this request uses the credential-less channel against %s. Fix: hexchora init (installs credentials) | hexchora credentials install (refresh) | --credentials <admin.conf path> | --server + --token (the management API no longer listens on a local loopback port)",
 		server)
 }
 

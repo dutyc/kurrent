@@ -1,6 +1,6 @@
-# Kurrent
+# Hexchora
 
-![Cloud Native](https://img.shields.io/badge/Cloud%20Native-True%20Cloud%20Native-18181b) [![NVMe-oF](https://img.shields.io/badge/Data%20Plane-NVMe--oF%20First-00D4FF)](https://hexchora.github.io/docs/setup/deployment.html) [![Stars](https://img.shields.io/github/stars/dutyc/kurrent)](https://github.com/dutyc/kurrent/stargazers) [![License](https://img.shields.io/github/license/dutyc/kurrent)](LICENSE) [![Docs](https://img.shields.io/badge/Docs-GitHub%20Pages-2563eb)](https://hexchora.github.io/docs/)
+![Cloud Native](https://img.shields.io/badge/Cloud%20Native-True%20Cloud%20Native-18181b) [![NVMe-oF](https://img.shields.io/badge/Data%20Plane-NVMe--oF%20First-00D4FF)](https://hexchora.github.io/docs/setup/deployment.html) [![Stars](https://img.shields.io/github/stars/hexchora/hexchora)](https://github.com/hexchora/hexchora/stargazers) [![License](https://img.shields.io/github/license/hexchora/hexchora)](LICENSE) [![Docs](https://img.shields.io/badge/Docs-GitHub%20Pages-2563eb)](https://hexchora.github.io/docs/)
 
 [中文版](./README.zh-CN.md) | [English](./README.md)
 
@@ -8,9 +8,9 @@
 
 *The six lines flow, above and below without constancy.* — the I Ching
 
-K8s made applications cloud-native; Kurrent makes compute cloud-native.
+K8s made applications cloud-native; Hexchora makes compute cloud-native.
 
-Kurrent is a cloud-native, stateless bare-metal delivery paradigm. It carries "stateless" down to the physical compute layer: a compute node (Device) holds no persistent state, and identity (Worker), system and data are granted by the network and the control plane. Its unit of scheduling is not the application but the system itself — a system belongs to an identity, not to a machine. A device starts as soon as it is connected to the network, and compute flows between bare-metal nodes like current. See the [manifesto](./about/en/Manifesto.md).
+Hexchora is a cloud-native, stateless bare-metal delivery paradigm. It carries "stateless" down to the physical compute layer: a compute node (Device) holds no persistent state, and identity (Worker), system and data are granted by the network and the control plane. Its unit of scheduling is not the application but the system itself — a system belongs to an identity, not to a machine. A device starts as soon as it is connected to the network, and compute flows between bare-metal nodes like current. See the [manifesto](./about/en/Manifesto.md).
 
 ## NVMe-oF: The Primary Data Plane
 
@@ -22,7 +22,7 @@ Device identity is an Attestation Key inside the TPM: the device reports its pub
 
 ## Getting Started
 
-Deploy a control plane and join storage nodes in minutes — see [Deployment](https://hexchora.github.io/docs/en/setup/deployment.html) on the documentation site. The `kurrent` CLI ships prebuilt binaries on [Releases](https://github.com/dutyc/kurrent/releases) for Linux amd64/arm64 and Windows amd64.
+Deploy a control plane and join storage nodes in minutes — see [Deployment](https://hexchora.github.io/docs/en/setup/deployment.html) on the documentation site. The `hexchora` CLI builds from source; see the [CLI reference](https://hexchora.github.io/docs/en/reference/cli.html) for build and installation instructions.
 
 ## Documentation
 
@@ -34,7 +34,7 @@ A device joins the pool on first boot; after binding a Worker, creating a system
 
 ## Firmware Repo
 
-The boot-chain firmware is built by the companion repository **[Kurrent Firmware](https://github.com/dutyc/kurrent-firmware)**: Kurrent makes compute stateless, the firmware repository makes boot firmware stateless. Build and deployment steps are documented in [Build Signed Firmware](https://hexchora.github.io/docs/en/tasks/build-firmware.html) and [Deliver Signed Firmware](https://hexchora.github.io/docs/en/tasks/deploy-firmware.html).
+The boot-chain firmware is built by the companion repository **[Hexchora Firmware](https://github.com/hexchora/hexchora-firmware)**: Hexchora makes compute stateless, the firmware repository makes boot firmware stateless. Build and deployment steps are documented in [Build Signed Firmware](https://hexchora.github.io/docs/en/tasks/build-firmware.html) and [Deliver Signed Firmware](https://hexchora.github.io/docs/en/tasks/deploy-firmware.html).
 
 ## Roadmap
 
@@ -50,10 +50,10 @@ Issues, Discussions and pull requests are welcome. AI may write the syntax, but 
 
 ## Star History
 
-<a href="https://www.star-history.com/?repos=dutyc%2Fkurrent&type=date&legend=top-left">
+<a href="https://www.star-history.com/?repos=hexchora%2Fhexchora&type=date&legend=top-left">
  <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=dutyc/kurrent&type=date&theme=dark&legend=top-left&sealed_token=zkQGmbPm0yH3EjnLTKc1DTe9hOaLnAeUdZlSlo92lycj2vyTy9VkyIW-uvH3P09ByCS5CiBI8QnhVbVNFyM211tGwSJ1yp7qE6ZsukdPCxJWkopIpVQepMXjrDwOAVENpL87Tr8qmmIYxQy6DawB8PaqrlfuVmGZPdnh9fPfJ8GtvnCIwkENEeVPSVp7" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=dutyc/kurrent&type=date&legend=top-left&sealed_token=zkQGmbPm0yH3EjnLTKc1DTe9hOaLnAeUdZlSlo92lycj2vyTy9VkyIW-uvH3P09ByCS5CiBI8QnhVbVNFyM211tGwSJ1yp7qE6ZsukdPCxJWkopIpVQepMXjrDwOAVENpL87Tr8qmmIYxQy6DawB8PaqrlfuVmGZPdnh9fPfJ8GtvnCIwkENEeVPSVp7" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=dutyc/kurrent&type=date&legend=top-left&sealed_token=zkQGmbPm0yH3EjnLTKc1DTe9hOaLnAeUdZlSlo92lycj2vyTy9VkyIW-uvH3P09ByCS5CiBI8QnhVbVNFyM211tGwSJ1yp7qE6ZsukdPCxJWkopIpVQepMXjrDwOAVENpL87Tr8qmmIYxQy6DawB8PaqrlfuVmGZPdnh9fPfJ8GtvnCIwkENEeVPSVp7" />
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=hexchora/hexchora&type=date&theme=dark&legend=top-left&sealed_token=zkQGmbPm0yH3EjnLTKc1DTe9hOaLnAeUdZlSlo92lycj2vyTy9VkyIW-uvH3P09ByCS5CiBI8QnhVbVNFyM211tGwSJ1yp7qE6ZsukdPCxJWkopIpVQepMXjrDwOAVENpL87Tr8qmmIYxQy6DawB8PaqrlfuVmGZPdnh9fPfJ8GtvnCIwkENEeVPSVp7" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=hexchora/hexchora&type=date&legend=top-left&sealed_token=zkQGmbPm0yH3EjnLTKc1DTe9hOaLnAeUdZlSlo92lycj2vyTy9VkyIW-uvH3P09ByCS5CiBI8QnhVbVNFyM211tGwSJ1yp7qE6ZsukdPCxJWkopIpVQepMXjrDwOAVENpL87Tr8qmmIYxQy6DawB8PaqrlfuVmGZPdnh9fPfJ8GtvnCIwkENEeVPSVp7" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=hexchora/hexchora&type=date&legend=top-left&sealed_token=zkQGmbPm0yH3EjnLTKc1DTe9hOaLnAeUdZlSlo92lycj2vyTy9VkyIW-uvH3P09ByCS5CiBI8QnhVbVNFyM211tGwSJ1yp7qE6ZsukdPCxJWkopIpVQepMXjrDwOAVENpL87Tr8qmmIYxQy6DawB8PaqrlfuVmGZPdnh9fPfJ8GtvnCIwkENEeVPSVp7" />
  </picture>
 </a>

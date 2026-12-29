@@ -43,7 +43,7 @@ class TestRegistrationWindowSmoke:
 
     def test_requires_token(self, client, monkeypatch):
         """无凭据 401（关闭开发模式；认证器链行为见 test_auth.py）。"""
-        monkeypatch.setenv("KURRENT_CP_INSECURE", "")
+        monkeypatch.setenv("HEXCHORA_CP_INSECURE", "")
         assert client.get("/settings/enrollment-window").status_code == 401
         assert client.post("/settings/enrollment-window", json={"ttl_minutes": 30}).status_code == 401
         assert client.delete("/settings/enrollment-window").status_code == 401
@@ -66,6 +66,6 @@ class TestEnforcementSmoke:
 
     def test_enforcement_requires_token(self, client, monkeypatch):
         """无凭据 401（关闭开发模式；认证器链行为见 test_auth.py）。"""
-        monkeypatch.setenv("KURRENT_CP_INSECURE", "")
+        monkeypatch.setenv("HEXCHORA_CP_INSECURE", "")
         assert client.get("/settings/enforcement").status_code == 401
         assert client.put("/settings/enforcement", json={"enabled": True}).status_code == 401

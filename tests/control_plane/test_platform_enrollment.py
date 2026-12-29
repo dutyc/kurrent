@@ -44,7 +44,7 @@ class TestEnrollmentWindow:
 
     def test_requires_token(self, client, monkeypatch):
         """无凭据 401（关闭开发模式）。"""
-        monkeypatch.setenv("KURRENT_CP_INSECURE", "")
+        monkeypatch.setenv("HEXCHORA_CP_INSECURE", "")
         assert client.get("/settings/enrollment-window").status_code == 401
         assert client.post("/settings/enrollment-window",
                            json={"ttl_minutes": 30}).status_code == 401

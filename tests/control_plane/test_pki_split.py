@@ -25,7 +25,7 @@ def test_ca_set_has_three_domains(tmp_path):
     assert set(ca_set) == {"users", "nodes", "control"}
     for kind in ("users", "nodes", "control"):
         cert, key = ca_set[kind]
-        assert _cn(cert.subject) == f"kurrent-ca-{kind}"
+        assert _cn(cert.subject) == f"hexchora-ca-{kind}"
         assert (tmp_path / "ca" / kind / "ca.key").stat().st_mode & 0o777 == 0o600
 
 
@@ -57,7 +57,7 @@ def test_component_cert_subject_is_cn_only_and_signed_by_nodes(tmp_path):
         *ca_set["nodes"], "abcdef012345", "agent", client_csr, serving_csr, ["127.0.0.1"])
     cert = x509.load_pem_x509_certificate(certs["client.crt"])
     assert [attr.oid for attr in cert.subject] == [NameOID.COMMON_NAME]
-    assert _cn(cert.issuer) == "kurrent-ca-nodes"
+    assert _cn(cert.issuer) == "hexchora-ca-nodes"
 
 
 def test_nginx_bundle_contains_users_and_nodes_only(tmp_path):
@@ -67,7 +67,7 @@ def test_nginx_bundle_contains_users_and_nodes_only(tmp_path):
     blocks = re.findall(rb"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", pem, re.S)
     certs = [x509.load_pem_x509_certificate(block) for block in blocks]
     subjects = {_cn(c.subject) for c in certs}
-    assert subjects == {"kurrent-ca-users", "kurrent-ca-nodes"}
+    assert subjects == {"hexchora-ca-users", "hexchora-ca-nodes"}
 
 
 def test_bootstrap_token_must_bind_agent(tmp_path):

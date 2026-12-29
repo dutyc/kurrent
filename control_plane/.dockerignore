@@ -3,5 +3,5 @@ __pycache__/
 .pytest_cache/
 .venv/
 state/
-kurrent.yaml
+hexchora.yaml
 config/agents.yml

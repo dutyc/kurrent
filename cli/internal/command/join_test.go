@@ -1,12 +1,12 @@
-// kurrent join 沙盒测试：临时仓库 + fake docker，验证声明校验/补默认写回、
+// hexchora join 沙盒测试：临时仓库 + fake docker，验证声明校验/补默认写回、
 // 身份状态落盘、compose 环境变量注入、引导凭据落盘与收敛调用。
 package command
 
 import (
 	"fmt"
-	"kurrent/cli/internal/deploy"
-	"kurrent/cli/internal/hostcheck"
-	"kurrent/cli/internal/validate"
+	"hexchora/cli/internal/deploy"
+	"hexchora/cli/internal/hostcheck"
+	"hexchora/cli/internal/validate"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,7 +27,7 @@ const (
 )
 
 const fakeDocker = `#!/usr/bin/env bash
-echo "FAKE-DOCKER $(pwd) $* KURRENT_DISK_DIR=${KURRENT_DISK_DIR:-} KURRENT_AGENT_ID=${KURRENT_AGENT_ID:-} KURRENT_NODE_STATE_DIR=${KURRENT_NODE_STATE_DIR:-} KURRENT_CP_CA_FILE=${KURRENT_CP_CA_FILE:-}" >> "${FAKE_DOCKER_LOG}"
+echo "FAKE-DOCKER $(pwd) $* HEXCHORA_DISK_DIR=${HEXCHORA_DISK_DIR:-} HEXCHORA_AGENT_ID=${HEXCHORA_AGENT_ID:-} HEXCHORA_NODE_STATE_DIR=${HEXCHORA_NODE_STATE_DIR:-} HEXCHORA_CP_CA_FILE=${HEXCHORA_CP_CA_FILE:-}" >> "${FAKE_DOCKER_LOG}"
 if [ -n "${FAKE_DOCKER_FAIL:-}" ] && [[ "$*" == *"$FAKE_DOCKER_FAIL"* ]]; then
   echo "fake docker failure: $*" >&2
   exit 1
@@ -106,8 +106,8 @@ func newFakeRepo(t *testing.T) (repo, controlPlane, storager, logFile string) {
 	stubBootstrapExchange(t)
 	home := stubUserHome(t)
 	stateRoot := t.TempDir()
-	t.Setenv("KURRENT_STATE_DIR", stateRoot)
-	t.Setenv("KURRENT_DEPLOYMENT_FILE", filepath.Join(home, "deployment.yaml"))
+	t.Setenv("HEXCHORA_STATE_DIR", stateRoot)
+	t.Setenv("HEXCHORA_DEPLOYMENT_FILE", filepath.Join(home, "deployment.yaml"))
 	// 同机控制面信任锚的节点副本：join 默认直接复用，缺省分机场景由 --cp-ca 用例覆盖。
 	if err := os.MkdirAll(filepath.Join(stateRoot, "storager", "certs"), 0o700); err != nil {
 		t.Fatal(err)
@@ -150,7 +150,7 @@ func newFakeRepo(t *testing.T) (repo, controlPlane, storager, logFile string) {
 	return repo, controlPlane, storager, logFile
 }
 
-// nodeStateRoot 当前测试部署的状态根（newFakeRepo 已注入 KURRENT_STATE_DIR）。
+// nodeStateRoot 当前测试部署的状态根（newFakeRepo 已注入 HEXCHORA_STATE_DIR）。
 func nodeStateRoot(t *testing.T, storager string) string {
 	t.Helper()
 	q, err := deploy.ResolveDeployment(storager, "")
@@ -211,7 +211,7 @@ func assertNoEnvFile(t *testing.T, storager string) {
 	}
 }
 
-// yamlValue 读取 kurrent.yaml 指定路径的标量值（缺失返回空串）。
+// yamlValue 读取 hexchora.yaml 指定路径的标量值（缺失返回空串）。
 func yamlValue(t *testing.T, configFile string, path ...string) string {
 	t.Helper()
 	data, err := os.ReadFile(configFile)
@@ -240,7 +240,7 @@ func yamlValue(t *testing.T, configFile string, path ...string) string {
 }
 
 // nodeYAML 完整节点声明（模板编辑后的形态）。
-const nodeYAML = `apiVersion: kurrent.io/v1
+const nodeYAML = `apiVersion: hexchora.io/v1
 kind: NodeConfiguration
 spec:
   agent:
@@ -248,7 +248,7 @@ spec:
     storagerIp: 192.168.1.10
     advertiseUrl: https://192.168.1.10:4840
     diskDir: /mnt/disks
-    nqnBase: nqn.2026-07.com.kurrent
+    nqnBase: nqn.2026-12.com.hexchora
   controlPlane:
     url: https://192.168.1.10
 `
@@ -260,7 +260,7 @@ func TestJoinAdoptStateAllowsColocatedControlPlaneState(t *testing.T) {
 	if err := os.MkdirAll(controlState, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(controlState, "kurrent.db"), []byte("existing"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(controlState, "hexchora.db"), []byte("existing"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	legacyState := filepath.Join(storager, "state")
@@ -280,7 +280,7 @@ func TestJoinAdoptStateAllowsColocatedControlPlaneState(t *testing.T) {
 	}
 	if err := joinRun(joinOpts{
 		dir:        storager,
-		configFile: filepath.Join(storager, "kurrent.yaml"),
+		configFile: filepath.Join(storager, "hexchora.yaml"),
 		cpURL:      "https://192.168.1.10",
 		token:      "abc123.def456",
 		storagerIP: "192.168.1.10",
@@ -288,7 +288,7 @@ func TestJoinAdoptStateAllowsColocatedControlPlaneState(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(controlState, "kurrent.db")); err != nil {
+	if _, err := os.Stat(filepath.Join(controlState, "hexchora.db")); err != nil {
 		t.Fatalf("co-located control-plane state was disturbed: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(stateRoot, "storager", "state", "agent.id")); err != nil {
@@ -306,13 +306,13 @@ func TestJoinAdoptStateAllowsColocatedControlPlaneState(t *testing.T) {
 
 func TestJoinSkipsCompletedCopyDuringCleanupRetry(t *testing.T) {
 	_, _, storager, _ := newFakeRepo(t)
-	if err := os.WriteFile(filepath.Join(storager, "kurrent.yaml"), []byte(nodeYAML), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(storager, "hexchora.yaml"), []byte(nodeYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	writeStateID(t, storager, nodeAgentID)
 	opts := joinOpts{
 		dir:        storager,
-		configFile: filepath.Join(storager, "kurrent.yaml"),
+		configFile: filepath.Join(storager, "hexchora.yaml"),
 		cpURL:      "https://192.168.1.10",
 		token:      "abc123.def456",
 	}
@@ -354,7 +354,7 @@ func TestJoinSkipsCompletedCopyDuringCleanupRetry(t *testing.T) {
 
 func TestJoinClearsStaleStorageMigrationMarker(t *testing.T) {
 	_, _, storager, _ := newFakeRepo(t)
-	if err := os.WriteFile(filepath.Join(storager, "kurrent.yaml"), []byte(nodeYAML), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(storager, "hexchora.yaml"), []byte(nodeYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	writeStateID(t, storager, nodeAgentID)
@@ -371,7 +371,7 @@ func TestJoinClearsStaleStorageMigrationMarker(t *testing.T) {
 	}
 	if err := joinRun(joinOpts{
 		dir:        storager,
-		configFile: filepath.Join(storager, "kurrent.yaml"),
+		configFile: filepath.Join(storager, "hexchora.yaml"),
 		cpURL:      "https://192.168.1.10",
 		token:      "abc123.def456",
 	}); err != nil {
@@ -393,15 +393,15 @@ func TestJoinBasic(t *testing.T) {
 		[]byte("legacy.token\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(storager, "kurrent.yaml"), []byte(nodeYAML), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(storager, "hexchora.yaml"), []byte(nodeYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	configFile := filepath.Join(storager, "kurrent.yaml")
+	configFile := filepath.Join(storager, "hexchora.yaml")
 	// 预置身份状态：重跑只校验，不重新生成
 	writeStateID(t, storager, nodeAgentID)
 	if err := joinRun(joinOpts{
 		dir:        storager,
-		configFile: filepath.Join(storager, "kurrent.yaml"),
+		configFile: filepath.Join(storager, "hexchora.yaml"),
 		cpURL:      "https://192.168.1.10",
 		token:      "abc123.def456",
 	}); err != nil {
@@ -412,13 +412,13 @@ func TestJoinBasic(t *testing.T) {
 		"spec/agent/backend":      "nvmet",
 		"spec/agent/advertiseUrl": "https://192.168.1.10:4840",
 		"spec/agent/diskDir":      "/mnt/disks",
-		"spec/agent/nqnBase":      "nqn.2026-07.com.kurrent",
+		"spec/agent/nqnBase":      "nqn.2026-12.com.hexchora",
 		"spec/agent/storagerIp":   "192.168.1.10",
 		"spec/controlPlane/url":   "https://192.168.1.10",
 	} {
 		parts := strings.Split(path, "/")
 		if got := yamlValue(t, configFile, parts...); got != want {
-			t.Errorf("kurrent.yaml %s = %q, want %q", path, got, want)
+			t.Errorf("hexchora.yaml %s = %q, want %q", path, got, want)
 		}
 	}
 	// 容器内路径/监听/内部通讯/一次性 token 不在 yml 声明（分层职责）
@@ -429,7 +429,7 @@ func TestJoinBasic(t *testing.T) {
 		{"spec", "pki"}, {"spec", "bootstrap"},
 	} {
 		if got := yamlValue(t, configFile, p...); got != "" {
-			t.Errorf("kurrent.yaml %v = %q, want empty (deployment details are not declared in the yml)", p, got)
+			t.Errorf("hexchora.yaml %v = %q, want empty (deployment details are not declared in the yml)", p, got)
 		}
 	}
 	// 引导凭据在独立文件：join 只写绑节点身份的 token 到 agent.token；
@@ -461,21 +461,21 @@ func TestJoinBasic(t *testing.T) {
 	}
 	log := string(logData)
 	// 校验镜像的 build 也读 ${VAR:?} 插值：必须同样拿到挂载变量，否则 compose 直接拒绝渲染
-	if !strings.Contains(log, "compose --project-name kurrent-storage build storager-agent KURRENT_DISK_DIR=/mnt/disks") {
+	if !strings.Contains(log, "compose --project-name hexchora-storage build storager-agent HEXCHORA_DISK_DIR=/mnt/disks") {
 		t.Errorf("docker build is missing interpolated env: %s", log)
 	}
-	if !strings.Contains(log, "FAKE-DOCKER "+storager+"/nvmeof compose --project-name kurrent-storage up -d") {
+	if !strings.Contains(log, "FAKE-DOCKER "+storager+"/nvmeof compose --project-name hexchora-storage up -d") {
 		t.Errorf("docker call is missing up -d: %s", log)
 	}
-	if !strings.Contains(log, "FAKE-DOCKER "+storager+"/nvmeof compose --project-name kurrent-storage restart storager-agent") {
+	if !strings.Contains(log, "FAKE-DOCKER "+storager+"/nvmeof compose --project-name hexchora-storage restart storager-agent") {
 		t.Errorf("docker call is missing restart storager-agent: %s", log)
 	}
 	stateRoot := nodeStateRoot(t, storager)
 	for _, want := range []string{
-		"KURRENT_DISK_DIR=/mnt/disks",
-		"KURRENT_AGENT_ID=" + nodeAgentID,
-		"KURRENT_NODE_STATE_DIR=" + filepath.Join(stateRoot, "storager"),
-		"KURRENT_CP_CA_FILE=" + filepath.Join(stateRoot, "storager", "certs", "cp-ca.crt"),
+		"HEXCHORA_DISK_DIR=/mnt/disks",
+		"HEXCHORA_AGENT_ID=" + nodeAgentID,
+		"HEXCHORA_NODE_STATE_DIR=" + filepath.Join(stateRoot, "storager"),
+		"HEXCHORA_CP_CA_FILE=" + filepath.Join(stateRoot, "storager", "certs", "cp-ca.crt"),
 	} {
 		if !strings.Contains(log, want) {
 			t.Errorf("docker env is missing %s: %s", want, log)
@@ -484,7 +484,7 @@ func TestJoinBasic(t *testing.T) {
 }
 
 // minimalNodeYAML 最小声明：仅控制面端点；其余由 join 补默认注入。
-const minimalNodeYAML = `apiVersion: kurrent.io/v1
+const minimalNodeYAML = `apiVersion: hexchora.io/v1
 kind: NodeConfiguration
 spec:
   controlPlane:
@@ -493,13 +493,13 @@ spec:
 
 func TestJoinFillsDefaults(t *testing.T) {
 	repo, _, storager, _ := newFakeRepo(t)
-	if err := os.WriteFile(filepath.Join(storager, "kurrent.yaml"), []byte(minimalNodeYAML), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(storager, "hexchora.yaml"), []byte(minimalNodeYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := joinRun(joinOpts{dir: storager, configFile: filepath.Join(storager, "kurrent.yaml"), cpURL: "https://192.168.1.10", token: "t", agentID: fillAgentID, storagerIP: "192.168.1.10"}); err != nil {
+	if err := joinRun(joinOpts{dir: storager, configFile: filepath.Join(storager, "hexchora.yaml"), cpURL: "https://192.168.1.10", token: "t", agentID: fillAgentID, storagerIP: "192.168.1.10"}); err != nil {
 		t.Fatal(err)
 	}
-	configFile := filepath.Join(storager, "kurrent.yaml")
+	configFile := filepath.Join(storager, "hexchora.yaml")
 	// 首跑从 --agent-id 写入身份状态文件
 	if got := readStateID(t, storager); got != fillAgentID {
 		t.Errorf("state/agent.id = %q, want %s", got, fillAgentID)
@@ -508,12 +508,12 @@ func TestJoinFillsDefaults(t *testing.T) {
 		"spec/agent/backend":      "nvmet",
 		"spec/agent/advertiseUrl": "https://192.168.1.10:4840", // 缺省推导 https://<cp-host>:4840
 		"spec/agent/diskDir":      filepath.Join(repo, "storager_img"),
-		"spec/agent/nqnBase":      "nqn.2026-07.com.kurrent",
+		"spec/agent/nqnBase":      "nqn.2026-12.com.hexchora",
 		"spec/controlPlane/url":   "https://192.168.1.10",
 	} {
 		parts := strings.Split(path, "/")
 		if got := yamlValue(t, configFile, parts...); got != want {
-			t.Errorf("kurrent.yaml %s = %q, want %q", path, got, want)
+			t.Errorf("hexchora.yaml %s = %q, want %q", path, got, want)
 		}
 	}
 	assertNoEnvFile(t, storager)
@@ -522,10 +522,10 @@ func TestJoinFillsDefaults(t *testing.T) {
 func TestJoinGeneratesConfig(t *testing.T) {
 	// 声明缺失 → 按模板自动生成（无预置文件时用缺省模板；地址来自命令）
 	repo, _, storager, _ := newFakeRepo(t)
-	if err := joinRun(joinOpts{dir: storager, configFile: filepath.Join(storager, "kurrent.yaml"), cpURL: "https://192.168.1.10", token: "t", agentID: genAgentID, storagerIP: "192.168.1.10"}); err != nil {
+	if err := joinRun(joinOpts{dir: storager, configFile: filepath.Join(storager, "hexchora.yaml"), cpURL: "https://192.168.1.10", token: "t", agentID: genAgentID, storagerIP: "192.168.1.10"}); err != nil {
 		t.Fatal(err)
 	}
-	configFile := filepath.Join(storager, "kurrent.yaml")
+	configFile := filepath.Join(storager, "hexchora.yaml")
 	if got := readStateID(t, storager); got != genAgentID {
 		t.Errorf("state/agent.id = %q, want %s", got, genAgentID)
 	}
@@ -534,12 +534,12 @@ func TestJoinGeneratesConfig(t *testing.T) {
 		"spec/agent/backend":      "nvmet",
 		"spec/agent/advertiseUrl": "https://192.168.1.10:4840",
 		"spec/agent/diskDir":      filepath.Join(repo, "storager_img"),
-		"spec/agent/nqnBase":      "nqn.2026-07.com.kurrent",
+		"spec/agent/nqnBase":      "nqn.2026-12.com.hexchora",
 		"spec/agent/storagerIp":   "192.168.1.10",
 	} {
 		parts := strings.Split(path, "/")
 		if got := yamlValue(t, configFile, parts...); got != want {
-			t.Errorf("kurrent.yaml %s = %q, want %q", path, got, want)
+			t.Errorf("hexchora.yaml %s = %q, want %q", path, got, want)
 		}
 	}
 }
@@ -547,7 +547,7 @@ func TestJoinGeneratesConfig(t *testing.T) {
 func TestJoinGeneratesStableID(t *testing.T) {
 	// bootstrap token 绑定身份：--agent-id 写入声明，重跑身份保留（幂等稳定）
 	_, _, storager, _ := newFakeRepo(t)
-	opts := joinOpts{dir: storager, configFile: filepath.Join(storager, "kurrent.yaml"),
+	opts := joinOpts{dir: storager, configFile: filepath.Join(storager, "hexchora.yaml"),
 		cpURL: "https://192.168.1.10", token: "t", agentID: stableAgentID, storagerIP: "192.168.1.10"}
 	if err := joinRun(opts); err != nil {
 		t.Fatal(err)
@@ -573,14 +573,14 @@ func TestJoinRequiresAgentIDWithoutState(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(bootstrapDir, "agent.token"), []byte("tok.111\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	err := joinRun(joinOpts{dir: storager, configFile: filepath.Join(storager, "kurrent.yaml"), cpURL: "https://192.168.1.10", storagerIP: "192.168.1.10"})
+	err := joinRun(joinOpts{dir: storager, configFile: filepath.Join(storager, "hexchora.yaml"), cpURL: "https://192.168.1.10", storagerIP: "192.168.1.10"})
 	if err == nil || !strings.Contains(err.Error(), "missing node identity") {
 		t.Fatalf("err = %v, want missing node identity", err)
 	}
 	if _, statErr := os.Stat(filepath.Join(storager, "state", "agent.id")); !os.IsNotExist(statErr) {
 		t.Error("join must not generate the identity state file")
 	}
-	if _, statErr := os.Stat(filepath.Join(storager, "kurrent.yaml")); !os.IsNotExist(statErr) {
+	if _, statErr := os.Stat(filepath.Join(storager, "hexchora.yaml")); !os.IsNotExist(statErr) {
 		t.Error("the declaration must not be written without an identity")
 	}
 }
@@ -588,7 +588,7 @@ func TestJoinRequiresAgentIDWithoutState(t *testing.T) {
 func TestJoinTokenRequiresAgentID(t *testing.T) {
 	// 给了 --token 却无节点身份 → 提前拒绝
 	_, _, storager, _ := newFakeRepo(t)
-	err := joinRun(joinOpts{dir: storager, configFile: filepath.Join(storager, "kurrent.yaml"),
+	err := joinRun(joinOpts{dir: storager, configFile: filepath.Join(storager, "hexchora.yaml"),
 		cpURL: "https://192.168.1.10", token: "t", storagerIP: "192.168.1.10"})
 	if err == nil || !strings.Contains(err.Error(), "--agent-id") {
 		t.Fatalf("err = %v, want --agent-id guidance", err)
@@ -599,10 +599,10 @@ func TestJoinAgentIDConflictsWithState(t *testing.T) {
 	// 状态文件身份已存在且与 --agent-id 不一致 → 拒绝（身份须稳定，勿中途改）
 	_, _, storager, _ := newFakeRepo(t)
 	writeStateID(t, storager, nodeAgentID)
-	if err := os.WriteFile(filepath.Join(storager, "kurrent.yaml"), []byte(nodeYAML), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(storager, "hexchora.yaml"), []byte(nodeYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	err := joinRun(joinOpts{dir: storager, configFile: filepath.Join(storager, "kurrent.yaml"),
+	err := joinRun(joinOpts{dir: storager, configFile: filepath.Join(storager, "hexchora.yaml"),
 		cpURL: "https://192.168.1.10", token: "t", agentID: otherAgentID})
 	if err == nil || !strings.Contains(err.Error(), "does not match") {
 		t.Fatalf("err = %v, want an identity mismatch error", err)
@@ -613,13 +613,13 @@ func TestJoinURLFromCommand(t *testing.T) {
 	// 既有声明无 url（预编辑仅业务键）→ 命令地址补入（引导输入权威）
 	_, _, storager, _ := newFakeRepo(t)
 	noURL := strings.Replace(nodeYAML, "    url: https://192.168.1.10", "", 1)
-	if err := os.WriteFile(filepath.Join(storager, "kurrent.yaml"), []byte(noURL), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(storager, "hexchora.yaml"), []byte(noURL), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := joinRun(joinOpts{dir: storager, configFile: filepath.Join(storager, "kurrent.yaml"), cpURL: "https://192.168.1.10", token: "t", agentID: nodeAgentID}); err != nil {
+	if err := joinRun(joinOpts{dir: storager, configFile: filepath.Join(storager, "hexchora.yaml"), cpURL: "https://192.168.1.10", token: "t", agentID: nodeAgentID}); err != nil {
 		t.Fatal(err)
 	}
-	configFile := filepath.Join(storager, "kurrent.yaml")
+	configFile := filepath.Join(storager, "hexchora.yaml")
 	if got := yamlValue(t, configFile, "spec", "controlPlane", "url"); got != "https://192.168.1.10" {
 		t.Errorf("url = %q, want the command URL written to the declaration", got)
 	}
@@ -628,11 +628,11 @@ func TestJoinURLFromCommand(t *testing.T) {
 func TestJoinMissingToken(t *testing.T) {
 	_, _, storager, _ := newFakeRepo(t)
 	writeStateID(t, storager, nodeAgentID)
-	if err := os.WriteFile(filepath.Join(storager, "kurrent.yaml"), []byte(nodeYAML), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(storager, "hexchora.yaml"), []byte(nodeYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	// 无 --token 且 bootstrap/agent.token 未就位 → 报错（凭据文件分层：token 不进 yml）
-	err := joinRun(joinOpts{dir: storager, configFile: filepath.Join(storager, "kurrent.yaml"), cpURL: "https://192.168.1.10"})
+	err := joinRun(joinOpts{dir: storager, configFile: filepath.Join(storager, "hexchora.yaml"), cpURL: "https://192.168.1.10"})
 	if err == nil || !strings.Contains(err.Error(), "missing bootstrap token") {
 		t.Fatalf("err = %v, want a missing bootstrap token", err)
 	}
@@ -641,7 +641,7 @@ func TestJoinMissingToken(t *testing.T) {
 func TestJoinTokenFileReuse(t *testing.T) {
 	_, _, storager, _ := newFakeRepo(t)
 	writeStateID(t, storager, nodeAgentID)
-	if err := os.WriteFile(filepath.Join(storager, "kurrent.yaml"), []byte(nodeYAML), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(storager, "hexchora.yaml"), []byte(nodeYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	bootstrapDir := nodeBootstrapDir(t, storager)
@@ -652,7 +652,7 @@ func TestJoinTokenFileReuse(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 凭据文件已就位 → 无需 --token（TTL 内复用）
-	if err := joinRun(joinOpts{dir: storager, configFile: filepath.Join(storager, "kurrent.yaml"), cpURL: "https://192.168.1.10"}); err != nil {
+	if err := joinRun(joinOpts{dir: storager, configFile: filepath.Join(storager, "hexchora.yaml"), cpURL: "https://192.168.1.10"}); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(filepath.Join(bootstrapDir, "agent.token"))
@@ -667,17 +667,17 @@ func TestJoinTokenFileReuse(t *testing.T) {
 func TestJoinIdempotentRerun(t *testing.T) {
 	_, _, storager, _ := newFakeRepo(t)
 	writeStateID(t, storager, nodeAgentID)
-	if err := os.WriteFile(filepath.Join(storager, "kurrent.yaml"), []byte(nodeYAML), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(storager, "hexchora.yaml"), []byte(nodeYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	// 重跑（如换 token / 容器漂移恢复）：补默认幂等、不堆积
-	if err := joinRun(joinOpts{dir: storager, configFile: filepath.Join(storager, "kurrent.yaml"), cpURL: "https://192.168.1.10", token: "aaa.111"}); err != nil {
+	if err := joinRun(joinOpts{dir: storager, configFile: filepath.Join(storager, "hexchora.yaml"), cpURL: "https://192.168.1.10", token: "aaa.111"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := joinRun(joinOpts{dir: storager, configFile: filepath.Join(storager, "kurrent.yaml"), cpURL: "https://192.168.1.10", token: "bbb.222"}); err != nil {
+	if err := joinRun(joinOpts{dir: storager, configFile: filepath.Join(storager, "hexchora.yaml"), cpURL: "https://192.168.1.10", token: "bbb.222"}); err != nil {
 		t.Fatal(err)
 	}
-	configFile := filepath.Join(storager, "kurrent.yaml")
+	configFile := filepath.Join(storager, "hexchora.yaml")
 	if got := readStateID(t, storager); got != nodeAgentID {
 		t.Errorf("state/agent.id = %q, want %s", got, nodeAgentID)
 	}
@@ -701,12 +701,12 @@ func TestJoinAppliesExternalConfig(t *testing.T) {
 	if err := os.WriteFile(external, []byte(minimalNodeYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// --config 指向其他路径：应用为 storager/kurrent.yaml（容器挂载权威位）；
+	// --config 指向其他路径：应用为 storager/hexchora.yaml（容器挂载权威位）；
 	// 命令地址覆盖声明 url（引导输入以命令为准）
 	if err := joinRun(joinOpts{dir: storager, configFile: external, cpURL: "https://cp2", token: "t", agentID: extAgentID, storagerIP: "192.168.1.10"}); err != nil {
 		t.Fatal(err)
 	}
-	configFile := filepath.Join(storager, "kurrent.yaml")
+	configFile := filepath.Join(storager, "hexchora.yaml")
 	if got := yamlValue(t, configFile, "spec", "controlPlane", "url"); got != "https://cp2" {
 		t.Errorf("url = %q, want https://cp2 (external declaration applied and overridden by the command URL)", got)
 	}
@@ -717,10 +717,10 @@ func TestJoinAppliesExternalConfig(t *testing.T) {
 
 func TestJoinPreservesUnknownFields(t *testing.T) {
 	_, _, storager, _ := newFakeRepo(t)
-	configFile := filepath.Join(storager, "kurrent.yaml")
+	configFile := filepath.Join(storager, "hexchora.yaml")
 	writeStateID(t, storager, "aabbccddeeff")
 	// 预置带未知字段的既有配置（模拟手工编辑）
-	if err := os.WriteFile(configFile, []byte(`apiVersion: kurrent.io/v1
+	if err := os.WriteFile(configFile, []byte(`apiVersion: hexchora.io/v1
 kind: NodeConfiguration
 spec:
   agent:
@@ -742,7 +742,7 @@ spec:
 		t.Errorf("diskDir = %q, want /mnt/disks (manual key preserved)", got)
 	}
 	// 缺省字段补注入
-	if got := yamlValue(t, configFile, "spec", "agent", "nqnBase"); got != "nqn.2026-07.com.kurrent" {
+	if got := yamlValue(t, configFile, "spec", "agent", "nqnBase"); got != "nqn.2026-12.com.hexchora" {
 		t.Errorf("nqnBase = %q, want the default injected", got)
 	}
 	if got := yamlValue(t, configFile, "spec", "agent", "advertiseUrl"); got != "https://cp:4840" {
@@ -757,10 +757,10 @@ func TestJoinInvalidBackend(t *testing.T) {
 	_, _, storager, _ := newFakeRepo(t)
 	writeStateID(t, storager, nodeAgentID)
 	bad := strings.Replace(nodeYAML, "backend: nvmet", "backend: hacker", 1)
-	if err := os.WriteFile(filepath.Join(storager, "kurrent.yaml"), []byte(bad), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(storager, "hexchora.yaml"), []byte(bad), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	err := joinRun(joinOpts{dir: storager, configFile: filepath.Join(storager, "kurrent.yaml"), cpURL: "https://192.168.1.10", token: "t"})
+	err := joinRun(joinOpts{dir: storager, configFile: filepath.Join(storager, "hexchora.yaml"), cpURL: "https://192.168.1.10", token: "t"})
 	if err == nil || !strings.Contains(err.Error(), "invalid spec.agent.backend") {
 		t.Fatalf("err = %v, want invalid backend", err)
 	}
@@ -777,7 +777,7 @@ func TestJoinRejectsInvalidStateID(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			_, _, storager, _ := newFakeRepo(t)
 			writeStateID(t, storager, badID)
-			err := joinRun(joinOpts{dir: storager, configFile: filepath.Join(storager, "kurrent.yaml"), cpURL: "https://192.168.1.10", token: "t", storagerIP: "192.168.1.10"})
+			err := joinRun(joinOpts{dir: storager, configFile: filepath.Join(storager, "hexchora.yaml"), cpURL: "https://192.168.1.10", token: "t", storagerIP: "192.168.1.10"})
 			if err == nil || !strings.Contains(err.Error(), "invalid node identity") {
 				t.Fatalf("err = %v, want invalid node identity", err)
 			}
@@ -787,7 +787,7 @@ func TestJoinRejectsInvalidStateID(t *testing.T) {
 
 func TestJoinRejectsNonHexAgentIDFlag(t *testing.T) {
 	_, _, storager, _ := newFakeRepo(t)
-	err := joinRun(joinOpts{dir: storager, configFile: filepath.Join(storager, "kurrent.yaml"),
+	err := joinRun(joinOpts{dir: storager, configFile: filepath.Join(storager, "hexchora.yaml"),
 		cpURL: "https://192.168.1.10", token: "t", agentID: "storage-01"})
 	if err == nil || !strings.Contains(err.Error(), "12 lowercase hex characters") {
 		t.Fatalf("err = %v, want a 12 lowercase hex digits error", err)
@@ -800,10 +800,10 @@ func TestJoinNvmetHostPreflightRejects(t *testing.T) {
 	_, _, storager, logFile := newFakeRepo(t)
 	breakHost(t)
 	writeStateID(t, storager, nodeAgentID)
-	if err := os.WriteFile(filepath.Join(storager, "kurrent.yaml"), []byte(nodeYAML), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(storager, "hexchora.yaml"), []byte(nodeYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	err := joinRun(joinOpts{dir: storager, configFile: filepath.Join(storager, "kurrent.yaml"), cpURL: "https://192.168.1.10", token: "t"})
+	err := joinRun(joinOpts{dir: storager, configFile: filepath.Join(storager, "hexchora.yaml"), cpURL: "https://192.168.1.10", token: "t"})
 	if err == nil {
 		t.Fatal("unready host prerequisites must fail")
 	}
@@ -838,10 +838,10 @@ func TestJoinNvmetHostPreflightTlshd(t *testing.T) {
 			hostcheck.HostEnvPaths.TlshdVersion = tc.version
 			t.Cleanup(func() { hostcheck.HostEnvPaths.TlshdVersion = old })
 			writeStateID(t, storager, nodeAgentID)
-			if err := os.WriteFile(filepath.Join(storager, "kurrent.yaml"), []byte(nodeYAML), 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(storager, "hexchora.yaml"), []byte(nodeYAML), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			err := joinRun(joinOpts{dir: storager, configFile: filepath.Join(storager, "kurrent.yaml"), cpURL: "https://192.168.1.10", token: "t"})
+			err := joinRun(joinOpts{dir: storager, configFile: filepath.Join(storager, "hexchora.yaml"), cpURL: "https://192.168.1.10", token: "t"})
 			if tc.want == nil {
 				if err != nil {
 					t.Fatalf("join must succeed when tlshd is ready: %v", err)
@@ -869,10 +869,10 @@ func TestJoinHostPreflightSkippedForStgt(t *testing.T) {
 	breakHost(t)
 	writeStateID(t, storager, nodeAgentID)
 	cfg := strings.Replace(nodeYAML, "backend: nvmet", "backend: stgt", 1)
-	if err := os.WriteFile(filepath.Join(storager, "kurrent.yaml"), []byte(cfg), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(storager, "hexchora.yaml"), []byte(cfg), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := joinRun(joinOpts{dir: storager, configFile: filepath.Join(storager, "kurrent.yaml"), cpURL: "https://192.168.1.10", token: "t"}); err != nil {
+	if err := joinRun(joinOpts{dir: storager, configFile: filepath.Join(storager, "hexchora.yaml"), cpURL: "https://192.168.1.10", token: "t"}); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(logFile)
@@ -887,10 +887,10 @@ func TestJoinHostPreflightSkippedForStgt(t *testing.T) {
 func TestJoinCreatesDiskDir(t *testing.T) {
 	// 盘目录回退创建（compose bind 挂载源）：声明默认 diskDir（仓库 storager_img）时 join 建出目录
 	repo, _, storager, _ := newFakeRepo(t)
-	if err := os.WriteFile(filepath.Join(storager, "kurrent.yaml"), []byte(minimalNodeYAML), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(storager, "hexchora.yaml"), []byte(minimalNodeYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := joinRun(joinOpts{dir: storager, configFile: filepath.Join(storager, "kurrent.yaml"), cpURL: "https://192.168.1.10", token: "t", agentID: diskAgentID, storagerIP: "192.168.1.10"}); err != nil {
+	if err := joinRun(joinOpts{dir: storager, configFile: filepath.Join(storager, "hexchora.yaml"), cpURL: "https://192.168.1.10", token: "t", agentID: diskAgentID, storagerIP: "192.168.1.10"}); err != nil {
 		t.Fatal(err)
 	}
 	if fi, err := os.Stat(filepath.Join(repo, "storager_img")); err != nil || !fi.IsDir() {
@@ -940,7 +940,7 @@ func TestResolveStoragerDir(t *testing.T) {
 func TestJoinWaitsForNvmetTokenAndRestartsHost(t *testing.T) {
 	_, _, storager, logFile := newFakeRepo(t)
 	writeStateID(t, storager, nodeAgentID)
-	if err := os.WriteFile(filepath.Join(storager, "kurrent.yaml"), []byte(nodeYAML), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(storager, "hexchora.yaml"), []byte(nodeYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	waited := false
@@ -953,7 +953,7 @@ func TestJoinWaitsForNvmetTokenAndRestartsHost(t *testing.T) {
 	}
 	if err := joinRun(joinOpts{
 		dir:        storager,
-		configFile: filepath.Join(storager, "kurrent.yaml"),
+		configFile: filepath.Join(storager, "hexchora.yaml"),
 		cpURL:      "https://192.168.1.10",
 		token:      "abc123.def456",
 	}); err != nil {
@@ -966,7 +966,7 @@ func TestJoinWaitsForNvmetTokenAndRestartsHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(logData), "compose --project-name kurrent-storage restart nvmet-host") {
+	if !strings.Contains(string(logData), "compose --project-name hexchora-storage restart nvmet-host") {
 		t.Errorf("docker call is missing restart nvmet-host: %s", logData)
 	}
 }
@@ -974,7 +974,7 @@ func TestJoinWaitsForNvmetTokenAndRestartsHost(t *testing.T) {
 func TestJoinFailsWhenNvmetTokenNeverAppears(t *testing.T) {
 	_, _, storager, _ := newFakeRepo(t)
 	writeStateID(t, storager, nodeAgentID)
-	if err := os.WriteFile(filepath.Join(storager, "kurrent.yaml"), []byte(nodeYAML), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(storager, "hexchora.yaml"), []byte(nodeYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	nvmetTokenWaiter = func(string, time.Duration, time.Duration) error {
@@ -982,7 +982,7 @@ func TestJoinFailsWhenNvmetTokenNeverAppears(t *testing.T) {
 	}
 	err := joinRun(joinOpts{
 		dir:        storager,
-		configFile: filepath.Join(storager, "kurrent.yaml"),
+		configFile: filepath.Join(storager, "hexchora.yaml"),
 		cpURL:      "https://192.168.1.10",
 		token:      "abc123.def456",
 	})
@@ -1014,7 +1014,7 @@ func TestJoinRejectsInvalidDeclarationBeforeWrite(t *testing.T) {
 	t.Setenv("FAKE_DOCKER_RUN_EXIT", "3")
 	err := joinRun(joinOpts{
 		dir:        storager,
-		configFile: filepath.Join(storager, "kurrent.yaml"),
+		configFile: filepath.Join(storager, "hexchora.yaml"),
 		cpURL:      "https://192.168.1.10",
 		token:      "tok",
 		agentID:    fillAgentID,
@@ -1023,8 +1023,8 @@ func TestJoinRejectsInvalidDeclarationBeforeWrite(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "declaration validation failed (not written)") {
 		t.Fatalf("err = %v, want a pre-write validation failure", err)
 	}
-	if _, statErr := os.Stat(filepath.Join(storager, "kurrent.yaml")); !os.IsNotExist(statErr) {
-		t.Error("kurrent.yaml was written despite the validation failure")
+	if _, statErr := os.Stat(filepath.Join(storager, "hexchora.yaml")); !os.IsNotExist(statErr) {
+		t.Error("hexchora.yaml was written despite the validation failure")
 	}
 	if _, statErr := os.Stat(filepath.Join(nodeBootstrapDir(t, storager), "agent.token")); !os.IsNotExist(statErr) {
 		t.Error("the bootstrap token was written despite the validation failure")
@@ -1039,13 +1039,13 @@ func TestJoinRejectsInvalidDeclarationBeforeWrite(t *testing.T) {
 func TestJoinIPv6CPURLAndAdvertise(t *testing.T) {
 	_, _, storager, _ := newFakeRepo(t)
 	if err := joinRun(joinOpts{
-		dir: storager, configFile: filepath.Join(storager, "kurrent.yaml"),
+		dir: storager, configFile: filepath.Join(storager, "hexchora.yaml"),
 		cpURL: "https://[2001:db8::1]:8443/api/cp", token: "tok.123", agentID: "112233aabbcc",
 		storagerIP: "fd00:80::10",
 	}); err != nil {
 		t.Fatal(err)
 	}
-	configFile := filepath.Join(storager, "kurrent.yaml")
+	configFile := filepath.Join(storager, "hexchora.yaml")
 	if got := yamlValue(t, configFile, "spec", "controlPlane", "url"); got != "https://[2001:db8::1]:8443" {
 		t.Errorf("controlPlane.url = %q", got)
 	}
@@ -1081,7 +1081,7 @@ func TestNewNodeDeclarationQuotesPaths(t *testing.T) {
 
 func TestJoinRequiresStoragerIPForNvmet(t *testing.T) {
 	_, _, storager, _ := newFakeRepo(t)
-	configFile := filepath.Join(storager, "kurrent.yaml")
+	configFile := filepath.Join(storager, "hexchora.yaml")
 	err := joinRun(joinOpts{
 		dir: storager, configFile: configFile,
 		cpURL: "https://192.168.1.10", token: "tok", agentID: nodeAgentID,
@@ -1105,7 +1105,7 @@ func TestJoinRequiresStoragerIPForNvmet(t *testing.T) {
 
 func TestJoinIscsiBackendAllowsMissingStoragerIP(t *testing.T) {
 	_, _, storager, _ := newFakeRepo(t)
-	configFile := filepath.Join(storager, "kurrent.yaml")
+	configFile := filepath.Join(storager, "hexchora.yaml")
 	cfg := strings.Replace(nodeYAML, "backend: nvmet", "backend: stgt", 1)
 	cfg = strings.Replace(cfg, "    storagerIp: 192.168.1.10\n", "", 1)
 	if err := os.WriteFile(configFile, []byte(cfg), 0o644); err != nil {
@@ -1127,11 +1127,11 @@ func TestJoinRejectsInvalidStoragerIP(t *testing.T) {
 	for _, bad := range []string{"fe80::1%eth0", "::ffff:192.168.1.10", "host", "::", "::1", "fe80::1", "ff02::1"} {
 		_, _, storager, _ := newFakeRepo(t)
 		writeStateID(t, storager, nodeAgentID)
-		if err := os.WriteFile(filepath.Join(storager, "kurrent.yaml"), []byte(nodeYAML), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(storager, "hexchora.yaml"), []byte(nodeYAML), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		err := joinRun(joinOpts{
-			dir: storager, configFile: filepath.Join(storager, "kurrent.yaml"),
+			dir: storager, configFile: filepath.Join(storager, "hexchora.yaml"),
 			cpURL: "https://192.168.1.10", token: "tok", storagerIP: bad,
 		})
 		if err == nil {
@@ -1142,7 +1142,7 @@ func TestJoinRejectsInvalidStoragerIP(t *testing.T) {
 
 func TestJoinStoragerIPFlagOverridesDeclaration(t *testing.T) {
 	_, _, storager, _ := newFakeRepo(t)
-	configFile := filepath.Join(storager, "kurrent.yaml")
+	configFile := filepath.Join(storager, "hexchora.yaml")
 	if err := os.WriteFile(configFile, []byte(nodeYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -1181,12 +1181,12 @@ func TestJoinIPv6ControlPlanePreservesBrackets(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, _, storager, _ := newFakeRepo(t)
 			if err := joinRun(joinOpts{
-				dir: storager, configFile: filepath.Join(storager, "kurrent.yaml"),
+				dir: storager, configFile: filepath.Join(storager, "hexchora.yaml"),
 				cpURL: tc.cpURL, token: "tok", agentID: nodeAgentID, storagerIP: "fd00:80::10",
 			}); err != nil {
 				t.Fatal(err)
 			}
-			configFile := filepath.Join(storager, "kurrent.yaml")
+			configFile := filepath.Join(storager, "hexchora.yaml")
 			for path, want := range map[string]string{
 				"spec/controlPlane/url":   tc.wantURL,
 				"spec/agent/advertiseUrl": tc.wantAdvert,
@@ -1203,7 +1203,7 @@ func TestJoinIPv6ControlPlanePreservesBrackets(t *testing.T) {
 func TestJoinRejectsUnbracketedIPv6ControlPlaneURL(t *testing.T) {
 	_, _, storager, _ := newFakeRepo(t)
 	err := joinRun(joinOpts{
-		dir: storager, configFile: filepath.Join(storager, "kurrent.yaml"),
+		dir: storager, configFile: filepath.Join(storager, "hexchora.yaml"),
 		cpURL: "https://fd00:80::2", token: "tok", agentID: nodeAgentID, storagerIP: "fd00:80::10",
 	})
 	if err == nil || !strings.Contains(err.Error(), "bracket") {

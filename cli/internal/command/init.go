@@ -2,7 +2,7 @@
 //
 // 首次部署是一个事务：预检（Docker/Compose、WebUI 构建产物、状态根属主）→
 // 校验声明 → 准备仓库外的状态根 → 固定 compose 项目 → 等待控制面通过一次性
-// 引导交换发布管理凭据 → 安装到 ~/.kurrent → mTLS 自检通过。任一步失败返回
+// 引导交换发布管理凭据 → 安装到 ~/.hexchora → mTLS 自检通过。任一步失败返回
 // 非零；声明校验失败回滚声明，引导失败保留交换包并让重跑可续。
 // 运行时状态不再放在仓库内：移动/改名仓库只改变代码位置，部署身份由部署记录
 // （<state>/deployment.yaml）与固定项目名维持。
@@ -11,10 +11,10 @@ package command
 import (
 	"bytes"
 	"fmt"
-	"kurrent/cli/internal/cli"
-	"kurrent/cli/internal/creds"
-	"kurrent/cli/internal/deploy"
-	"kurrent/cli/internal/fsx"
+	"hexchora/cli/internal/cli"
+	"hexchora/cli/internal/creds"
+	"hexchora/cli/internal/deploy"
+	"hexchora/cli/internal/fsx"
 	"net"
 	"os"
 	"os/exec"
@@ -54,7 +54,7 @@ func cmdInit(args []string) {
 	if err != nil {
 		cli.Fatal("%v", err)
 	}
-	configFile := p.opt("config", filepath.Join(dir, "kurrent.yaml"))
+	configFile := p.opt("config", filepath.Join(dir, "hexchora.yaml"))
 	if !filepath.IsAbs(configFile) {
 		if configFile, err = filepath.Abs(configFile); err != nil {
 			cli.Fatal("resolve --config: %v", err)
@@ -74,9 +74,9 @@ func cmdInit(args []string) {
 
 type initOpts struct {
 	dir        string        // control_plane 目录
-	configFile string        // 控制面声明文件（缺省 <dir>/kurrent.yaml；其他路径 = 应用为控制面配置）
-	stateDir   string        // 状态根（缺省：KURRENT_STATE_DIR ＞ /var/lib/kurrent；--system 要求 root）
-	system     bool          // 系统部署：声明写入 /etc/kurrent/kurrent.yaml
+	configFile string        // 控制面声明文件（缺省 <dir>/hexchora.yaml；其他路径 = 应用为控制面配置）
+	stateDir   string        // 状态根（缺省：HEXCHORA_STATE_DIR ＞ /var/lib/hexchora；--system 要求 root）
+	system     bool          // 系统部署：声明写入 /etc/hexchora/hexchora.yaml
 	allowHome  bool          // 允许状态根位于用户主目录（一次性实验部署）
 	adoptState bool          // 迁移仓库内旧布局
 	healthWait time.Duration // 收敛时等待控制面 /healthz 的超时（0 = 默认 30s；测试注入缩短）
@@ -154,7 +154,7 @@ func initRun(o initOpts) error {
 	if err != nil {
 		if os.IsNotExist(err) {
 			return fmt.Errorf("control-plane declaration does not exist: %s\n"+
-				"Generate a template first and edit it: kurrent config print init-defaults > %s", o.configFile, target)
+				"Generate a template first and edit it: hexchora config print init-defaults > %s", o.configFile, target)
 		}
 		return fmt.Errorf("read %s: %w", o.configFile, err)
 	}
@@ -174,21 +174,21 @@ func initRun(o initOpts) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("==> kurrent init: CA master key ready at %s\n", masterKey)
+	fmt.Printf("==> hexchora init: CA master key ready at %s\n", masterKey)
 
 	paths := q.ControlPlane()
 	project := q.Project()
 	env := q.ComposeEnv()
 
-	fmt.Println("==> kurrent init: building the validation image (kurrent-control-plane)")
-	if err := composeExec(q.RepoRoot, project, env, "build", "kurrent-control-plane"); err != nil {
+	fmt.Println("==> hexchora init: building the validation image (hexchora-control-plane)")
+	if err := composeExec(q.RepoRoot, project, env, "build", "hexchora-control-plane"); err != nil {
 		return fmt.Errorf("build control-plane image failed: %w", err)
 	}
-	out, err := runConfigTool("kurrent-control-plane", "app.core.config_tool", "validate", data)
+	out, err := runConfigTool("hexchora-control-plane", "app.core.config_tool", "validate", data)
 	if err != nil {
 		return fmt.Errorf("%s declaration validation failed (not applied):\n%s", o.configFile, err)
 	}
-	fmt.Printf("==> kurrent init: %s\n", strings.TrimSpace(out))
+	fmt.Printf("==> hexchora init: %s\n", strings.TrimSpace(out))
 
 	previous, prevErr := os.ReadFile(target)
 	hadPrevious := prevErr == nil
@@ -201,7 +201,7 @@ func initRun(o initOpts) error {
 		if err := fsx.WriteFileAtomic(target, data, 0o644); err != nil {
 			return fmt.Errorf("apply declaration to %s: %w", target, err)
 		}
-		fmt.Printf("==> kurrent init: applied %s -> %s\n", o.configFile, target)
+		fmt.Printf("==> hexchora init: applied %s -> %s\n", o.configFile, target)
 	}
 
 	// rollback 恢复上一份声明并尽力恢复运行态；无旧文件时保留候选供修正。
@@ -214,12 +214,12 @@ func initRun(o initOpts) error {
 				break
 			}
 			notes = append(notes, fmt.Sprintf("rolled back to the previous declaration (%s)", target))
-			if err := composeExec(q.RepoRoot, project, env, "restart", "kurrent-control-plane"); err != nil {
+			if err := composeExec(q.RepoRoot, project, env, "restart", "hexchora-control-plane"); err != nil {
 				notes = append(notes, fmt.Sprintf("failed to restart the control plane after rollback: %v", err))
 			} else if !waitControlPlaneHealthy(rollbackHealthWait) {
 				notes = append(notes, "the control plane still fails the health check after rollback")
 			}
-			if err := composeExec(q.RepoRoot, project, env, "restart", "kurrent-dnsmasq"); err != nil {
+			if err := composeExec(q.RepoRoot, project, env, "restart", "hexchora-dnsmasq"); err != nil {
 				notes = append(notes, fmt.Sprintf("failed to restart dnsmasq after rollback: %v", err))
 			}
 		case hadPrevious:
@@ -236,9 +236,9 @@ func initRun(o initOpts) error {
 		cpCommitted := deploy.ControlPlaneMigrationCommitted(q)
 		storageCommitted := !legacyStorage || deploy.StorageMigrationCommitted(q)
 		if !cpCommitted || !storageCommitted {
-			fmt.Println("==> kurrent init: stopping the legacy stacks (state migration)")
+			fmt.Println("==> hexchora init: stopping the legacy stacks (state migration)")
 			stopLegacyDeployment(q)
-			fmt.Printf("==> kurrent init: migrating legacy state into %s\n", q.StateDir)
+			fmt.Printf("==> hexchora init: migrating legacy state into %s\n", q.StateDir)
 			if !cpCommitted {
 				if err := deploy.MarkControlPlaneMigration(q); err != nil {
 					return fmt.Errorf("mark control-plane migration: %w", err)
@@ -278,27 +278,27 @@ func initRun(o initOpts) error {
 	if relocated || (o.adoptState && legacy.Present()) {
 		upArgs = append(upArgs, "--force-recreate")
 	}
-	fmt.Printf("==> kurrent init: starting the control plane (docker compose -p %s up -d)\n", project)
+	fmt.Printf("==> hexchora init: starting the control plane (docker compose -p %s up -d)\n", project)
 	if err := composeExec(q.RepoRoot, project, env, upArgs...); err != nil {
 		return rollback(err)
 	}
-	fmt.Println("==> kurrent init: restarting kurrent-control-plane (applying the declaration)")
-	if err := composeExec(q.RepoRoot, project, env, "restart", "kurrent-control-plane"); err != nil {
+	fmt.Println("==> hexchora init: restarting hexchora-control-plane (applying the declaration)")
+	if err := composeExec(q.RepoRoot, project, env, "restart", "hexchora-control-plane"); err != nil {
 		return rollback(err)
 	}
 	wait := o.healthWait
 	if wait == 0 {
 		wait = 30 * time.Second
 	}
-	fmt.Printf("==> kurrent init: waiting for the control-plane health check (%s)\n", wait)
+	fmt.Printf("==> hexchora init: waiting for the control-plane health check (%s)\n", wait)
 	if !waitControlPlaneHealthy(wait) {
-		logs := containerLogs("kurrent-control-plane", 40)
+		logs := containerLogs("hexchora-control-plane", 40)
 		return rollback(fmt.Errorf(
 			"the control plane did not pass the health check within %s (declaration not applied)\nrecent logs:\n%s", wait, logs))
 	}
-	fmt.Println("==> kurrent init: waiting for the one-shot management credential exchange")
+	fmt.Println("==> hexchora init: waiting for the one-shot management credential exchange")
 	if err := waitExchange(paths.Bootstrap, bootstrapExchangeTimeout); err != nil {
-		logs := containerLogs("kurrent-control-plane", 40)
+		logs := containerLogs("hexchora-control-plane", 40)
 		return fmt.Errorf("%v\nrecent logs:\n%s", err, logs)
 	}
 	bundle, err := creds.ValidateExchangeBundle(paths.Bootstrap)
@@ -308,7 +308,7 @@ func initRun(o initOpts) error {
 	if _, _, err := installCredentialsFrom(bundle.AdminConf, paths.AdminConf); err != nil {
 		return fmt.Errorf("install management credentials: %w", err)
 	}
-	fmt.Println("==> kurrent init: verifying the installed credentials (mTLS GET /whoami)")
+	fmt.Println("==> hexchora init: verifying the installed credentials (mTLS GET /whoami)")
 	if err := verifyInstalledCredentials(managementSelfTestTimeout); err != nil {
 		return err
 	}
@@ -316,12 +316,12 @@ func initRun(o initOpts) error {
 		return err
 	}
 
-	fmt.Println("==> kurrent init: restarting kurrent-dnsmasq (applying the rendered config)")
-	if err := composeExec(q.RepoRoot, project, env, "restart", "kurrent-dnsmasq"); err != nil {
+	fmt.Println("==> hexchora init: restarting hexchora-dnsmasq (applying the rendered config)")
+	if err := composeExec(q.RepoRoot, project, env, "restart", "hexchora-dnsmasq"); err != nil {
 		return rollback(err)
 	}
-	if !waitContainerRunning("kurrent-dnsmasq", dnsmasqStartupWatch) {
-		logs := containerLogs("kurrent-dnsmasq", 30)
+	if !waitContainerRunning("hexchora-dnsmasq", dnsmasqStartupWatch) {
+		logs := containerLogs("hexchora-dnsmasq", 30)
 		return rollback(fmt.Errorf(
 			"dnsmasq did not stay running (dnsmasq.conf may be invalid)\nrecent logs:\n%s", logs))
 	}
@@ -338,7 +338,7 @@ func initRun(o initOpts) error {
 		if err := deploy.RemoveLegacyControlPlaneState(q.RepoRoot); err != nil {
 			return fmt.Errorf("deployment migrated, but removing the legacy state failed: %w", err)
 		}
-		fmt.Println("==> kurrent init: legacy in-repository state removed")
+		fmt.Println("==> hexchora init: legacy in-repository state removed")
 	}
 	if err := deploy.ClearControlPlaneMigration(q); err != nil {
 		return fmt.Errorf("deployment migrated, but clearing the control-plane migration marker failed: %w", err)
@@ -351,15 +351,15 @@ func initRun(o initOpts) error {
 	if credentialsPath == "" {
 		credentialsPath = "(home directory unavailable)"
 	}
-	fmt.Println("==> kurrent init: done. The control plane is running with the declaration:")
+	fmt.Println("==> hexchora init: done. The control plane is running with the declaration:")
 	fmt.Printf("    state root: %s (outside the repository; move the checkout freely)\n", q.StateDir)
 	fmt.Printf("    deployment record: %s (compose project %s)\n", deploy.DeploymentRecordPath(q.StateDir), project)
-	fmt.Printf("    management credentials: %s (mTLS; re-run kurrent init after rotation)\n", credentialsPath)
+	fmt.Printf("    management credentials: %s (mTLS; re-run hexchora init after rotation)\n", credentialsPath)
 	fmt.Printf("    live server-side credential: %s\n", paths.AdminConf)
 	fmt.Println("    WebUI: https://<host>/ (the only entry on 443); the management API listens only on a unix socket (no TCP port)")
-	fmt.Println("    inspect: kurrent config status; next: kurrent token create or the WebUI Join Node action")
-	fmt.Println("    manual compose: kurrent deployment show -o env")
-	fmt.Println("    host baseline (read-only): sudo kurrent host check")
+	fmt.Println("    inspect: hexchora config status; next: hexchora token create or the WebUI Join Node action")
+	fmt.Println("    manual compose: hexchora deployment show -o env")
+	fmt.Println("    host baseline (read-only): sudo hexchora host check")
 	return nil
 }
 
@@ -371,14 +371,14 @@ var (
 	verifyCredentials = creds.ManagementSelfTest
 )
 
-// verifyInstalledCredentials 用 ~/.kurrent 的安装副本做 mTLS 自检（不是交换包里的临时副本）。
+// verifyInstalledCredentials 用 ~/.hexchora 的安装副本做 mTLS 自检（不是交换包里的临时副本）。
 func verifyInstalledCredentials(timeout time.Duration) error {
 	cc := creds.LoadCredentialsFile(fsx.UserCredentialsPath())
 	if cc == nil {
 		return fmt.Errorf("the installed management credential is missing (%s)", fsx.UserCredentialsPath())
 	}
 	if err := verifyCredentials(cc.Server, cc.CAFile, cc.CertFile, cc.KeyFile, timeout); err != nil {
-		return fmt.Errorf("%v\n  the credential snapshot is kept at %s; fix the control plane, then rerun kurrent init (the exchange is resumable)",
+		return fmt.Errorf("%v\n  the credential snapshot is kept at %s; fix the control plane, then rerun hexchora init (the exchange is resumable)",
 			err, fsx.UserCredentialsPath())
 	}
 	return nil
@@ -415,7 +415,7 @@ func rejectUnknownRunningDeployment(q deploy.DeployQuery, adopt bool) error {
 		names[strings.TrimSpace(line)] = true
 	}
 	var found []string
-	for _, name := range []string{"kurrent-control-plane", "kurrent-dnsmasq", "kurrent-webui", "storager-agent", "kurrent-nvmet-host", "storager-iscsi"} {
+	for _, name := range []string{"hexchora-control-plane", "hexchora-dnsmasq", "hexchora-webui", "storager-agent", "hexchora-nvmet-host", "storager-iscsi"} {
 		if names[name] {
 			found = append(found, name)
 		}
@@ -549,7 +549,7 @@ func waitControlPlaneHealthy(timeout time.Duration) bool {
 	for time.Now().Before(deadline) {
 		out, err := exec.Command("docker", "inspect", "--format",
 			"{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}",
-			"kurrent-control-plane").Output()
+			"hexchora-control-plane").Output()
 		if err == nil {
 			status := strings.TrimSpace(string(out))
 			if status == "healthy" || status == "running" {
@@ -570,8 +570,8 @@ func validateControlPlaneConfig(data []byte, path string) error {
 	if err := yaml.Unmarshal(data, &root); err != nil {
 		return fmt.Errorf("parse %s: %w", path, err)
 	}
-	if v := nodeValue(&root, "apiVersion"); v != "kurrent.io/v1" {
-		return fmt.Errorf("%s: apiVersion = %q, must be kurrent.io/v1", path, v)
+	if v := nodeValue(&root, "apiVersion"); v != "hexchora.io/v1" {
+		return fmt.Errorf("%s: apiVersion = %q, must be hexchora.io/v1", path, v)
 	}
 	if kind := nodeValue(&root, "kind"); kind != "ControlPlaneConfiguration" {
 		return fmt.Errorf("%s: kind = %q, must be ControlPlaneConfiguration", path, kind)
