@@ -2,12 +2,12 @@
 # Container paths and container names belong to the deployment manifest (docker-compose.yml);
 # runtime state (registration window, etc.) lives in state/settings.json and is not declarative.
 # Runtime files are not committed: this template matches
-# `kurrent config print init-defaults`. Generate or copy it as kurrent.yaml, edit it,
-# then run kurrent init to validate and start the control plane (.gitignore ignores kurrent.yaml).
-apiVersion: kurrent.io/v1
+# `hexchora config print init-defaults`. Generate or copy it as hexchora.yaml, edit it,
+# then run hexchora init to validate and start the control plane (.gitignore ignores hexchora.yaml).
+apiVersion: hexchora.io/v1
 kind: ControlPlaneConfiguration
 metadata:
-  name: kurrent-cp
+  name: hexchora-cp
 spec:
   # PXE deployment network declaration:
   # the control plane renders dnsmasq.conf from this block at startup (the YAML is authoritative;

@@ -27,7 +27,7 @@ def users_file(client):
 
 @pytest.fixture()
 def secure(monkeypatch):
-    monkeypatch.setenv("KURRENT_CP_INSECURE", "")
+    monkeypatch.setenv("HEXCHORA_CP_INSECURE", "")
 
 
 def _admin_token(groups=None) -> str:
@@ -122,7 +122,7 @@ class TestSessionRegistry:
     def test_legacy_cookie_ignored(self, client, secure, monkeypatch):
         monkeypatch.setattr(cp_config.CONFIG.spec.auth, "session_ttl_hours", 1)
         jti, exp, epoch = sessions.create("token:x", ["admin"], ttl_seconds=3600)
-        client.cookies.set("kurrent_session", auth_mod.sign_session(jti, exp, epoch))
+        client.cookies.set("hexchora_session", auth_mod.sign_session(jti, exp, epoch))
         assert client.get("/whoami").status_code == 401
 
 

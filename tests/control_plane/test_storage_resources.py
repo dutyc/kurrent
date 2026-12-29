@@ -11,7 +11,7 @@ AGENT_BODY = {
     "id": AGENT_ID, "base_url": f"http://{AGENT_ID}:8000",
     "role": {"disk": True, "cd": False}, "tags": ["storage", "nvmet"],
 }
-BASE = "nqn.2026-07.com.test"
+BASE = "nqn.2026-12.com.test"
 NQN = BASE + ":data-01"
 HOST_NQN = BASE + ":host.ops-01"
 SECRET = "DHHC-1:01:" + base64.b64encode(
@@ -116,7 +116,7 @@ def test_port_and_host_validation(client, auth_headers, nvmet_agent_client):
     assert client.post(f"{_path()}/ports", json={
         "port_id": "2", "trsvcid": "99999"}, headers=auth_headers).status_code == 400
     assert client.post(f"{_path()}/hosts", json={
-        "hostnqn": "nqn.2026-07.com.test:../../bad", "secret": SECRET},
+        "hostnqn": "nqn.2026-12.com.test:../../bad", "secret": SECRET},
         headers=auth_headers).status_code == 400
     assert client.post(f"{_path()}/hosts", json={
         "hostnqn": HOST_NQN, "secret": "not-a-dhhc1"}, headers=auth_headers).status_code == 400

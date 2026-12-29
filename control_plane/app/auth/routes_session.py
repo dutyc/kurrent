@@ -43,7 +43,7 @@ def create_session(request: Request, response: Response) -> dict:
                             detail="forbidden: enroll scope cannot create a session")
     value, _, _ = start_session(ident)
     response.set_cookie(value=value, **session_cookie_kwargs())
-    # 旧无状态 Cookie（改名前的 kurrent_session）顺手清除，避免浏览器残留
+    # 旧无状态 Cookie（改名前的 hexchora_session）顺手清除，避免浏览器残留
     response.delete_cookie(LEGACY_SESSION_COOKIE, path="/")
     return {"name": ident.name, "groups": ident.groups, "method": ident.method}
 

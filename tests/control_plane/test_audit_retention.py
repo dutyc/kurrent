@@ -29,7 +29,7 @@ def _emit_events(count: int) -> None:
 
 
 def test_row_cap_keeps_newest_and_bounds_both_tables(client, monkeypatch):
-    monkeypatch.setenv("KURRENT_CP_AUDIT_MAX_ROWS", "5")
+    monkeypatch.setenv("HEXCHORA_CP_AUDIT_MAX_ROWS", "5")
     monkeypatch.setattr(retention, "PRUNE_EVERY", 4)
     monkeypatch.setattr(retention, "DELETE_CHUNK", 2)
     _emit_events(12)
@@ -48,7 +48,7 @@ def test_row_cap_keeps_newest_and_bounds_both_tables(client, monkeypatch):
 
 
 def test_age_window_uses_absolute_time_across_timezones(client, monkeypatch):
-    monkeypatch.setenv("KURRENT_CP_AUDIT_RETENTION_DAYS", "30")
+    monkeypatch.setenv("HEXCHORA_CP_AUDIT_RETENTION_DAYS", "30")
     monkeypatch.setattr(retention, "DELETE_CHUNK", 1)
     now = dt.datetime(2026, 12, 2, 12, 0, 0, tzinfo=dt.timezone.utc)
     old_utc = "2026-10-01T00:00:00.123456+00:00"
@@ -88,7 +88,7 @@ def test_prune_failure_does_not_break_audit_write(client, monkeypatch):
 
 def test_flood_then_prune_keeps_management_available(client, monkeypatch):
     """未认证请求洪水只受写入速度限制；裁剪后行数有界，管理面仍可用。"""
-    monkeypatch.setenv("KURRENT_CP_AUDIT_MAX_ROWS", "10")
+    monkeypatch.setenv("HEXCHORA_CP_AUDIT_MAX_ROWS", "10")
     for _ in range(200):
         assert client.get("/whoami").status_code == 200
     removed = retention.prune_rows()

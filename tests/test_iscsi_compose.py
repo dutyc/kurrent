@@ -17,7 +17,7 @@ def test_lio_compose_mounts_state_root_saveconfig_file():
         if v.endswith(":/etc/rtslib-fb-target/saveconfig.json")
     ]
     assert len(target_mounts) == 1
-    assert target_mounts[0].startswith("${KURRENT_NODE_STATE_DIR")
+    assert target_mounts[0].startswith("${HEXCHORA_NODE_STATE_DIR")
     assert target_mounts[0].endswith("/lio-target/saveconfig.json:/etc/rtslib-fb-target/saveconfig.json")
     assert not any(v.endswith(":/etc/rtslib-fb-target") for v in volumes)
     assert not any("./lio/etc/target" in v for v in volumes)

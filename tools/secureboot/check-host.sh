@@ -18,7 +18,7 @@ ok()   { echo "  ok    $*"; }
 warn() { echo "  warn  $*"; WARN=$((WARN + 1)); }
 fail() { echo "  FAIL  $*"; FAIL=$((FAIL + 1)); }
 
-echo "kurrent Secure Boot preflight"
+echo "hexchora Secure Boot preflight"
 
 if [[ -d /sys/firmware/efi ]]; then
   ok "booted in UEFI mode"

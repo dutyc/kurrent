@@ -315,7 +315,7 @@ def test_export_usb_refuses_manifest_mismatch(tmp_path):
     manifest.write_text(json.dumps(good), encoding="utf-8")
     result = run_export()
     assert result.returncode == 0, result.stderr
-    dest = usb / "kurrent-secureboot"
+    dest = usb / "hexchora-secureboot"
     assert (dest / "snponly-sb.efi").read_bytes() == b"signed-snponly"
     assert (dest / "ipxe-sb.efi").read_bytes() == b"signed-ipxe"
     assert (dest / "manifest.json").is_file()
@@ -329,7 +329,7 @@ def test_export_usb_refuses_manifest_mismatch(tmp_path):
     usb_noshell.mkdir()
     result = run_export(usb_noshell)
     assert result.returncode == 0, result.stderr
-    noshell_dest = usb_noshell / "kurrent-secureboot"
+    noshell_dest = usb_noshell / "hexchora-secureboot"
     assert (noshell_dest / "snponly-sb-noshell.efi").read_bytes() == b"noshell-snponly"
     assert (noshell_dest / "ipxe-sb-noshell.efi").read_bytes() == b"noshell-ipxe"
 
@@ -346,7 +346,7 @@ def test_export_usb_refuses_manifest_mismatch(tmp_path):
     result = run_export(usb_bad_artifact)
     assert result.returncode != 0
     assert "artifact SHA-256 mismatch" in result.stderr
-    assert not (usb_bad_artifact / "kurrent-secureboot").exists()
+    assert not (usb_bad_artifact / "hexchora-secureboot").exists()
 
     usb_bad_ipxe = tmp_path / "usb-bad-ipxe"
     usb_bad_ipxe.mkdir()
@@ -356,7 +356,7 @@ def test_export_usb_refuses_manifest_mismatch(tmp_path):
     result = run_export(usb_bad_ipxe)
     assert result.returncode != 0
     assert "artifact SHA-256 mismatch" in result.stderr
-    assert not (usb_bad_ipxe / "kurrent-secureboot").exists()
+    assert not (usb_bad_ipxe / "hexchora-secureboot").exists()
 
     usb_bad_ca = tmp_path / "usb-bad-ca"
     usb_bad_ca.mkdir()
@@ -364,7 +364,7 @@ def test_export_usb_refuses_manifest_mismatch(tmp_path):
     result = run_export(usb_bad_ca)
     assert result.returncode != 0
     assert "boot CA SHA-256 mismatch" in result.stderr
-    assert not (usb_bad_ca / "kurrent-secureboot").exists()
+    assert not (usb_bad_ca / "hexchora-secureboot").exists()
 
 
 def test_check_host_is_read_only():
@@ -482,8 +482,8 @@ def test_scripts_are_executable():
 
 def test_redfish_tool_keeps_credentials_off_the_command_line():
     script = (TOOLS / "enroll-redfish.sh").read_text(encoding="utf-8")
-    assert "KURRENT_BMC_USER" in script
-    assert "KURRENT_BMC_PASSWORD" in script
+    assert "HEXCHORA_BMC_USER" in script
+    assert "HEXCHORA_BMC_PASSWORD" in script
     assert "--password" not in script
     assert "0o600" in script
     # 默认校验证书；关闭校验必须显式 --insecure

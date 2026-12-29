@@ -423,7 +423,7 @@ class TestBootVarsWithDisk:
         assert res.status_code == 200
         assert f"set disk-nqn {disk['nqn']}" in res.text  # 完整盘 NQN 原样下发（盘记录权威值）
         assert "set base-nqn" not in res.text  # 不再下发前缀，固件不重拼
-        assert "set base-iqn iqn.2026-07.com.test" in res.text  # base-iqn 为前缀，worker 后缀由 iPXE 拼装
+        assert "set base-iqn iqn.2026-12.com.test" in res.text  # base-iqn 为前缀，worker 后缀由 iPXE 拼装
         assert "set storager-ip a1b2c3d4e5f6" in res.text  # storager_ip 缺省回退 base_url 主机名
         assert "set iscsi-sep :::1:" in res.text  # stgt 后端差异连接符
         assert "set os ubuntu" in res.text  # 盘 os 投影（默认盘 = 唯一盘）

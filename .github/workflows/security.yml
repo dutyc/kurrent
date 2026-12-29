@@ -209,19 +209,19 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - image: kurrent-control-plane
+          - image: hexchora-control-plane
             context: control_plane
-          - image: kurrent-dnsmasq
+          - image: hexchora-dnsmasq
             context: dnsmasq
-          - image: kurrent-webui
+          - image: hexchora-webui
             context: webui/deploy
           - image: storager-agent
             context: storager/agent
-          - image: kurrent-nvmet-host
+          - image: hexchora-nvmet-host
             context: storager/nvmeof/nvmet-host
-          - image: kurrent-lio
+          - image: hexchora-lio
             context: storager/iscsi/lio
-          - image: kurrent-stgt
+          - image: hexchora-stgt
             context: storager/iscsi/stgt
     steps:
       - uses: actions/checkout@v7

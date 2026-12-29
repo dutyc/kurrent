@@ -323,7 +323,7 @@ def delete(iqn: str, request: Request, delete_file: bool = False):
         if delete_file:
             for b in backings:
                 # backing 是宿主服务视角路径（如 /srv/nvmet-disks/x.img），
-                # agent 容器挂载同一目录于 KURRENT_DISK_DIR：basename 重建容器内路径
+                # agent 容器挂载同一目录于 HEXCHORA_DISK_DIR：basename 重建容器内路径
                 disks.remove_file(disks.agent_disk_path(b))
         return {"deleted": iqn, "delete_file": delete_file}
 

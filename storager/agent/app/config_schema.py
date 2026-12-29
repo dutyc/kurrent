@@ -25,7 +25,7 @@ import yaml
 from pydantic import (BaseModel, ConfigDict, Field, ValidationError,
                       field_validator, model_validator)
 
-CONFIG_API_VERSION = "kurrent.io/v1"
+CONFIG_API_VERSION = "hexchora.io/v1"
 
 _NQN_BASE_RE = re.compile(r"^nqn\.[0-9]{4}-[0-9]{2}\.[A-Za-z0-9][A-Za-z0-9.-]{0,222}$")
 _HOSTNAME_LABEL_RE = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
@@ -178,7 +178,7 @@ class AgentSpec(BaseModel):
         value = value.strip()
         if not _NQN_BASE_RE.fullmatch(value):
             raise ValueError(
-                "nqnBase must look like nqn.<yyyy-mm>.<reverse-domain>, e.g. nqn.2026-07.com.kurrent")
+                "nqnBase must look like nqn.<yyyy-mm>.<reverse-domain>, e.g. nqn.2026-12.com.hexchora")
         return value
 
 
@@ -206,7 +206,7 @@ class NodeConfiguration(BaseModel):
     """节点级配置根（apiVersion/kind/spec）。"""
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
-    api_version: Literal["kurrent.io/v1"] = Field(CONFIG_API_VERSION, alias="apiVersion")
+    api_version: Literal["hexchora.io/v1"] = Field(CONFIG_API_VERSION, alias="apiVersion")
     kind: Literal["NodeConfiguration"] = "NodeConfiguration"
     spec: NodeSpec
 
@@ -217,7 +217,7 @@ def load_config_file(path: str | Path) -> NodeConfiguration:
     if not cfg_path.is_file():
         raise RuntimeError(
             f"missing node configuration: {cfg_path} "
-            "(run 'kurrent join' to generate storager/kurrent.yaml)")
+            "(run 'hexchora join' to generate storager/hexchora.yaml)")
     try:
         data = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
     except yaml.YAMLError as exc:

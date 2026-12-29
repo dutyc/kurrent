@@ -39,12 +39,12 @@ def _env_int(name: str, default: int) -> int:
 
 def max_rows() -> int:
     """行数上限；<=0 关闭该维度（运维显式关闭时不做行数裁剪）。"""
-    return _env_int("KURRENT_CP_AUDIT_MAX_ROWS", MAX_ROWS_DEFAULT)
+    return _env_int("HEXCHORA_CP_AUDIT_MAX_ROWS", MAX_ROWS_DEFAULT)
 
 
 def retention_days() -> int:
     """时间上限（天）；<=0 关闭该维度。"""
-    return _env_int("KURRENT_CP_AUDIT_RETENTION_DAYS", RETENTION_DAYS_DEFAULT)
+    return _env_int("HEXCHORA_CP_AUDIT_RETENTION_DAYS", RETENTION_DAYS_DEFAULT)
 
 
 def _db_path(table: str):

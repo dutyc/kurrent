@@ -5,9 +5,9 @@ package command
 import (
 	"encoding/json"
 	"fmt"
-	"kurrent/cli/internal/cli"
-	"kurrent/cli/internal/cpapi"
-	"kurrent/cli/internal/validate"
+	"hexchora/cli/internal/cli"
+	"hexchora/cli/internal/cpapi"
+	"hexchora/cli/internal/validate"
 	"net"
 	"net/url"
 	"os"
@@ -17,27 +17,27 @@ import (
 )
 
 const nvmeofGroupUsage = `Usage:
-  kurrent agents nvmeof show <agent-id> [-o table|json]
-  kurrent agents nvmeof retry <agent-id>
-  kurrent agents nvmeof volumes create <agent-id> --name NAME (--size SIZE | --master MASTER)
-  kurrent agents nvmeof volumes delete <agent-id> <name>
-  kurrent agents nvmeof ports create <agent-id> --port-id ID --trsvcid PORT [--traddr ADDR] [--adrfam ipv4|ipv6]
-  kurrent agents nvmeof ports delete <agent-id> <port-id>
-  kurrent agents nvmeof subsystems create <agent-id> <nqn>
-  kurrent agents nvmeof subsystems delete <agent-id> <nqn>
-  kurrent agents nvmeof subsystems kick <agent-id> <nqn>
-  kurrent agents nvmeof namespaces create <agent-id> <nqn> --nsid N --volume VOLUME
-  kurrent agents nvmeof namespaces delete <agent-id> <nqn> <nsid>
-  kurrent agents nvmeof hosts create <agent-id> --hostnqn NQN [--credential-source local|worker:ID] (--secret-file FILE | --secret-stdin | --generate [local only])
-  kurrent agents nvmeof hosts set-credential <agent-id> <hostnqn> (--secret-file FILE | --secret-stdin | --generate)
-  kurrent agents nvmeof hosts delete <agent-id> <hostnqn>
-  kurrent agents nvmeof grants add <agent-id> <nqn> <hostnqn>
-  kurrent agents nvmeof grants remove <agent-id> <nqn> <hostnqn>
-  kurrent agents nvmeof port-links add <agent-id> <port-id> <nqn>
-  kurrent agents nvmeof port-links remove <agent-id> <port-id> <nqn>
-  kurrent agents nvmeof adopt <agent-id> <kind> <id> [--credential-source local|worker:ID] [--secret-file FILE | --secret-stdin]
-  kurrent agents nvmeof discard <agent-id> <kind> <id>
-  kurrent agents nvmeof operations <agent-id> [--operation-id ID] [--resource-kind KIND] [--resource-id ID]
+  hexchora agents nvmeof show <agent-id> [-o table|json]
+  hexchora agents nvmeof retry <agent-id>
+  hexchora agents nvmeof volumes create <agent-id> --name NAME (--size SIZE | --master MASTER)
+  hexchora agents nvmeof volumes delete <agent-id> <name>
+  hexchora agents nvmeof ports create <agent-id> --port-id ID --trsvcid PORT [--traddr ADDR] [--adrfam ipv4|ipv6]
+  hexchora agents nvmeof ports delete <agent-id> <port-id>
+  hexchora agents nvmeof subsystems create <agent-id> <nqn>
+  hexchora agents nvmeof subsystems delete <agent-id> <nqn>
+  hexchora agents nvmeof subsystems kick <agent-id> <nqn>
+  hexchora agents nvmeof namespaces create <agent-id> <nqn> --nsid N --volume VOLUME
+  hexchora agents nvmeof namespaces delete <agent-id> <nqn> <nsid>
+  hexchora agents nvmeof hosts create <agent-id> --hostnqn NQN [--credential-source local|worker:ID] (--secret-file FILE | --secret-stdin | --generate [local only])
+  hexchora agents nvmeof hosts set-credential <agent-id> <hostnqn> (--secret-file FILE | --secret-stdin | --generate)
+  hexchora agents nvmeof hosts delete <agent-id> <hostnqn>
+  hexchora agents nvmeof grants add <agent-id> <nqn> <hostnqn>
+  hexchora agents nvmeof grants remove <agent-id> <nqn> <hostnqn>
+  hexchora agents nvmeof port-links add <agent-id> <port-id> <nqn>
+  hexchora agents nvmeof port-links remove <agent-id> <port-id> <nqn>
+  hexchora agents nvmeof adopt <agent-id> <kind> <id> [--credential-source local|worker:ID] [--secret-file FILE | --secret-stdin]
+  hexchora agents nvmeof discard <agent-id> <kind> <id>
+  hexchora agents nvmeof operations <agent-id> [--operation-id ID] [--resource-kind KIND] [--resource-id ID]
                                   [--actor ACTOR] [--status STATUS] [--op OP] [--since N] [--limit N]
                                   [--order asc|desc] [-o table|json]
 

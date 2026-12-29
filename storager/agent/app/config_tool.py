@@ -1,6 +1,6 @@
 """节点声明配置校验/展示（组件镜像内一次性执行）。
 
-CLI 的 `kurrent config validate|show` 与 `kurrent join` 预检经 stdin 调用本工具：
+CLI 的 `hexchora config validate|show` 与 `hexchora join` 预检经 stdin 调用本工具：
 `docker run --rm -i --entrypoint python storager-agent -m app.config_tool ...`。
 与运行时共用 config_schema.py，不存在第二套字段白名单；本模块不加载运行态单例。
 

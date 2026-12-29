@@ -7,9 +7,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"kurrent/cli/internal/cli"
-	"kurrent/cli/internal/creds"
-	"kurrent/cli/internal/validate"
+	"hexchora/cli/internal/cli"
+	"hexchora/cli/internal/creds"
+	"hexchora/cli/internal/validate"
 	"net/http"
 	"strings"
 	"time"
@@ -62,15 +62,15 @@ func Try(method, path string, body any) (int, []byte, error) {
 
 // ServerURL 返回当前实际使用的 API 根（凭据文件优先，--server 覆盖；无凭据时取 --server）。
 // 供输出 join 命令等需要“当前入口”的场景复用，避免与 apiEndpoint 的发现链分叉。
-// 环境变量 KURRENT_CP_URL 未经命令行校验，这里统一校验，坏地址不会被当作有效入口。
+// 环境变量 HEXCHORA_CP_URL 未经命令行校验，这里统一校验，坏地址不会被当作有效入口。
 func ServerURL() (string, error) {
 	if cc := creds.LoadCredentials(); cc != nil {
 		return cc.ServerURL()
 	}
 	if strings.TrimSpace(cli.Server) == "" {
-		return "", fmt.Errorf("no control-plane address configured: management credentials were not found and neither --server nor KURRENT_CP_URL was given")
+		return "", fmt.Errorf("no control-plane address configured: management credentials were not found and neither --server nor HEXCHORA_CP_URL was given")
 	}
-	return validate.ValidateHTTPURL("--server/KURRENT_CP_URL", cli.Server)
+	return validate.ValidateHTTPURL("--server/HEXCHORA_CP_URL", cli.Server)
 }
 
 // endpoint 选择请求端点：管理凭据（admin 证书 mTLS，443 唯一入口）优先；
@@ -85,10 +85,10 @@ func endpoint() (*http.Client, string) {
 		return cc.Client(), server
 	}
 	if strings.TrimSpace(cli.Server) == "" {
-		cli.Fatal("no management credentials found: run kurrent credentials install, or pass --credentials;\n" +
+		cli.Fatal("no management credentials found: run hexchora credentials install, or pass --credentials;\n" +
 			"alternatively connect explicitly with --server https://<host>/api/cp + --token (the management API no longer listens on a local loopback port)")
 	}
-	server, err := validate.ValidateHTTPURL("--server/KURRENT_CP_URL", cli.Server)
+	server, err := validate.ValidateHTTPURL("--server/HEXCHORA_CP_URL", cli.Server)
 	if err != nil {
 		cli.Fatal("%v", err)
 	}

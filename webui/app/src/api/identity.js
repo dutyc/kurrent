@@ -73,7 +73,7 @@ export function controlPlaneUrlFromOrigin(origin) {
 // 节点 join 命令：控制面入口去尾斜杠；给出数据面地址时追加 --storager-ip（裸 IP）。
 export function buildJoinCommand({ cpUrl, token, agentId, storagerIp = '' }) {
   const parts = [
-    'kurrent join',
+    'hexchora join',
     String(cpUrl || '').trim().replace(/\/+$/, ''),
     '--token',
     token,

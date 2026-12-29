@@ -73,22 +73,22 @@ def _service_block(compose: str, name: str) -> str:
 
 def test_management_plane_is_unix_socket_only():
     text = CONF.read_text(encoding="utf-8")
-    assert "server unix:/run/kurrent/cp.sock;" in text
-    assert "kurrent-control-plane:8080" not in text
+    assert "server unix:/run/hexchora/cp.sock;" in text
+    assert "hexchora-control-plane:8080" not in text
 
     compose = COMPOSE.read_text(encoding="utf-8")
-    control = _service_block(compose, "kurrent-control-plane")
+    control = _service_block(compose, "hexchora-control-plane")
     assert "network_mode: host" in control
     assert "ports:" not in control
     assert "extra_hosts" not in control
     assert "127.0.0.1:4839" not in compose
-    assert compose.count("kurrent-run:/run/kurrent") == 2
-    assert "KURRENT_HTTPS_PORT=${KURRENT_HTTPS_PORT:-443}" in control
-    assert "KURRENT_BOOT_HTTPS_PORT=${KURRENT_BOOT_HTTPS_PORT:-4443}" in control
+    assert compose.count("hexchora-run:/run/hexchora") == 2
+    assert "HEXCHORA_HTTPS_PORT=${HEXCHORA_HTTPS_PORT:-443}" in control
+    assert "HEXCHORA_BOOT_HTTPS_PORT=${HEXCHORA_BOOT_HTTPS_PORT:-4443}" in control
     assert "healthcheck:" in control
 
     dockerfile = DOCKERFILE.read_text(encoding="utf-8")
-    assert "--uds /run/kurrent/cp.sock" in dockerfile
+    assert "--uds /run/hexchora/cp.sock" in dockerfile
     assert "--host" not in dockerfile
     assert "healthcheck.py" in dockerfile
 
@@ -132,8 +132,8 @@ def test_identity_headers_default_to_none_and_opt_in():
 
     # issuer → class：只有 users/nodes 两个域进 443；组件证书不得被当作 human
     assert "map $ssl_client_i_dn $client_class_raw" in text
-    assert '"~*CN=kurrent-ca-users" human;' in text
-    assert '"~*CN=kurrent-ca-nodes" component;' in text
+    assert '"~*CN=hexchora-ca-users" human;' in text
+    assert '"~*CN=hexchora-ca-nodes" component;' in text
     assert "ssl_client_certificate /etc/nginx/pki/ca-bundle.pem;" in text
     # 客户端证书链的 CRL 校验：users + nodes 拼接（控制面吊销后 reload 生效）
     assert "ssl_crl /etc/nginx/pki/clients.crl;" in text
@@ -156,11 +156,11 @@ def test_identity_headers_default_to_none_and_opt_in():
 
 
 def test_component_class_covers_legacy_promoted_ca():
-    """遗留单 CA（CN=kurrent-ca）提升为 nodes 域后，存量组件证书仍判为 component：
-    通用模式必须带 DN 边界，不能把 kurrent-ca-users 吞掉。"""
+    """遗留单 CA（CN=hexchora-ca）提升为 nodes 域后，存量组件证书仍判为 component：
+    通用模式必须带 DN 边界，不能把 hexchora-ca-users 吞掉。"""
     text = CONF.read_text(encoding="utf-8")
-    assert '"~*CN=kurrent-ca(,|/|$)" component;' in text
-    assert '"~*CN=kurrent-ca-users" human;' in text
+    assert '"~*CN=hexchora-ca(,|/|$)" component;' in text
+    assert '"~*CN=hexchora-ca-users" human;' in text
 
 
 def test_public_nodes_crl_is_unauthenticated_and_read_only():
@@ -200,7 +200,7 @@ def test_spa_csp_header_is_scoped_to_browser_entry():
 def test_control_plane_has_no_docker_access():
     """控制面不再经 docker.sock 操作 nginx/dnsmasq：容器不挂 socket，代码不依赖 SDK。"""
     compose = COMPOSE.read_text(encoding="utf-8")
-    assert "docker.sock" not in _service_block(compose, "kurrent-control-plane")
+    assert "docker.sock" not in _service_block(compose, "hexchora-control-plane")
     requirements = (ROOT / "control_plane" / "requirements.txt").read_text(encoding="utf-8")
     assert "docker==" not in requirements
     for path in (ROOT / "control_plane" / "app").rglob("*.py"):
@@ -212,15 +212,15 @@ def test_control_plane_has_no_docker_access():
 def test_nginx_reloads_itself_on_crl_change():
     """CRL 变化 / 控制面哨兵 → 容器内 watcher 自己 `nginx -s reload` 并回写 ack。"""
     dockerfile = NGINX_DOCKERFILE.read_text(encoding="utf-8")
-    assert "kurrent-watch.sh" in dockerfile
-    script = (ROOT / "webui" / "deploy" / "nginx" / "kurrent-watch.sh").read_text(encoding="utf-8")
+    assert "hexchora-watch.sh" in dockerfile
+    script = (ROOT / "webui" / "deploy" / "nginx" / "hexchora-watch.sh").read_text(encoding="utf-8")
     assert "nginx -s reload" in script
     assert "nginx.reload" in script and "nginx.ack" in script
     assert "tls-management.conf" in script and "tls-boot.conf" in script
-    # 控制面与 nginx 共享 kurrent-run 卷（哨兵文件载体）
+    # 控制面与 nginx 共享 hexchora-run 卷（哨兵文件载体）
     compose = COMPOSE.read_text(encoding="utf-8")
-    nginx = _service_block(compose, "kurrent-nginx")
-    assert "kurrent-run:/run/kurrent" in nginx
+    nginx = _service_block(compose, "hexchora-nginx")
+    assert "hexchora-run:/run/hexchora" in nginx
 
 
 def test_pep_never_mounts_ca_private_key():
@@ -228,9 +228,9 @@ def test_pep_never_mounts_ca_private_key():
     assert "./control_plane/state/pki:/etc/nginx/pki:ro" not in compose
     # 只挂公开信任包目录（控制面写入 users + nodes 的 bundle），不挂任何私钥；
     # 挂载源是状态根下的绝对路径（仓库内相对路径会随 checkout 移动而断）
-    nginx = _service_block(compose, "kurrent-nginx")
+    nginx = _service_block(compose, "hexchora-nginx")
     assert "/control-plane/state/pki/nginx:/etc/nginx/pki:ro" in nginx
-    assert "${KURRENT_STATE_DIR" in nginx
+    assert "${HEXCHORA_STATE_DIR" in nginx
 
     dockerfile = NGINX_DOCKERFILE.read_text(encoding="utf-8")
     assert "nginx/snippets/ /etc/nginx/snippets/" in dockerfile
@@ -287,13 +287,13 @@ def test_secureboot_listener_is_isolated():
 
 def test_secureboot_compose_host_network_and_cert_wait():
     compose = COMPOSE.read_text(encoding="utf-8")
-    assert "KURRENT_BOOT_HTTPS_PORT=${KURRENT_BOOT_HTTPS_PORT:-4443}" in compose
+    assert "HEXCHORA_BOOT_HTTPS_PORT=${HEXCHORA_BOOT_HTTPS_PORT:-4443}" in compose
     assert "host.docker.internal" not in compose
-    nginx = _service_block(compose, "kurrent-nginx")
+    nginx = _service_block(compose, "hexchora-nginx")
     assert "network_mode: host" in nginx
     assert "ports:" not in nginx
     assert "extra_hosts" not in nginx
-    dnsmasq = _service_block(compose, "kurrent-dnsmasq")
+    dnsmasq = _service_block(compose, "hexchora-dnsmasq")
     assert "network_mode: host" in dnsmasq
 
     dockerfile = NGINX_DOCKERFILE.read_text(encoding="utf-8")
@@ -309,7 +309,7 @@ def test_storage_compose_uses_host_network_without_port_mapping():
         assert "extra_hosts" not in block, name
     assert "host.docker.internal" not in compose
     assert "127.0.0.1" not in compose
-    assert "kurrent-nvmet-run:/run/kurrent/nvmet" in compose
+    assert "hexchora-nvmet-run:/run/hexchora/nvmet" in compose
 
 
 def test_edge_hardening_headers_and_tls():
@@ -349,7 +349,7 @@ def test_static_roots_do_not_follow_symlinks():
 def test_dnsmasq_tftp_root_only_has_first_stage_files():
     """TFTP 根只挂首跳的固件与指针；配置、菜单等脚本必须经 HTTPS 提供。"""
     compose = COMPOSE.read_text(encoding="utf-8")
-    dnsmasq = _service_block(compose, "kurrent-dnsmasq")
+    dnsmasq = _service_block(compose, "hexchora-dnsmasq")
     assert "- ./tftp:/var/tftp:ro" not in dnsmasq
     assert "- ./tftp/snponly.efi:/var/tftp/snponly.efi:ro" in dnsmasq
     assert "- ./tftp/boot.ipxe:/var/tftp/boot.ipxe:ro" in dnsmasq
@@ -371,7 +371,7 @@ def test_http_redirect_uses_rendered_san_and_port_snippet():
     assert "return 301 https://$host$request_uri;" not in server80
     dockerfile = NGINX_DOCKERFILE.read_text(encoding="utf-8")
     assert "http-redirect.conf" in dockerfile
-    watcher = (ROOT / "webui" / "deploy" / "nginx" / "kurrent-watch.sh").read_text(
+    watcher = (ROOT / "webui" / "deploy" / "nginx" / "hexchora-watch.sh").read_text(
         encoding="utf-8")
     assert "http-redirect.conf" in watcher
 
@@ -396,7 +396,7 @@ def test_nginx_waits_for_listen_snippets_and_reloads_on_change():
     wait_cmd = next(line for line in dockerfile.splitlines() if line.startswith("CMD "))
     for snippet in (LISTEN_HTTP, LISTEN_HTTPS, LISTEN_BOOT):
         assert f"[ ! -f {snippet} ]" in wait_cmd
-    watcher = (ROOT / "webui" / "deploy" / "nginx" / "kurrent-watch.sh").read_text(
+    watcher = (ROOT / "webui" / "deploy" / "nginx" / "hexchora-watch.sh").read_text(
         encoding="utf-8")
     for snippet in (LISTEN_HTTP, LISTEN_HTTPS, LISTEN_BOOT):
         assert snippet in watcher

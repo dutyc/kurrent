@@ -157,7 +157,7 @@ def bmc():
 def certs(tmp_path):
     return {
         "microsoft": make_cert(tmp_path, "microsoft", "Microsoft Corporation UEFI CA 2011"),
-        "signer": make_cert(tmp_path, "signer", "kurrent-test-signer"),
+        "signer": make_cert(tmp_path, "signer", "hexchora-test-signer"),
         "tls": make_cert(tmp_path, "tls", "127.0.0.1", san="IP:127.0.0.1"),
     }
 
@@ -169,7 +169,7 @@ def run_tool(server, cert, *extra, tls=False, env=None):
     ]
     if not tls:
         command += ["--scheme", "http", "--insecure"]
-    environment = {**os.environ, "KURRENT_BMC_USER": USER, "KURRENT_BMC_PASSWORD": PASSWORD}
+    environment = {**os.environ, "HEXCHORA_BMC_USER": USER, "HEXCHORA_BMC_PASSWORD": PASSWORD}
     if env:
         environment.update(env)
     return subprocess.run(command + list(extra), capture_output=True, text=True, env=environment)
@@ -186,7 +186,7 @@ def test_imports_and_verifies_fingerprint(bmc, certs):
     assert report(result)["action"] == "imported"
     assert report(result)["verification"] == "strong"
     assert len(bmc.state.certs) == 2
-    assert bmc.state.certs[-1]["subject"].endswith("kurrent-test-signer")
+    assert bmc.state.certs[-1]["subject"].endswith("hexchora-test-signer")
 
 
 def test_second_run_is_idempotent(bmc, certs):
@@ -272,7 +272,7 @@ def test_tls_verification_is_on_by_default(bmc, certs):
          "--cert", str(certs["signer"]), "--ca-cert", str(certs["tls"]),
          "--timeout", "5", "--verify-retries", "1"],
         capture_output=True, text=True,
-        env={**os.environ, "KURRENT_BMC_USER": USER, "KURRENT_BMC_PASSWORD": PASSWORD},
+        env={**os.environ, "HEXCHORA_BMC_USER": USER, "HEXCHORA_BMC_PASSWORD": PASSWORD},
     )
     assert trusted.returncode == 0, trusted.stderr
     assert report(trusted)["action"] == "imported"
@@ -299,7 +299,7 @@ def test_credential_file_must_be_private(bmc, certs, tmp_path):
          "--cert", str(certs["signer"]), "--scheme", "http", "--insecure",
          "--credential-file", str(credential)],
         capture_output=True, text=True,
-        env={k: v for k, v in os.environ.items() if k not in ("KURRENT_BMC_USER", "KURRENT_BMC_PASSWORD")},
+        env={k: v for k, v in os.environ.items() if k not in ("HEXCHORA_BMC_USER", "HEXCHORA_BMC_PASSWORD")},
     )
     assert result.returncode == 1
     assert "0600" in result.stderr

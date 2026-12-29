@@ -4,7 +4,7 @@ package command
 
 import (
 	"encoding/json"
-	"kurrent/cli/internal/fsx"
+	"hexchora/cli/internal/fsx"
 	"os"
 	"path/filepath"
 	"testing"

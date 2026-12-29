@@ -52,7 +52,7 @@ def client():
 
 @pytest.fixture()
 def auth_headers():
-    """控制面 API 鉴权头：测试环境为开发模式（KURRENT_CP_INSECURE=1，见 tests/conftest.py），
+    """控制面 API 鉴权头：测试环境为开发模式（HEXCHORA_CP_INSECURE=1，见 tests/conftest.py），
     该头不被校验；保留以贴近真实请求形态。认证器链本身的断言见 test_auth.py。"""
     return {"Authorization": f"Bearer {TEST_TOKEN}"}
 
@@ -191,7 +191,7 @@ def mock_agent_client(monkeypatch):
         nvmeof_apply=nvme_fake.nvmeof_apply,
         nvmeof_action=nvme_fake.nvmeof_action,
         healthz=lambda: {"status": "ok"},
-        capabilities=lambda: {"base_nqn": "nqn.2026-07.com.test", "cd": False, "backend": "stgt"},
+        capabilities=lambda: {"base_nqn": "nqn.2026-12.com.test", "cd": False, "backend": "stgt"},
         create_disk=lambda iqn, filename, **kw: {"iqn": iqn, "backing": f"/srv/iscsi/{filename}"},
         create_cd=lambda iso, iqn: {"iqn": iqn, "backing": iso},
         delete_lun=lambda iqn, delete_file=False: {"deleted": iqn},
@@ -227,7 +227,7 @@ class FakeNvmetAgentClient:
         return {"status": "ok", "backend": "nvmet", "backend_ready": True}
 
     def capabilities(self):
-        return {"backend": "nvmet", "cd": False, "base_nqn": "nqn.2026-07.com.test",
+        return {"backend": "nvmet", "cd": False, "base_nqn": "nqn.2026-12.com.test",
                 "port": dict(self.default_port)}
 
     def list_masters(self):

@@ -3,7 +3,7 @@
 import socket
 import sys
 
-SOCKET_PATH = "/run/kurrent/cp.sock"
+SOCKET_PATH = "/run/hexchora/cp.sock"
 REQUEST = b"GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
 
 

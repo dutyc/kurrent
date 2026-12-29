@@ -4,7 +4,7 @@ package command
 import (
 	"encoding/json"
 	"io"
-	"kurrent/cli/internal/cli"
+	"hexchora/cli/internal/cli"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -113,8 +113,8 @@ func isolateCLI(t *testing.T) {
 	stubUserHome(t)
 	stubExeDir(t, t.TempDir())
 	t.Chdir(t.TempDir())
-	t.Setenv("KURRENT_CP_URL", "")
-	t.Setenv("KURRENT_CP_TOKEN", "")
+	t.Setenv("HEXCHORA_CP_URL", "")
+	t.Setenv("HEXCHORA_CP_TOKEN", "")
 }
 
 func decodeBody(t *testing.T, call apiCall) map[string]any {
@@ -132,15 +132,15 @@ func TestHelpNeverCallsAPI(t *testing.T) {
 		run  func()
 		want string
 	}{
-		{"token create", func() { tokenCreate([]string{"--help"}) }, "Usage: kurrent token create"},
-		{"token create after flag", func() { tokenCreate([]string{"--usage", "admin", "--help"}) }, "Usage: kurrent token create"},
-		{"token list", func() { tokenList([]string{"-h"}) }, "Usage: kurrent token list"},
-		{"agents add", func() { agentsAdd([]string{"--help"}) }, "Usage: kurrent agents add"},
-		{"cert issue", func() { certIssue([]string{"--help"}) }, "Usage: kurrent cert issue"},
-		{"workers credential set", func() { workersCredentialSet([]string{"--help"}) }, "Usage: kurrent workers credential set"},
-		{"config status", func() { configStatus([]string{"--help"}) }, "Usage: kurrent config status"},
-		{"config validate", func() { configInspectCmd("validate", []string{"--help"}) }, "Usage: kurrent config validate"},
-		{"version", func() { cmdVersion([]string{"--help"}) }, "Usage: kurrent version"},
+		{"token create", func() { tokenCreate([]string{"--help"}) }, "Usage: hexchora token create"},
+		{"token create after flag", func() { tokenCreate([]string{"--usage", "admin", "--help"}) }, "Usage: hexchora token create"},
+		{"token list", func() { tokenList([]string{"-h"}) }, "Usage: hexchora token list"},
+		{"agents add", func() { agentsAdd([]string{"--help"}) }, "Usage: hexchora agents add"},
+		{"cert issue", func() { certIssue([]string{"--help"}) }, "Usage: hexchora cert issue"},
+		{"workers credential set", func() { workersCredentialSet([]string{"--help"}) }, "Usage: hexchora workers credential set"},
+		{"config status", func() { configStatus([]string{"--help"}) }, "Usage: hexchora config status"},
+		{"config validate", func() { configInspectCmd("validate", []string{"--help"}) }, "Usage: hexchora config validate"},
+		{"version", func() { cmdVersion([]string{"--help"}) }, "Usage: hexchora version"},
 		{"token group", func() { cmdToken([]string{"--help"}) }, "Usage:"},
 		{"workers group", func() { cmdWorkers([]string{"-help"}) }, "Usage:"},
 	}
@@ -252,7 +252,7 @@ func TestTokenCreateBootstrap(t *testing.T) {
 	if body["usage"] != "bootstrap" || body["agent_id"] != "0123456789ab" || body["max_uses"] != float64(500) {
 		t.Fatalf("request body = %v", body)
 	}
-	if !strings.Contains(stdout, "kurrent join https://cp.example.com --token") {
+	if !strings.Contains(stdout, "hexchora join https://cp.example.com --token") {
 		t.Fatalf("join did not normalize /api/cp:\n%s", stdout)
 	}
 	if strings.Contains(stdout, "/api/cp") {
@@ -559,7 +559,7 @@ func TestJoinHelpDoesNotRunDocker(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("code=%d stderr=%s", code, stderr)
 	}
-	if !strings.Contains(stdout, "Usage: kurrent join") {
+	if !strings.Contains(stdout, "Usage: hexchora join") {
 		t.Fatalf("stdout:\n%s", stdout)
 	}
 }

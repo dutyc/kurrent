@@ -1020,7 +1020,7 @@ export default function AgentNvmeof({ agentId, agent, masters = [], onRefresh })
           <form id="nvmeof-modal-form" onSubmit={submitModal} className="nvmeof-modal-form">
             {modal.type === 'subsystem' && (
               <Input label="NQN" name="nqn" value={modal.nqn} onChange={updateModal('nqn')}
-                placeholder="nqn.2026-07.com.example:subsystem-01" required />
+                placeholder="nqn.2026-12.com.example:subsystem-01" required />
             )}
             {modal.type === 'volume' && (
               <>

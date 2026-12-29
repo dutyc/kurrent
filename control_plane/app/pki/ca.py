@@ -228,7 +228,7 @@ def _ensure_root_layout(pki_dir: Path, kind: str) -> dict:
     key_path = base / CA_KEY_FILENAME
     if cert_path.exists() or key_path.exists():
         raise ValueError(
-            f"legacy CA material for {kind} is not accepted; reset the state root and re-run kurrent init")
+            f"legacy CA material for {kind} is not accepted; reset the state root and re-run hexchora init")
     staging = roots / ".staging"
     shutil.rmtree(staging, ignore_errors=True)
     root_id, _ = _new_root(kind, staging)
@@ -248,7 +248,7 @@ def ensure_ca_set(pki_dir: Path) -> dict[str, tuple]:
     with _CRL_LOCK:
         if (pki_dir / CA_FILENAME).exists() or (pki_dir / CA_KEY_FILENAME).exists():
             raise ValueError(
-                "legacy CA material in the PKI root is not accepted; reset the state root and re-run kurrent init")
+                "legacy CA material in the PKI root is not accepted; reset the state root and re-run hexchora init")
         return {kind: ensure_ca(pki_dir, kind) for kind in CA_KINDS}
 
 

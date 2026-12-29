@@ -33,7 +33,7 @@ CERT_FILENAME = "server.crt"
 KEY_FILENAME = "server.key"
 FINGERPRINT_FILENAME = "fingerprint.txt"
 METADATA_FILENAME = "metadata.json"
-DEFAULT_CN = "kurrent-controller"
+DEFAULT_CN = "hexchora-controller"
 
 
 def parse_san(san_spec: str) -> list[x509.GeneralName]:

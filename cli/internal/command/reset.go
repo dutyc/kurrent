@@ -8,10 +8,10 @@ package command
 import (
 	"encoding/json"
 	"fmt"
-	"kurrent/cli/internal/cli"
-	"kurrent/cli/internal/cpapi"
-	"kurrent/cli/internal/deploy"
-	"kurrent/cli/internal/fsx"
+	"hexchora/cli/internal/cli"
+	"hexchora/cli/internal/cpapi"
+	"hexchora/cli/internal/deploy"
+	"hexchora/cli/internal/fsx"
 	"net/url"
 	"os"
 	"os/exec"
@@ -137,7 +137,7 @@ func resetAgentID(q deploy.DeployQuery) string {
 }
 
 func resetBackend(q deploy.DeployQuery) string {
-	path := filepath.Join(q.RepoRoot, "storager", "kurrent.yaml")
+	path := filepath.Join(q.RepoRoot, "storager", "hexchora.yaml")
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return "nvmet"
@@ -150,7 +150,7 @@ func resetBackend(q deploy.DeployQuery) string {
 }
 
 func resetDiskDir(q deploy.DeployQuery) string {
-	data, err := os.ReadFile(filepath.Join(q.RepoRoot, "storager", "kurrent.yaml"))
+	data, err := os.ReadFile(filepath.Join(q.RepoRoot, "storager", "hexchora.yaml"))
 	if err != nil {
 		return ""
 	}
@@ -301,7 +301,7 @@ func (r *resetRun) plan(l resetLedger, purge bool, backup string, deleteDisks bo
 			fmt.Printf("plan: remove %s\n", p)
 		}
 		if r.role != "storage" {
-			fmt.Println("plan: remove the user-level credential snapshot (~/.kurrent)")
+			fmt.Println("plan: remove the user-level credential snapshot (~/.hexchora)")
 		}
 	} else {
 		fmt.Printf("plan: keep state root %s (pass --purge to remove)\n", r.q.StateDir)
@@ -387,7 +387,7 @@ func (r *resetRun) compose() {
 			}
 			diskDir := r.diskDir
 			if diskDir == "" {
-				diskDir = "/nonexistent/kurrent-disks"
+				diskDir = "/nonexistent/hexchora-disks"
 			}
 			env := r.q.NodeComposeEnv(agentID, diskDir, r.q.Storager(agentID).CPCA)
 			if err := resetComposeDown(r.q.RepoRoot, f, r.q.StorageProject(), env); err != nil {
@@ -486,7 +486,7 @@ func (r *resetRun) purge(backup string) {
 			fmt.Printf("state: legacy deployment record failed: %v\n", err)
 			r.failed++
 		} else if removed {
-			fmt.Println("state: removed legacy deployment record (~/.kurrent/deployment.yaml)")
+			fmt.Println("state: removed legacy deployment record (~/.hexchora/deployment.yaml)")
 		}
 		if err := resetRemoveUserCredentials(); err != nil {
 			fmt.Printf("state: user credentials failed: %v\n", err)
@@ -541,7 +541,7 @@ func backupStateRoot(stateDir, backup string) error {
 		return fmt.Errorf("backup path is empty")
 	}
 	if info, err := os.Stat(backup); err == nil && info.IsDir() {
-		backup = filepath.Join(backup, fmt.Sprintf("kurrent-state-%s.tar.gz",
+		backup = filepath.Join(backup, fmt.Sprintf("hexchora-state-%s.tar.gz",
 			time.Now().Format("20060102-150405")))
 	}
 	abs, err := filepath.Abs(backup)

@@ -34,8 +34,8 @@ from .common import _write_private
 log = logging.getLogger("control-plane")
 
 BOOT_CA_DIRNAME = "boot"
-BOOT_CA_CN = "kurrent-boot-ca"
-BOOT_SERVER_CN = "kurrent-boot-server"
+BOOT_CA_CN = "hexchora-boot-ca"
+BOOT_SERVER_CN = "hexchora-boot-server"
 BOOT_CA_DAYS = 3650
 BOOT_CERT_DAYS = 365
 # 剩余有效期低于该阈值即重签：长跑的控制面不会在到期后把 4443 变成固件拒绝的死端口。

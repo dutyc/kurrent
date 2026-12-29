@@ -37,7 +37,7 @@ def test_security_workflow_gate_includes_all_continue_on_error_scanners():
 @pytest.mark.parametrize(
     ("context", "patterns"),
     [
-        ("control_plane", ("state/", "kurrent.yaml", "config/agents.yml")),
+        ("control_plane", ("state/", "hexchora.yaml", "config/agents.yml")),
         ("dnsmasq", ("dnsmasq.conf", "dhcp-hosts.conf", "dnsmasq.leases")),
         ("storager/agent", ("__pycache__/", "logs/")),
         ("storager/nvmeof/nvmet-host", ("__pycache__/",)),

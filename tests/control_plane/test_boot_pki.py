@@ -43,7 +43,7 @@ def test_boot_pki_is_idempotent_and_issues_leaf_from_ca(tmp_path):
     assert (first["key_path"]).stat().st_mode & 0o777 == 0o600
     leaf_key_blob = (first["key_path"]).read_bytes()
     assert b"BEGIN PRIVATE KEY" in leaf_key_blob or b"BEGIN RSA PRIVATE KEY" in leaf_key_blob
-    assert not leaf_key_blob.startswith(b"KURRENT-CA-KEY-")
+    assert not leaf_key_blob.startswith(b"HEXCHORA-CA-KEY-")
     assert (boot_pki.boot_ca_dir(pki) / boot_pki.CA_KEY_FILENAME).stat().st_mode & 0o777 == 0o600
 
     second = boot_pki.ensure_boot_pki(pki, certs, "IP:10.0.0.10,DNS:boot.example")

@@ -29,7 +29,7 @@ from ..core.config import settings
 
 log = logging.getLogger("control-plane")
 
-# 告警外投（可选）：KURRENT_CP_ALARM_WEBHOOK 非空时把 event=alarm 的审计事件 POST 过去。
+# 告警外投（可选）：HEXCHORA_CP_ALARM_WEBHOOK 非空时把 event=alarm 的审计事件 POST 过去。
 # 有界队列 + 后台线程：投递失败/对端缓慢不影响请求路径；队列满时丢弃并记日志。
 ALARM_WEBHOOK_QUEUE_MAX = 200
 ALARM_WEBHOOK_TIMEOUT_SECONDS = 5.0
@@ -127,8 +127,8 @@ def _alarm_queue() -> queue.Queue:
 
 
 def _enqueue_alarm(doc: dict) -> bool:
-    """按 KURRENT_CP_ALARM_WEBHOOK 入队外投；未配置返回 False，队列满丢弃并记日志。"""
-    url = os.getenv("KURRENT_CP_ALARM_WEBHOOK", "").strip()
+    """按 HEXCHORA_CP_ALARM_WEBHOOK 入队外投；未配置返回 False，队列满丢弃并记日志。"""
+    url = os.getenv("HEXCHORA_CP_ALARM_WEBHOOK", "").strip()
     if not url:
         return False
     payload = dict(doc)
@@ -175,7 +175,7 @@ def issuer_name(raw: str) -> str:
     """把 nginx 的 issuer DN 归一为 ca-users / ca-nodes / ca-control（不认识的保留原值）。"""
     raw = (raw or "").strip()
     for kind in ("users", "nodes", "control"):
-        if f"CN=kurrent-ca-{kind}" in raw:
+        if f"CN=hexchora-ca-{kind}" in raw:
             return f"ca-{kind}"
     return raw
 

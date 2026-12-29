@@ -102,8 +102,8 @@ def _write(path: Path, data: bytes) -> None:
 
 
 def _material(tmp_path: Path):
-    nodes_key, nodes_ca = _ca("kurrent-ca-nodes")
-    control_key, control_ca = _ca("kurrent-ca-control")
+    nodes_key, nodes_ca = _ca("hexchora-ca-nodes")
+    control_key, control_ca = _ca("hexchora-ca-control")
     server_key, server_cert = _leaf(nodes_key, nodes_ca, "localhost",
                                     ExtendedKeyUsageOID.SERVER_AUTH,
                                     ips=["127.0.0.1"])
@@ -172,7 +172,7 @@ def _client(pki_dir: Path, cp_ca: Path, base_url: str):
 
 def test_forged_crl_from_authenticated_channel_is_rejected(tmp_path):
     pki_dir, nodes_key, nodes_ca, control_key, control_ca = _material(tmp_path)
-    forged_key, _ = _ca("kurrent-ca-nodes")  # issuer 名称相同、签名用另一把私钥
+    forged_key, _ = _ca("hexchora-ca-nodes")  # issuer 名称相同、签名用另一把私钥
     payload = {
         "nodes_crl": _crl(forged_key, nodes_ca, revoked=[1]),
         "control_crl": _crl(control_key, control_ca),

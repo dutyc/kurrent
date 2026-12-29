@@ -7,7 +7,7 @@ import stat
 
 import pytest
 
-BASE_NQN = "nqn.2026-07.com.test"
+BASE_NQN = "nqn.2026-12.com.test"
 NQN = BASE_NQN + ":worker-01.ubuntu"
 HOST_NQN = BASE_NQN + ":host.worker-01"
 SECRET = "DHHC-1:01:" + "A" * 48
@@ -51,8 +51,8 @@ class _FakeConnection:
         self.closed = True
 
 
-def test_host_client_uds_uses_kurrent_nvmet_host_identity(monkeypatch):
-    """UDS mTLS 以 kurrent-nvmet-host 作为服务端身份（SAN/SNI），不再使用 127.0.0.1。"""
+def test_host_client_uds_uses_hexchora_nvmet_host_identity(monkeypatch):
+    """UDS mTLS 以 hexchora-nvmet-host 作为服务端身份（SAN/SNI），不再使用 127.0.0.1。"""
     from app import nvmet
 
     calls = {}
@@ -79,11 +79,11 @@ def test_host_client_uds_uses_kurrent_nvmet_host_identity(monkeypatch):
 
     monkeypatch.setattr(nvmet.socket, "socket", lambda *args, **kwargs: FakeSock())
     conn = nvmet._UnixHTTPSConnection(
-        "/run/kurrent/nvmet/nvmet-host.sock", FakeContext(), 5.0, "nvmet-0123456789ae")
-    assert conn.host == "kurrent-nvmet-host"
+        "/run/hexchora/nvmet/nvmet-host.sock", FakeContext(), 5.0, "nvmet-0123456789ae")
+    assert conn.host == "hexchora-nvmet-host"
     conn.connect()
-    assert calls["server_hostname"] == "kurrent-nvmet-host"
-    assert calls["path"] == "/run/kurrent/nvmet/nvmet-host.sock"
+    assert calls["server_hostname"] == "hexchora-nvmet-host"
+    assert calls["path"] == "/run/hexchora/nvmet/nvmet-host.sock"
 
 
 def test_host_client_request(monkeypatch, pki_dir):
@@ -93,17 +93,17 @@ def test_host_client_request(monkeypatch, pki_dir):
     _FakeConnection.default_status = 200
     _FakeConnection.request_error = None
     monkeypatch.setattr(nvmet, "_UnixHTTPSConnection", _FakeConnection)
-    client = nvmet.NvmetHostClient("/run/kurrent/nvmet/nvmet-host.sock", pki_dir)
+    client = nvmet.NvmetHostClient("/run/hexchora/nvmet/nvmet-host.sock", pki_dir)
     assert client.create_subsystem(NQN) == {"nqn": "x"}
     conn = _FakeConnection.last
     assert conn.request_args["method"] == "POST"
     assert conn.request_args["path"] == "/subsystems"
     assert json.loads(conn.request_args["body"]) == {"nqn": NQN}
     assert conn.expected_cn == "nvmet-0123456789ae"
-    assert "X-Kurrent-Operation-Id" not in conn.request_args["headers"]
+    assert "X-Hexchora-Operation-Id" not in conn.request_args["headers"]
     with nvmet.operation_context("op-42"):
         client.create_subsystem(NQN)
-    assert _FakeConnection.last.request_args["headers"]["X-Kurrent-Operation-Id"] == "op-42"
+    assert _FakeConnection.last.request_args["headers"]["X-Hexchora-Operation-Id"] == "op-42"
     assert conn.closed
 
 
@@ -114,7 +114,7 @@ def test_host_client_path_and_body(monkeypatch, pki_dir):
     _FakeConnection.default_status = 200
     _FakeConnection.request_error = None
     monkeypatch.setattr(nvmet, "_UnixHTTPSConnection", _FakeConnection)
-    client = nvmet.NvmetHostClient("/run/kurrent/nvmet/nvmet-host.sock", pki_dir)
+    client = nvmet.NvmetHostClient("/run/hexchora/nvmet/nvmet-host.sock", pki_dir)
     client.grant_host(NQN, HOST_NQN)
     assert _FakeConnection.last.request_args["path"] == f"/subsystems/{NQN.replace(':', '%3A').replace('/', '%2F')}/hosts"
     assert json.loads(_FakeConnection.last.request_args["body"]) == {"hostnqn": HOST_NQN}
@@ -133,7 +133,7 @@ def test_host_client_create_port_derives_traddr(monkeypatch, pki_dir):
     _FakeConnection.default_status = 200
     _FakeConnection.request_error = None
     monkeypatch.setattr(nvmet, "_UnixHTTPSConnection", _FakeConnection)
-    client = nvmet.NvmetHostClient("/run/kurrent/nvmet/nvmet-host.sock", pki_dir)
+    client = nvmet.NvmetHostClient("/run/hexchora/nvmet/nvmet-host.sock", pki_dir)
     client.create_port("3", "4422", adrfam="ipv6")
     assert json.loads(_FakeConnection.last.request_args["body"]) == {
         "port_id": "3", "trsvcid": "4422", "traddr": "::", "adrfam": "ipv6"}

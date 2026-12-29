@@ -39,7 +39,7 @@ RENEW_THRESHOLD = 0.2  # 剩余生命周期低于该比例触发轮换（控制�
 POLICY_FILENAME = "policy.json"  # 控制面下发的组件策略（renew_threshold）
 PUBLIC_NODES_CRL_PATH = "/crl/nodes.crl"
 CRL_FETCH_TIMEOUT = 3.0
-SELF_CHECK_ENV = "KURRENT_PKI_SELF_CHECK"
+SELF_CHECK_ENV = "HEXCHORA_PKI_SELF_CHECK"
 
 # 后端 ISO 光驱能力（与各 backend capabilities() 的 cd 字段一致）：stgt 支持，lio/nvmet 不支持。
 # agent 引导时随 enroll 上报，控制面自动登记据此推导 role.cd 与标签。
@@ -290,8 +290,8 @@ class PkiClient:
         except RuntimeError as exc:
             raise RuntimeError(
                 "component certificate revoked; issue a new bootstrap token "
-                f"(kurrent token create --agent-id {self.agent_id}) and run "
-                "kurrent join with that token: " + str(exc)) from None
+                f"(hexchora token create --agent-id {self.agent_id}) and run "
+                "hexchora join with that token: " + str(exc)) from None
 
     def _cert_unusable(self) -> bool:
         return _cert_remaining_ratio(self.pki_dir / "client.crt") is None
@@ -480,7 +480,7 @@ def build_client() -> PkiClient:
 
 
 def ensure_pki() -> None:
-    """模块级入口：从节点配置（kurrent.yaml）+ 引导凭据文件装配并执行引导/轮换。
+    """模块级入口：从节点配置（hexchora.yaml）+ 引导凭据文件装配并执行引导/轮换。
 
     绑定 agent_id 的 bootstrap token 在独立凭据文件（compose 挂载，join 写入）；nvmet-host 派生
     凭据随 enroll/renew 响应下发落盘（backend=nvmet 时）；派生凭据缺失（历史部署迁移

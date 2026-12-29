@@ -1,30 +1,30 @@
 // CLI 帮助文本与 help 主题索引。
 // 每个叶子命令都有自己的 usage（由 mustParse 在 --help/用法错误时输出）；
-// 命令组输出简短索引；kurrent help <group> [verb] 打印同一份文本。
+// 命令组输出简短索引；hexchora help <group> [verb] 打印同一份文本。
 // 帮助文本统一用英文；运行时错误与业务输出仍按项目语言约定。
 package command
 
 import (
 	"fmt"
-	"kurrent/cli/internal/cli"
+	"hexchora/cli/internal/cli"
 	"strings"
 )
 
-const usageText = `kurrent - Kurrent control-plane CLI
+const usageText = `hexchora - Hexchora control-plane CLI
 
 Usage:
-  kurrent [--credentials PATH] [--server URL] [--token T] <group> <verb> [args]
-  kurrent help [group [verb]]
+  hexchora [--credentials PATH] [--server URL] [--token T] <group> <verb> [args]
+  hexchora help [group [verb]]
 
 Global options (must precede the command group; defaults come from
-KURRENT_CREDENTIALS / KURRENT_CP_URL / KURRENT_CP_TOKEN):
+HEXCHORA_CREDENTIALS / HEXCHORA_CP_URL / HEXCHORA_CP_TOKEN):
   --credentials  Management credential file (admin client certificate over 443 mTLS;
                  auto-discovered from the deployment record, then
                  control_plane/state/admin.conf, then next to the executable, then
-                 ~/.kurrent/admin.conf)
+                 ~/.hexchora/admin.conf)
   --server       Control-plane API root (overrides the server in the credential file;
                  required with --token when no management credential is found)
-  --token        Management token (from kurrent token create --usage admin)
+  --token        Management token (from hexchora token create --usage admin)
 
 Commands:
   agents list [--no-live] [-o table|json]     List agents (with a live reachability probe)
@@ -70,12 +70,12 @@ Commands:
                                               re-sign the CRL, reload nginx and drop sessions; the
                                               next TLS handshake is rejected
   credentials install | show | remove         User-level management credential snapshot: install
-                                              copies admin.conf and its certificates to ~/.kurrent
+                                              copies admin.conf and its certificates to ~/.hexchora
                                               (re-run after rotation); show reports the active
                                               credential and snapshot status; remove deletes the
                                               snapshot (repository credentials are untouched)
   config print init-defaults|node-defaults    Print a declaration template (redirect to
-                                              control_plane/kurrent.yaml or storager/kurrent.yaml)
+                                              control_plane/hexchora.yaml or storager/hexchora.yaml)
   config validate [--node] [--config PATH] [--dir REPO]
   config show     [--node] [--config PATH] [--dir REPO]
                                               Validate against the runtime schema inside the
@@ -130,39 +130,39 @@ When a value starts with a dash, use --key=value or end flag parsing with --.
 `
 
 const helpUsage = `Usage:
-  kurrent help                    Show the command overview
-  kurrent help <group>            Show group help
-  kurrent help <group> <verb>     Show help for one command
+  hexchora help                    Show the command overview
+  hexchora help <group>            Show group help
+  hexchora help <group> <verb>     Show help for one command
 
-Example: kurrent help token create
+Example: hexchora help token create
 `
 
 const agentsGroupUsage = `Usage:
-  kurrent agents list [--no-live] [-o table|json]
-  kurrent agents get <id>
-  kurrent agents add <id> --base-url URL [--role disk,cd] [--storager-ip IP] [--tags a,b] [--remark TEXT] [--disabled]
-  kurrent agents edit <id> --base-url URL [--role disk,cd] [--storager-ip IP] [--tags a,b] [--remark TEXT] [--disabled]
-  kurrent agents remove <id>
-  kurrent agents probe --base-url URL [--agent-id ID]
-  kurrent agents nvmeof <verb> ...            Manage NVMe-oF resources on a storage node
+  hexchora agents list [--no-live] [-o table|json]
+  hexchora agents get <id>
+  hexchora agents add <id> --base-url URL [--role disk,cd] [--storager-ip IP] [--tags a,b] [--remark TEXT] [--disabled]
+  hexchora agents edit <id> --base-url URL [--role disk,cd] [--storager-ip IP] [--tags a,b] [--remark TEXT] [--disabled]
+  hexchora agents remove <id>
+  hexchora agents probe --base-url URL [--agent-id ID]
+  hexchora agents nvmeof <verb> ...            Manage NVMe-oF resources on a storage node
 
   <id> is the machine identity: 12 lowercase hex characters; use --remark for a
   descriptive name. edit fully replaces the record: omitted --remark / --tags
   clear those fields.
 `
 
-const agentsListUsage = `Usage: kurrent agents list [--no-live] [-o table|json]
+const agentsListUsage = `Usage: hexchora agents list [--no-live] [-o table|json]
 
   --no-live        Skip the live reachability probe
   -o, --output     Output format: table (default) | json
 `
 
-const agentsGetUsage = `Usage: kurrent agents get <id>
+const agentsGetUsage = `Usage: hexchora agents get <id>
 
   <id> is the machine identity: 12 lowercase hex characters.
 `
 
-const agentsAddUsage = `Usage: kurrent agents add <id> --base-url URL [--role disk,cd] [--storager-ip IP] [--tags a,b] [--remark TEXT] [--disabled]
+const agentsAddUsage = `Usage: hexchora agents add <id> --base-url URL [--role disk,cd] [--storager-ip IP] [--tags a,b] [--remark TEXT] [--disabled]
 
   <id> is the machine identity: 12 lowercase hex characters; use --remark for a
   descriptive name.
@@ -174,19 +174,19 @@ const agentsAddUsage = `Usage: kurrent agents add <id> --base-url URL [--role di
   --disabled       Disable the agent (drain semantics; enabled by default)
 `
 
-const agentsEditUsage = `Usage: kurrent agents edit <id> --base-url URL [--role disk,cd] [--storager-ip IP] [--tags a,b] [--remark TEXT] [--disabled]
+const agentsEditUsage = `Usage: hexchora agents edit <id> --base-url URL [--role disk,cd] [--storager-ip IP] [--tags a,b] [--remark TEXT] [--disabled]
 
   Full replacement: omitted --remark / --tags clear those fields.
   <id> is the machine identity: 12 lowercase hex characters.
 `
 
-const agentsRemoveUsage = `Usage: kurrent agents remove <id>
+const agentsRemoveUsage = `Usage: hexchora agents remove <id>
 
   Deletes the registration and master tags; certificates and disk files on the
   node are untouched.
 `
 
-const agentsProbeUsage = `Usage: kurrent agents probe --base-url URL [--agent-id ID]
+const agentsProbeUsage = `Usage: hexchora agents probe --base-url URL [--agent-id ID]
 
   --base-url   Agent address to probe (http(s)://, required)
   --agent-id   Optional: registered node identity (12 lowercase hex characters)
@@ -194,15 +194,15 @@ const agentsProbeUsage = `Usage: kurrent agents probe --base-url URL [--agent-id
 `
 
 const tokenGroupUsage = `Usage:
-  kurrent token create [--usage bootstrap|admin] [flags]
-  kurrent token list [-o table|json]
-  kurrent token revoke <token_id>
+  hexchora token create [--usage bootstrap|admin] [flags]
+  hexchora token list [-o table|json]
+  hexchora token revoke <token_id>
 
   bootstrap accepts only --agent-id / --cp-url / --uses;
   admin accepts only --scope / --ttl. The two sets cannot be mixed.
 `
 
-const tokenCreateUsage = `Usage: kurrent token create [--usage bootstrap|admin] [flags]
+const tokenCreateUsage = `Usage: hexchora token create [--usage bootstrap|admin] [flags]
 
   bootstrap (default):
     --agent-id ID      Existing node identity to bind (12 lowercase hex).
@@ -222,56 +222,56 @@ const tokenCreateUsage = `Usage: kurrent token create [--usage bootstrap|admin] 
                        tokenMaxTtlHours setting, default 720h)
 `
 
-const tokenListUsage = `Usage: kurrent token list [-o table|json]
+const tokenListUsage = `Usage: hexchora token list [-o table|json]
 
   Lists the ledger only; plaintext is never returned.
 `
 
-const tokenRevokeUsage = `Usage: kurrent token revoke <token_id>
+const tokenRevokeUsage = `Usage: hexchora token revoke <token_id>
 
-  token_id is the 6-character prefix shown at issuance (see kurrent token list).
+  token_id is the 6-character prefix shown at issuance (see hexchora token list).
 `
 
 const sessionsGroupUsage = `Usage:
-  kurrent sessions list [-o table|json]
-  kurrent sessions revoke <session_id>
-  kurrent sessions revoke-all
+  hexchora sessions list [-o table|json]
+  hexchora sessions revoke <session_id>
+  hexchora sessions revoke-all
 `
 
-const sessionsListUsage = `Usage: kurrent sessions list [-o table|json]
+const sessionsListUsage = `Usage: hexchora sessions list [-o table|json]
 
   Lists unexpired sessions; session_id = sha256(jti).
 `
 
-const sessionsRevokeUsage = `Usage: kurrent sessions revoke <session_id>
+const sessionsRevokeUsage = `Usage: hexchora sessions revoke <session_id>
 
   Deletes the registration; the next request fails with 401.
 `
 
-const sessionsRevokeAllUsage = `Usage: kurrent sessions revoke-all
+const sessionsRevokeAllUsage = `Usage: hexchora sessions revoke-all
 
   Clears every registration and bumps the epoch; replayed old cookies fail too.
 `
 
 const certGroupUsage = `Usage:
-  kurrent cert keygen <cn> [--out DIR] [--force]
-  kurrent cert issue <cn> --csr FILE [--days N] [--out DIR] [--force]
-  kurrent cert list [-o table|json]
-  kurrent cert revoke <cn> [--serial HEX] [--reason REASON]
-  kurrent cert components [-o table|json]
-  kurrent cert revoke-component <agent_id> [--serial HEX] [--reason REASON]
+  hexchora cert keygen <cn> [--out DIR] [--force]
+  hexchora cert issue <cn> --csr FILE [--days N] [--out DIR] [--force]
+  hexchora cert list [-o table|json]
+  hexchora cert revoke <cn> [--serial HEX] [--reason REASON]
+  hexchora cert components [-o table|json]
+  hexchora cert revoke-component <agent_id> [--serial HEX] [--reason REASON]
 
   keygen creates the private key and CSR locally (the key is never uploaded);
   issue submits the CSR to the users CA.
 `
 
-const certKeygenUsage = `Usage: kurrent cert keygen <cn> [--out DIR] [--force]
+const certKeygenUsage = `Usage: hexchora cert keygen <cn> [--out DIR] [--force]
 
   --out     Output directory (default .); writes <DIR>/<cn>.key (0600) and <cn>.csr
   --force   Overwrite an existing key/CSR (the old private key cannot be recovered)
 `
 
-const certIssueUsage = `Usage: kurrent cert issue <cn> --csr FILE [--days N] [--out DIR] [--force]
+const certIssueUsage = `Usage: hexchora cert issue <cn> --csr FILE [--days N] [--out DIR] [--force]
 
   --csr     Local CSR file (required; run cert keygen first)
   --days    Certificate lifetime in days (>0; defaults to the control-plane policy)
@@ -279,25 +279,25 @@ const certIssueUsage = `Usage: kurrent cert issue <cn> --csr FILE [--days N] [--
   --force   Overwrite an existing certificate file
 `
 
-const certListUsage = `Usage: kurrent cert list [-o table|json]
+const certListUsage = `Usage: hexchora cert list [-o table|json]
 
   Lists certificates issued by the users CA (revoked and expired included).
 `
 
-const certRevokeUsage = `Usage: kurrent cert revoke <cn> [--serial HEX] [--reason REASON]
+const certRevokeUsage = `Usage: hexchora cert revoke <cn> [--serial HEX] [--reason REASON]
 
   --serial   Revoke only the given serial (hex, optional 0x prefix); when omitted,
              revoke every unrevoked certificate for the CN
   --reason   unspecified (default) | key_compromise | superseded | cessation_of_operation
 `
 
-const certComponentsUsage = `Usage: kurrent cert components [-o table|json]
+const certComponentsUsage = `Usage: hexchora cert components [-o table|json]
 
   Lists nodes-domain certificates for agents and nvmet-host (revoked and expired
   included).
 `
 
-const certRevokeComponentUsage = `Usage: kurrent cert revoke-component <agent_id> [--serial HEX] [--reason REASON]
+const certRevokeComponentUsage = `Usage: hexchora cert revoke-component <agent_id> [--serial HEX] [--reason REASON]
 
   <agent_id> is 12 lowercase hex characters; --serial targets a single certificate
   (hex, optional 0x prefix).
@@ -305,43 +305,43 @@ const certRevokeComponentUsage = `Usage: kurrent cert revoke-component <agent_id
 `
 
 const credentialsGroupUsage = `Usage:
-  kurrent credentials install    Install management credentials into ~/.kurrent (self-contained snapshot)
-  kurrent credentials show       Show the active credential and the user-level snapshot
-  kurrent credentials remove     Delete the user-level snapshot (repository credentials are untouched)
+  hexchora credentials install    Install management credentials into ~/.hexchora (self-contained snapshot)
+  hexchora credentials show       Show the active credential and the user-level snapshot
+  hexchora credentials remove     Delete the user-level snapshot (repository credentials are untouched)
 `
 
-const credentialsInstallUsage = `Usage: kurrent credentials install
+const credentialsInstallUsage = `Usage: hexchora credentials install
 
   Copies the discovered management credential (admin.conf and its certificates)
-  into ~/.kurrent; re-run after credential rotation.
+  into ~/.hexchora; re-run after credential rotation.
 `
 
-const credentialsShowUsage = `Usage: kurrent credentials show
+const credentialsShowUsage = `Usage: hexchora credentials show
 
   Prints the active credential path, server and certificate file availability.
 `
 
-const credentialsRemoveUsage = `Usage: kurrent credentials remove
+const credentialsRemoveUsage = `Usage: hexchora credentials remove
 
   Deletes only the user-level snapshot; repository credentials and issued tokens
   are unaffected.
 `
 
 const configGroupUsage = `Usage:
-  kurrent config print init-defaults|node-defaults
-  kurrent config validate [--node] [--config PATH] [--dir REPO]
-  kurrent config show     [--node] [--config PATH] [--dir REPO]
-  kurrent config status
+  hexchora config print init-defaults|node-defaults
+  hexchora config validate [--node] [--config PATH] [--dir REPO]
+  hexchora config show     [--node] [--config PATH] [--dir REPO]
+  hexchora config status
 `
 
-const configPrintUsage = `Usage: kurrent config print init-defaults|node-defaults
+const configPrintUsage = `Usage: hexchora config print init-defaults|node-defaults
 
-  Prints a declaration template (redirect to control_plane/kurrent.yaml or
-  storager/kurrent.yaml, then edit it).
+  Prints a declaration template (redirect to control_plane/hexchora.yaml or
+  storager/hexchora.yaml, then edit it).
 `
 
-const configInspectUsage = `Usage: kurrent config validate [--node] [--config PATH] [--dir REPO]
-       kurrent config show     [--node] [--config PATH] [--dir REPO]
+const configInspectUsage = `Usage: hexchora config validate [--node] [--config PATH] [--dir REPO]
+       hexchora config show     [--node] [--config PATH] [--dir REPO]
 
   --node          Validate as a node declaration (auto-detected when
                   kind=NodeConfiguration)
@@ -349,44 +349,44 @@ const configInspectUsage = `Usage: kurrent config validate [--node] [--config PA
   --dir REPO      Repository root (default: discovered upward from the cwd)
 `
 
-const configStatusUsage = `Usage: kurrent config status
+const configStatusUsage = `Usage: hexchora config status
 
   Reads the runtime state: loaded declaration, configHash, dnsmasq.conf and
   server-certificate drift.
 `
 
-const initUsage = `Usage: kurrent init [--config PATH] [--dir PATH] [--state-dir PATH] [--system]
+const initUsage = `Usage: hexchora init [--config PATH] [--dir PATH] [--state-dir PATH] [--system]
                     [--allow-home-state] [--adopt-state]
 
-  --config       Control-plane declaration file (default <dir>/kurrent.yaml)
+  --config       Control-plane declaration file (default <dir>/hexchora.yaml)
   --dir          Checkout root or control_plane directory (default: deployment
                  record, then discovered from the cwd)
-  --state-dir    State root outside the repository (default: KURRENT_STATE_DIR,
-                 then /var/lib/kurrent for root; non-root must pass this flag)
-  --system       System deployment: use /var/lib/kurrent and install the
-                 declaration at /etc/kurrent/kurrent.yaml (requires root)
+  --state-dir    State root outside the repository (default: HEXCHORA_STATE_DIR,
+                 then /var/lib/hexchora for root; non-root must pass this flag)
+  --system       System deployment: use /var/lib/hexchora and install the
+                 declaration at /etc/hexchora/hexchora.yaml (requires root)
   --allow-home-state
                  Allow a state root inside the user home directory (lab only)
   --adopt-state  Migrate the legacy in-repository runtime state into the state root
 
   First run is a transaction: it prepares the state root, starts the stack, waits
-  for the one-shot management credential exchange, installs ~/.kurrent/admin.conf
+  for the one-shot management credential exchange, installs ~/.hexchora/admin.conf
   and verifies it with mTLS GET /whoami before reporting success.
 `
 
-const joinUsage = `Usage: kurrent join <cp-url> [--agent-id ID] [--config PATH] [--token T] [--dir PATH]
+const joinUsage = `Usage: hexchora join <cp-url> [--agent-id ID] [--config PATH] [--token T] [--dir PATH]
                    [--state-dir PATH] [--cp-ca PATH] [--storager-ip IP] [--adopt-state]
 
   <cp-url>       Control-plane HTTPS entry (already carried by the command printed
                  by token create; a mistakenly pasted /api/cp suffix is removed)
   --agent-id     Node identity (12 lowercase hex characters; required on the first
                  run, must match <state>/storager/state/agent.id on reruns)
-  --config       Node declaration file (default <dir>/kurrent.yaml)
+  --config       Node declaration file (default <dir>/hexchora.yaml)
   --token        Bootstrap token (when omitted, the node bootstrap token file must exist)
   --dir          Checkout root or storager directory (required when running outside
                  the repository)
-  --state-dir    Node state root outside the repository (default: KURRENT_STATE_DIR,
-                 then /var/lib/kurrent for root; non-root must pass this flag)
+  --state-dir    Node state root outside the repository (default: HEXCHORA_STATE_DIR,
+                 then /var/lib/hexchora for root; non-root must pass this flag)
   --cp-ca        Control-plane trust anchor (default: this host's control-plane
                  state/certs/server.crt, then the existing node copy)
   --storager-ip  Data-plane IP address written to spec.agent.storagerIp (required
@@ -395,18 +395,18 @@ const joinUsage = `Usage: kurrent join <cp-url> [--agent-id ID] [--config PATH] 
 `
 
 const deploymentGroupUsage = `Usage:
-  kurrent deployment show [-o yaml|env] [--state-dir PATH]
+  hexchora deployment show [-o yaml|env] [--state-dir PATH]
                                               Show the deployment record and effective paths
 `
 
-const deploymentShowUsage = `Usage: kurrent deployment show [-o yaml|env] [--state-dir PATH]
+const deploymentShowUsage = `Usage: hexchora deployment show [-o yaml|env] [--state-dir PATH]
 
-  --state-dir  State root holding deployment.yaml (default: KURRENT_STATE_DIR, then /var/lib/kurrent)
+  --state-dir  State root holding deployment.yaml (default: HEXCHORA_STATE_DIR, then /var/lib/hexchora)
   -o yaml   Deployment record (default)
   -o env    Shell exports for manual docker compose (state roots, CP CA, disk directory)
 `
 
-const resetUsage = `Usage: kurrent reset [--role control|storage|all] [--dry-run]
+const resetUsage = `Usage: hexchora reset [--role control|storage|all] [--dry-run]
        [--purge [--backup PATH]] [--force]
        [--dir REPO] [--state-dir PATH]
 
@@ -420,49 +420,49 @@ const resetUsage = `Usage: kurrent reset [--role control|storage|all] [--dry-run
   --dry-run       Print the plan; no control-plane writes or local changes
   --purge         Delete the Worker system disks of removed workers (master
                   images are never deleted) and remove control-plane/storage
-                  state roots plus the user-level credential snapshot (~/.kurrent)
+                  state roots plus the user-level credential snapshot (~/.hexchora)
   --backup PATH   Archive the state root to PATH before purging; a directory
                   receives a timestamped tarball. Requires --purge
   --force         Proceed when the control-plane ledger is not empty, or when
                   the control plane is unreachable but local state exists
   --dir           Checkout root or control_plane directory (default: deployment record)
-  --state-dir     State root holding deployment.yaml (default: KURRENT_STATE_DIR, then /var/lib/kurrent)
+  --state-dir     State root holding deployment.yaml (default: HEXCHORA_STATE_DIR, then /var/lib/hexchora)
 `
 
 const workersGroupUsage = `Usage:
-  kurrent workers list [-o table|json]
-  kurrent workers get <id>
-  kurrent workers credential show <id> [-o table|json]
-  kurrent workers credential set <id> (--secret-file PATH | --secret-stdin | --generate)
-  kurrent workers credential revoke <id>
+  hexchora workers list [-o table|json]
+  hexchora workers get <id>
+  hexchora workers credential show <id> [-o table|json]
+  hexchora workers credential set <id> (--secret-file PATH | --secret-stdin | --generate)
+  hexchora workers credential revoke <id>
 `
 
-const workersListUsage = `Usage: kurrent workers list [-o table|json]
+const workersListUsage = `Usage: hexchora workers list [-o table|json]
 
   Lists the worker ledger.
 `
 
-const workersGetUsage = `Usage: kurrent workers get <id>
+const workersGetUsage = `Usage: hexchora workers get <id>
 
   Prints worker details (JSON).
 `
 
 const workersCredentialGroupUsage = `Usage:
-  kurrent workers credential show <id> [-o table|json]
-  kurrent workers credential set <id> (--secret-file PATH | --secret-stdin | --generate)
-  kurrent workers credential revoke <id>
+  hexchora workers credential show <id> [-o table|json]
+  hexchora workers credential set <id> (--secret-file PATH | --secret-stdin | --generate)
+  hexchora workers credential revoke <id>
 
   set never accepts a plaintext key on the command line (it would leak into the
   process list and shell history); use --secret-file (0600 recommended) or
   --secret-stdin instead.
 `
 
-const workersCredentialShowUsage = `Usage: kurrent workers credential show <id> [-o table|json]
+const workersCredentialShowUsage = `Usage: hexchora workers credential show <id> [-o table|json]
 
   Shows whether the authentication key exists and its per-agent push status.
 `
 
-const workersCredentialSetUsage = `Usage: kurrent workers credential set <id> (--secret-file PATH | --secret-stdin | --generate)
+const workersCredentialSetUsage = `Usage: hexchora workers credential set <id> (--secret-file PATH | --secret-stdin | --generate)
 
   --secret-file PATH   Read the DHHC-1 key from a file (group/other read
                        permission is rejected)
@@ -473,32 +473,32 @@ const workersCredentialSetUsage = `Usage: kurrent workers credential set <id> (-
   Exactly one source is required.
 `
 
-const workersCredentialRevokeUsage = `Usage: kurrent workers credential revoke <id>
+const workersCredentialRevokeUsage = `Usage: hexchora workers credential revoke <id>
 
   Revokes the authentication key (the next boot is refused; failed pushes are
   retried by reconciliation).
 `
 
 const opsGroupUsage = `Usage:
-  kurrent ops list [--limit N] [-o table|json]
+  hexchora ops list [--limit N] [-o table|json]
 `
 
-const opsListUsage = `Usage: kurrent ops list [--limit N] [-o table|json]
+const opsListUsage = `Usage: hexchora ops list [--limit N] [-o table|json]
 
   --limit   Number of entries (>0, default 50)
   -o        Output format: table (default) | json
 `
 
-const versionUsage = `Usage: kurrent version
+const versionUsage = `Usage: hexchora version
 
   Prints the version.
 `
 
 const devicesGroupUsage = `Usage:
-  kurrent devices set-mac <old> <new>
+  hexchora devices set-mac <old> <new>
 `
 
-const devicesSetMacUsage = `Usage: kurrent devices set-mac <old> <new>
+const devicesSetMacUsage = `Usage: hexchora devices set-mac <old> <new>
 
   Moves the device record to a new MAC after a NIC replacement. The TPM identity,
   binding and attestation baseline move with the record; a bound device's DHCP
@@ -611,7 +611,7 @@ func isHelpArg(a string) bool {
 }
 
 // groupHelp 处理命令组的空参数/help：无参数或 help 后无主题时打印组帮助；
-// “<group> help <verb>”转到 kurrent help <group> <verb>。返回 true 表示已处理。
+// “<group> help <verb>”转到 hexchora help <group> <verb>。返回 true 表示已处理。
 func groupHelp(group string, args []string, usage string) bool {
 	if len(args) == 0 {
 		fmt.Print(usage)

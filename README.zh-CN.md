@@ -1,15 +1,15 @@
-# Kurrent (周流)
+# Hexchora（周流）
 
-![Cloud Native](https://img.shields.io/badge/Cloud%20Native-True%20Cloud%20Native-18181b) [![NVMe-oF](https://img.shields.io/badge/Data%20Plane-NVMe--oF%20First-00D4FF)](https://hexchora.github.io/docs/setup/deployment.html) [![Stars](https://img.shields.io/github/stars/dutyc/kurrent)](https://github.com/dutyc/kurrent/stargazers) [![License](https://img.shields.io/github/license/dutyc/kurrent)](LICENSE) [![Docs](https://img.shields.io/badge/Docs-GitHub%20Pages-2563eb)](https://hexchora.github.io/docs/)
+![Cloud Native](https://img.shields.io/badge/Cloud%20Native-True%20Cloud%20Native-18181b) [![NVMe-oF](https://img.shields.io/badge/Data%20Plane-NVMe--oF%20First-00D4FF)](https://hexchora.github.io/docs/setup/deployment.html) [![Stars](https://img.shields.io/github/stars/hexchora/hexchora)](https://github.com/hexchora/hexchora/stargazers) [![License](https://img.shields.io/github/license/hexchora/hexchora)](LICENSE) [![Docs](https://img.shields.io/badge/Docs-GitHub%20Pages-2563eb)](https://hexchora.github.io/docs/)
 
 [中文版](./README.zh-CN.md) | [English](./README.md)
 
 **Make bare metal flow.**
 *周流六虚，上下无常。*
 
-K8s 让应用成为云，Kurrent 让算力成为云。
+K8s 让应用成为云，Hexchora 让算力成为云。
 
-Kurrent 是一套云原生无状态裸金属交付范式。它将“无状态”贯彻到物理算力层：计算节点（Device）不持有持久状态，身份（Worker）、系统与数据均由网络和控制面授予。调度单元不是应用，而是系统本身——系统归属于身份而非机器。设备接入网络即可启动，算力如电流般在裸金属节点间周流。详见[宣言](./about/zh/Manifesto.md)。
+Hexchora 是一套云原生无状态裸金属交付范式。它将“无状态”贯彻到物理算力层：计算节点（Device）不持有持久状态，身份（Worker）、系统与数据均由网络和控制面授予。调度单元不是应用，而是系统本身——系统归属于身份而非机器。设备接入网络即可启动，算力如电流般在裸金属节点间周流。详见[宣言](./about/zh/Manifesto.md)。
 
 ## NVMe-oF：主数据面
 
@@ -21,7 +21,7 @@ Kurrent 是一套云原生无状态裸金属交付范式。它将“无状态”
 
 ## 快速开始
 
-数分钟内拉起控制面并接入存储节点，见文档站的[部署](https://hexchora.github.io/docs/setup/deployment.html)章节。`kurrent` CLI 随 [Releases](https://github.com/dutyc/kurrent/releases) 提供 Linux amd64/arm64 与 Windows amd64 预编译二进制。
+数分钟内拉起控制面并接入存储节点，见文档站的[部署](https://hexchora.github.io/docs/setup/deployment.html)章节。`hexchora` CLI 从源码构建，构建与安装步骤见 [CLI 参考](https://hexchora.github.io/docs/reference/cli.html)。
 
 ## 文档
 
@@ -33,7 +33,7 @@ Kurrent 是一套云原生无状态裸金属交付范式。它将“无状态”
 
 ## 固件仓库
 
-引导固件由配套仓库 **[Kurrent Firmware](https://github.com/dutyc/kurrent-firmware)** 构建：Kurrent 让算力无状态，固件仓库让引导固件无状态。构建与部署步骤见[构建签名固件](https://hexchora.github.io/docs/tasks/build-firmware.html)与[交付签名固件](https://hexchora.github.io/docs/tasks/deploy-firmware.html)。
+引导固件由配套仓库 **[Hexchora Firmware](https://github.com/hexchora/hexchora-firmware)** 构建：Hexchora 让算力无状态，固件仓库让引导固件无状态。构建与部署步骤见[构建签名固件](https://hexchora.github.io/docs/tasks/build-firmware.html)与[交付签名固件](https://hexchora.github.io/docs/tasks/deploy-firmware.html)。
 
 ## 路线图
 
@@ -49,10 +49,10 @@ Kurrent 是一套云原生无状态裸金属交付范式。它将“无状态”
 
 ## Star History
 
-<a href="https://www.star-history.com/?repos=dutyc%2Fkurrent&type=date&legend=top-left">
+<a href="https://www.star-history.com/?repos=hexchora%2Fhexchora&type=date&legend=top-left">
  <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=dutyc/kurrent&type=date&theme=dark&legend=top-left&sealed_token=zkQGmbPm0yH3EjnLTKc1DTe9hOaLnAeUdZlSlo92lycj2vyTy9VkyIW-uvH3P09ByCS5CiBI8QnhVbVNFyM211tGwSJ1yp7qE6ZsukdPCxJWkopIpVQepMXjrDwOAVENpL87Tr8qmmIYxQy6DawB8PaqrlfuVmGZPdnh9fPfJ8GtvnCIwkENEeVPSVp7" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=dutyc/kurrent&type=date&legend=top-left&sealed_token=zkQGmbPm0yH3EjnLTKc1DTe9hOaLnAeUdZlSlo92lycj2vyTy9VkyIW-uvH3P09ByCS5CiBI8QnhVbVNFyM211tGwSJ1yp7qE6ZsukdPCxJWkopIpVQepMXjrDwOAVENpL87Tr8qmmIYxQy6DawB8PaqrlfuVmGZPdnh9fPfJ8GtvnCIwkENEeVPSVp7" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=dutyc/kurrent&type=date&legend=top-left&sealed_token=zkQGmbPm0yH3EjnLTKc1DTe9hOaLnAeUdZlSlo92lycj2vyTy9VkyIW-uvH3P09ByCS5CiBI8QnhVbVNFyM211tGwSJ1yp7qE6ZsukdPCxJWkopIpVQepMXjrDwOAVENpL87Tr8qmmIYxQy6DawB8PaqrlfuVmGZPdnh9fPfJ8GtvnCIwkENEeVPSVp7" />
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=hexchora/hexchora&type=date&theme=dark&legend=top-left&sealed_token=zkQGmbPm0yH3EjnLTKc1DTe9hOaLnAeUdZlSlo92lycj2vyTy9VkyIW-uvH3P09ByCS5CiBI8QnhVbVNFyM211tGwSJ1yp7qE6ZsukdPCxJWkopIpVQepMXjrDwOAVENpL87Tr8qmmIYxQy6DawB8PaqrlfuVmGZPdnh9fPfJ8GtvnCIwkENEeVPSVp7" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=hexchora/hexchora&type=date&legend=top-left&sealed_token=zkQGmbPm0yH3EjnLTKc1DTe9hOaLnAeUdZlSlo92lycj2vyTy9VkyIW-uvH3P09ByCS5CiBI8QnhVbVNFyM211tGwSJ1yp7qE6ZsukdPCxJWkopIpVQepMXjrDwOAVENpL87Tr8qmmIYxQy6DawB8PaqrlfuVmGZPdnh9fPfJ8GtvnCIwkENEeVPSVp7" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=hexchora/hexchora&type=date&legend=top-left&sealed_token=zkQGmbPm0yH3EjnLTKc1DTe9hOaLnAeUdZlSlo92lycj2vyTy9VkyIW-uvH3P09ByCS5CiBI8QnhVbVNFyM211tGwSJ1yp7qE6ZsukdPCxJWkopIpVQepMXjrDwOAVENpL87Tr8qmmIYxQy6DawB8PaqrlfuVmGZPdnh9fPfJ8GtvnCIwkENEeVPSVp7" />
  </picture>
 </a>

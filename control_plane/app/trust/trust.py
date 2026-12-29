@@ -29,7 +29,7 @@ from ..core.utils import normalize_boot_mac, now_iso
 # 旧 nonce 全部失效）。
 _nonce_consumed: dict[tuple[str, str], float] = {}
 _nonce_lock = threading.Lock()
-_NONCE_DOMAIN = b"kurrent-challenge-nonce-v1\x00"
+_NONCE_DOMAIN = b"hexchora-challenge-nonce-v1\x00"
 _NONCE_CLOCK_SKEW_SECONDS = 5
 # 进程级随机签名密钥：控制面重启后旧 nonce 全部失效，避免丢失消费登记时重放
 _NONCE_PROCESS_KEY = secrets.token_bytes(32)
@@ -260,7 +260,7 @@ def parse_fingerprint(value: str | None) -> tuple[str | None, bool]:
 def compute_tpm_fingerprint(ek_public_fingerprint: str, ak_public: str, ak_name: str) -> str:
     """控制面规范设备指纹：把 EK 公钥指纹与已登记的 AK 身份绑定为一个稳定摘要。"""
     material = (
-        b"kurrent-tpm-v1\x00"
+        b"hexchora-tpm-v1\x00"
         + ek_public_fingerprint.encode("ascii")
         + b"\x00"
         + ak_public.encode("ascii")

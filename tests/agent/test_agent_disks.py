@@ -93,7 +93,7 @@ def test_executor_host_nqn_traversal_rejected(agent_client):
         "revision": 1, "operation_id": "op",
         "ports": [], "volumes": [], "subsystems": [], "namespaces": [],
         "grants": [], "port_links": [],
-        "hosts": [{"hostnqn": "nqn.2026-07.com.test:../../probe",
+        "hosts": [{"hostnqn": "nqn.2026-12.com.test:../../probe",
                    "secret": "s", "tls_psk": "ab" * 32, "generation": 1, "deleted": False}],
     })
     assert res.status_code == 400

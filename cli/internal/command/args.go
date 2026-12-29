@@ -13,7 +13,7 @@ package command
 import (
 	"errors"
 	"fmt"
-	"kurrent/cli/internal/cli"
+	"hexchora/cli/internal/cli"
 	"strings"
 )
 

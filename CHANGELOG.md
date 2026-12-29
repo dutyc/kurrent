@@ -1,6 +1,6 @@
 # 更新记录 (CHANGELOG)
 
-本文件记录 Kurrent（周流）项目的功能变更、接口调整与缺陷修复。
+本文件记录 Hexchora（周流）项目的功能变更、接口调整与缺陷修复。
 
 ## 记录规范
 
@@ -12,6 +12,13 @@
 - 涉及多个模块的改动，按模块分条列出；接口变更同时需同步 `hexchora/docs` 仓库 `reference/api/` 与 `en/reference/api/` 下的中英文页面
 
 ---
+
+## 2026-12-28
+
+### 变更
+
+- **项目更名为 Hexchora（周流）**：主仓库迁移至 `hexchora/hexchora`，文档站独立为 `hexchora/docs`；CLI 模块与命令改为 `hexchora`，环境变量改为 `HEXCHORA_*`，声明格式版本改为 `hexchora.io/v1`，NQN 基名改为 `nqn.2026-12.com.hexchora`。声明、状态与运行时标识均切换为新名称，部署需按新名称重新初始化。
+- **系统路径与运行时标识统一**：状态根 `/var/lib/hexchora`、声明 `/etc/hexchora/hexchora.yaml`、用户凭据快照 `~/.hexchora`、数据库 `hexchora.db`；Docker 项目、服务、镜像与容器使用 `hexchora` / `hexchora-*`；CA、TPM 密钥、证明 nonce、NVMe/TLS PSK 与会话 Cookie 使用 `hexchora-*` 标识。
 
 ## 2026-12-25
 

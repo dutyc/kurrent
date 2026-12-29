@@ -17,10 +17,10 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
-	"kurrent/cli/internal/cli"
-	"kurrent/cli/internal/cpapi"
-	"kurrent/cli/internal/fsx"
-	"kurrent/cli/internal/validate"
+	"hexchora/cli/internal/cli"
+	"hexchora/cli/internal/cpapi"
+	"hexchora/cli/internal/fsx"
+	"hexchora/cli/internal/validate"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -195,7 +195,7 @@ func certKeygen(args []string) {
 	fmt.Printf("private key and CSR generated: cn=%s\n", cn)
 	fmt.Printf("  private key: %s (0600)\n", keyPath)
 	fmt.Printf("  CSR:         %s\n", csrPath)
-	fmt.Printf("  next (register the user in the control-plane user directory first): kurrent cert issue %s --csr %s\n", cn, csrPath)
+	fmt.Printf("  next (register the user in the control-plane user directory first): hexchora cert issue %s --csr %s\n", cn, csrPath)
 }
 
 func certIssue(args []string) {

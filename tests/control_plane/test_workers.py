@@ -167,7 +167,7 @@ class TestWorkerCreate:
 
     def test_requires_token(self, client, monkeypatch):
         """无凭据 401（关闭开发模式；认证器链行为见 test_auth.py）。"""
-        monkeypatch.setenv("KURRENT_CP_INSECURE", "")
+        monkeypatch.setenv("HEXCHORA_CP_INSECURE", "")
         assert client.post("/workers", json={}).status_code == 401
         assert client.get("/workers").status_code == 401
 
@@ -460,7 +460,7 @@ class TestWorkerDisks:
         assert disk["os_version"] == ""  # 无版本 → ''（库表形态）
         assert re.fullmatch(r"[0-9a-f]{12}", disk["os_tag"])  # 盘级随机标识（数据面唯一键）
         # 盘标识权威 = NQN：后缀带 os_tag（worker_id.os.<os_tag>），IQN/文件名由其派生
-        assert disk["nqn"] == f"nqn.2026-07.com.test:{worker_id}.ubuntu.{disk['os_tag']}"
+        assert disk["nqn"] == f"nqn.2026-12.com.test:{worker_id}.ubuntu.{disk['os_tag']}"
         assert disk["iqn"] == "iqn." + disk["nqn"][4:]
         assert disk["filename"] == f"{worker_id}.ubuntu.{disk['os_tag']}.img"
         assert disk["agent"] == "a1b2c3d4e5f6"

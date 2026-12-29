@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"kurrent/cli/internal/fsx"
+	"hexchora/cli/internal/fsx"
 )
 
 // fakeDeployRepo 构造最小仓库布局与隔离的部署记录/状态根环境。
@@ -18,8 +18,8 @@ func fakeDeployRepo(t *testing.T) string {
 	oldHome := fsx.UserHomeDir
 	fsx.UserHomeDir = func() string { return home }
 	t.Cleanup(func() { fsx.UserHomeDir = oldHome })
-	t.Setenv("KURRENT_STATE_DIR", t.TempDir())
-	t.Setenv("KURRENT_DEPLOYMENT_FILE", filepath.Join(home, "deployment.yaml"))
+	t.Setenv("HEXCHORA_STATE_DIR", t.TempDir())
+	t.Setenv("HEXCHORA_DEPLOYMENT_FILE", filepath.Join(home, "deployment.yaml"))
 	repo := t.TempDir()
 	for _, d := range []string{"control_plane/state", "storager"} {
 		if err := os.MkdirAll(filepath.Join(repo, d), 0o755); err != nil {
@@ -30,10 +30,10 @@ func fakeDeployRepo(t *testing.T) string {
 }
 
 func TestDeploymentRecordRoundTrip(t *testing.T) {
-	t.Setenv("KURRENT_DEPLOYMENT_FILE", filepath.Join(t.TempDir(), "deployment.yaml"))
+	t.Setenv("HEXCHORA_DEPLOYMENT_FILE", filepath.Join(t.TempDir(), "deployment.yaml"))
 
 	rec := &DeploymentRecord{
-		RepoRoot: "/srv/kurrent", StateDir: "/home/u/.local/state/kurrent",
+		RepoRoot: "/srv/hexchora", StateDir: "/home/u/.local/state/hexchora",
 		Roles: DeploymentRoles{ControlPlane: true, Storage: true}, Status: StatusReady,
 	}
 	if err := WriteDeploymentRecord(rec); err != nil {
@@ -56,8 +56,8 @@ func TestDeploymentRecordRoundTrip(t *testing.T) {
 
 func TestDeploymentRecordRejectsRelativePaths(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "deployment.yaml")
-	t.Setenv("KURRENT_DEPLOYMENT_FILE", path)
-	body := "apiVersion: kurrent.io/v1\nkind: DeploymentRecord\nrepoRoot: relative/repo\nstateDir: /abs/state\n"
+	t.Setenv("HEXCHORA_DEPLOYMENT_FILE", path)
+	body := "apiVersion: hexchora.io/v1\nkind: DeploymentRecord\nrepoRoot: relative/repo\nstateDir: /abs/state\n"
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -68,8 +68,8 @@ func TestDeploymentRecordRejectsRelativePaths(t *testing.T) {
 
 func TestResolveDeploymentPrecedence(t *testing.T) {
 	repo := fakeDeployRepo(t)
-	recordFile := os.Getenv("KURRENT_DEPLOYMENT_FILE")
-	stateFromEnv := os.Getenv("KURRENT_STATE_DIR")
+	recordFile := os.Getenv("HEXCHORA_DEPLOYMENT_FILE")
+	stateFromEnv := os.Getenv("HEXCHORA_STATE_DIR")
 
 	// --state-dir 显式优先于环境变量与记录
 	explicit := t.TempDir()
@@ -83,7 +83,7 @@ func TestResolveDeploymentPrecedence(t *testing.T) {
 
 	// 环境变量给出的状态根下读取记录
 	recorded := t.TempDir()
-	t.Setenv("KURRENT_STATE_DIR", recorded)
+	t.Setenv("HEXCHORA_STATE_DIR", recorded)
 	rec := &DeploymentRecord{
 		RepoRoot: repo, StateDir: recorded,
 		Roles: DeploymentRoles{ControlPlane: true}, Status: StatusReady,
@@ -99,14 +99,14 @@ func TestResolveDeploymentPrecedence(t *testing.T) {
 		t.Fatalf("state = %q record=%v, want recorded %q", q.StateDir, q.Record, recorded)
 	}
 
-	// 无记录无环境变量：root 使用系统缺省 /var/lib/kurrent
+	// 无记录无环境变量：root 使用系统缺省 /var/lib/hexchora
 	if err := os.Remove(recordFile); err != nil {
 		t.Fatal(err)
 	}
 	oldUID := effectiveUID
 	effectiveUID = func() int { return 0 }
 	t.Cleanup(func() { effectiveUID = oldUID })
-	t.Setenv("KURRENT_STATE_DIR", "")
+	t.Setenv("HEXCHORA_STATE_DIR", "")
 	q, err = ResolveDeployment(repo, "")
 	if err != nil {
 		t.Fatal(err)
@@ -114,21 +114,21 @@ func TestResolveDeploymentPrecedence(t *testing.T) {
 	if q.StateDir != DefaultStateRoot {
 		t.Fatalf("state = %q, want system default %q", q.StateDir, DefaultStateRoot)
 	}
-	t.Setenv("KURRENT_STATE_DIR", stateFromEnv)
+	t.Setenv("HEXCHORA_STATE_DIR", stateFromEnv)
 }
 
 func TestConfigFileFollowsStateRoot(t *testing.T) {
 	repo := t.TempDir()
 	system := DeployQuery{RepoRoot: repo, StateDir: DefaultStateRoot}
-	if got, want := system.ConfigFile(), filepath.Join(SystemConfigDir, "kurrent.yaml"); got != want {
+	if got, want := system.ConfigFile(), filepath.Join(SystemConfigDir, "hexchora.yaml"); got != want {
 		t.Fatalf("system config = %q, want %q", got, want)
 	}
 	lab := DeployQuery{RepoRoot: repo, StateDir: t.TempDir()}
-	if got, want := lab.ConfigFile(), filepath.Join(repo, "control_plane", "kurrent.yaml"); got != want {
+	if got, want := lab.ConfigFile(), filepath.Join(repo, "control_plane", "hexchora.yaml"); got != want {
 		t.Fatalf("lab config = %q, want %q", got, want)
 	}
 	override := filepath.Join(t.TempDir(), "custom.yaml")
-	t.Setenv("KURRENT_CONFIG_FILE", override)
+	t.Setenv("HEXCHORA_CONFIG_FILE", override)
 	if got := lab.ConfigFile(); got != override {
 		t.Fatalf("config override = %q, want %q", got, override)
 	}
@@ -139,13 +139,13 @@ func TestAdoptLegacyDeploymentRecord(t *testing.T) {
 	oldHome := fsx.UserHomeDir
 	fsx.UserHomeDir = func() string { return home }
 	t.Cleanup(func() { fsx.UserHomeDir = oldHome })
-	t.Setenv("KURRENT_DEPLOYMENT_FILE", "")
+	t.Setenv("HEXCHORA_DEPLOYMENT_FILE", "")
 	state := t.TempDir()
-	legacyDir := filepath.Join(home, ".kurrent")
+	legacyDir := filepath.Join(home, ".hexchora")
 	if err := os.MkdirAll(legacyDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	body := "apiVersion: kurrent.io/v1\nkind: DeploymentRecord\nrepoRoot: /srv/kurrent\nstateDir: " + state + "\n"
+	body := "apiVersion: hexchora.io/v1\nkind: DeploymentRecord\nrepoRoot: /srv/hexchora\nstateDir: " + state + "\n"
 	if err := os.WriteFile(filepath.Join(legacyDir, "deployment.yaml"), []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -169,14 +169,14 @@ func TestAdoptLegacyDeploymentRecordLeavesOtherDeployment(t *testing.T) {
 	oldHome := fsx.UserHomeDir
 	fsx.UserHomeDir = func() string { return home }
 	t.Cleanup(func() { fsx.UserHomeDir = oldHome })
-	t.Setenv("KURRENT_DEPLOYMENT_FILE", "")
+	t.Setenv("HEXCHORA_DEPLOYMENT_FILE", "")
 	state := t.TempDir()
-	legacyDir := filepath.Join(home, ".kurrent")
+	legacyDir := filepath.Join(home, ".hexchora")
 	if err := os.MkdirAll(legacyDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	legacy := filepath.Join(legacyDir, "deployment.yaml")
-	body := "apiVersion: kurrent.io/v1\nkind: DeploymentRecord\nrepoRoot: /srv/kurrent\nstateDir: /srv/other-state\n"
+	body := "apiVersion: hexchora.io/v1\nkind: DeploymentRecord\nrepoRoot: /srv/hexchora\nstateDir: /srv/other-state\n"
 	if err := os.WriteFile(legacy, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -210,14 +210,14 @@ func TestRemoveLegacyDeploymentRecord(t *testing.T) {
 	oldHome := fsx.UserHomeDir
 	fsx.UserHomeDir = func() string { return home }
 	t.Cleanup(func() { fsx.UserHomeDir = oldHome })
-	legacyDir := filepath.Join(home, ".kurrent")
+	legacyDir := filepath.Join(home, ".hexchora")
 	if err := os.MkdirAll(legacyDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	legacy := filepath.Join(legacyDir, "deployment.yaml")
 	state := t.TempDir()
 	write := func(stateDir string) {
-		body := "apiVersion: kurrent.io/v1\nkind: DeploymentRecord\nrepoRoot: /srv/kurrent\nstateDir: " + stateDir + "\n"
+		body := "apiVersion: hexchora.io/v1\nkind: DeploymentRecord\nrepoRoot: /srv/hexchora\nstateDir: " + stateDir + "\n"
 		if err := os.WriteFile(legacy, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -258,7 +258,7 @@ func TestAssertStateRootPlacementRejectsHome(t *testing.T) {
 	oldHome := fsx.UserHomeDir
 	fsx.UserHomeDir = func() string { return home }
 	t.Cleanup(func() { fsx.UserHomeDir = oldHome })
-	state := filepath.Join(home, ".local", "state", "kurrent")
+	state := filepath.Join(home, ".local", "state", "hexchora")
 	if err := AssertStateRootPlacement(state, false); err == nil || !strings.Contains(err.Error(), "home directory") {
 		t.Fatalf("err = %v, want a home-directory rejection", err)
 	}
@@ -271,7 +271,7 @@ func TestResolveStateRootRequiresExplicitPathForNonRoot(t *testing.T) {
 	oldUID := effectiveUID
 	effectiveUID = func() int { return 1000 }
 	t.Cleanup(func() { effectiveUID = oldUID })
-	t.Setenv("KURRENT_STATE_DIR", "")
+	t.Setenv("HEXCHORA_STATE_DIR", "")
 	if _, err := ResolveStateRoot(""); err == nil || !strings.Contains(err.Error(), DefaultStateRoot) {
 		t.Fatalf("err = %v, want a default-root explanation", err)
 	}
@@ -279,8 +279,8 @@ func TestResolveStateRootRequiresExplicitPathForNonRoot(t *testing.T) {
 
 func TestReadDeploymentRecordRejectsStateMismatch(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "deployment.yaml")
-	t.Setenv("KURRENT_DEPLOYMENT_FILE", path)
-	body := "apiVersion: kurrent.io/v1\nkind: DeploymentRecord\nrepoRoot: /srv/kurrent\nstateDir: /var/lib/kurrent\n"
+	t.Setenv("HEXCHORA_DEPLOYMENT_FILE", path)
+	body := "apiVersion: hexchora.io/v1\nkind: DeploymentRecord\nrepoRoot: /srv/hexchora\nstateDir: /var/lib/hexchora\n"
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +292,7 @@ func TestReadDeploymentRecordRejectsStateMismatch(t *testing.T) {
 func TestResolveRepoRootUsesRecordBeforeCwd(t *testing.T) {
 	repo := fakeDeployRepo(t)
 	rec := &DeploymentRecord{
-		RepoRoot: repo, StateDir: os.Getenv("KURRENT_STATE_DIR"),
+		RepoRoot: repo, StateDir: os.Getenv("HEXCHORA_STATE_DIR"),
 		Roles: DeploymentRoles{}, Status: StatusReady,
 	}
 	if err := WriteDeploymentRecord(rec); err != nil {
@@ -310,7 +310,7 @@ func TestResolveRepoRootUsesRecordBeforeCwd(t *testing.T) {
 
 func TestResolveDeploymentRelocation(t *testing.T) {
 	oldRepo := fakeDeployRepo(t)
-	state := os.Getenv("KURRENT_STATE_DIR")
+	state := os.Getenv("HEXCHORA_STATE_DIR")
 	if err := WriteDeploymentRecord(&DeploymentRecord{
 		RepoRoot: oldRepo, StateDir: state, Roles: DeploymentRoles{ControlPlane: true},
 		Status: StatusReady,
@@ -338,9 +338,9 @@ func TestResolveDeploymentRelocation(t *testing.T) {
 
 func TestNormalizeComposeProject(t *testing.T) {
 	cases := map[string]string{
-		"Kurrent":           "kurrent",
+		"Hexchora":           "hexchora",
 		"My Repo!":          "myrepo",
-		"kurrent-2":         "kurrent-2",
+		"hexchora-2":         "hexchora-2",
 		"---weird.name":     "weirdname",
 		"__hidden":          "hidden",
 		"repo/with/slashes": "repowithslashes",
@@ -355,16 +355,16 @@ func TestNormalizeComposeProject(t *testing.T) {
 
 func TestComposeEnvDefaults(t *testing.T) {
 	repo := fakeDeployRepo(t)
-	t.Setenv("KURRENT_STATE_DIR", "/srv/state")
-	t.Setenv("KURRENT_HTTPS_PORT", "")
+	t.Setenv("HEXCHORA_STATE_DIR", "/srv/state")
+	t.Setenv("HEXCHORA_HTTPS_PORT", "")
 	q, err := ResolveDeployment(repo, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	env := q.ComposeEnv()
-	if !containsKV(env, "KURRENT_STATE_DIR=/srv/state") || !containsKV(env, "KURRENT_HTTPS_PORT=443") ||
-		!containsKV(env, "KURRENT_CONFIG_FILE="+filepath.Join(repo, "control_plane", "kurrent.yaml")) ||
-		!containsKV(env, "KURRENT_CA_MASTER_KEY_FILE="+q.MasterKeyFile()) {
+	if !containsKV(env, "HEXCHORA_STATE_DIR=/srv/state") || !containsKV(env, "HEXCHORA_HTTPS_PORT=443") ||
+		!containsKV(env, "HEXCHORA_CONFIG_FILE="+filepath.Join(repo, "control_plane", "hexchora.yaml")) ||
+		!containsKV(env, "HEXCHORA_CA_MASTER_KEY_FILE="+q.MasterKeyFile()) {
 		t.Fatalf("env = %v", env)
 	}
 }
@@ -374,18 +374,18 @@ func TestMasterKeyFileFollowsStateRoot(t *testing.T) {
 	oldHome := fsx.UserHomeDir
 	fsx.UserHomeDir = func() string { return home }
 	t.Cleanup(func() { fsx.UserHomeDir = oldHome })
-	t.Setenv("KURRENT_CA_MASTER_KEY_FILE", "")
+	t.Setenv("HEXCHORA_CA_MASTER_KEY_FILE", "")
 
 	system := DeployQuery{RepoRoot: "/repo", StateDir: DefaultStateRoot}
 	if got, want := system.MasterKeyFile(), filepath.Join(SystemConfigDir, "ca-master.key"); got != want {
 		t.Fatalf("system key = %q, want %q", got, want)
 	}
 	lab := DeployQuery{RepoRoot: "/repo", StateDir: filepath.Join(home, "state")}
-	if got, want := lab.MasterKeyFile(), filepath.Join(home, ".config", "kurrent", "ca-master.key"); got != want {
+	if got, want := lab.MasterKeyFile(), filepath.Join(home, ".config", "hexchora", "ca-master.key"); got != want {
 		t.Fatalf("lab key = %q, want %q", got, want)
 	}
 	override := filepath.Join(t.TempDir(), "custom.key")
-	t.Setenv("KURRENT_CA_MASTER_KEY_FILE", override)
+	t.Setenv("HEXCHORA_CA_MASTER_KEY_FILE", override)
 	if got := lab.MasterKeyFile(); got != override {
 		t.Fatalf("override key = %q, want %q", got, override)
 	}

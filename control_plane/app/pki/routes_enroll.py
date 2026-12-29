@@ -1,7 +1,7 @@
 """组件 PKI 引导/轮换接口。
 
 - POST /enroll：组件首次注册。凭据 = bootstrap token（Bearer 头，经 nginx TLS 传输）：
-  token 必须绑定 component + agent_id（kurrent token create --agent-id 签发）；
+  token 必须绑定 component + agent_id（hexchora token create --agent-id 签发）；
   nvmet-host 的 token 由 agent enroll 按能力派生（同样绑 agent_id）。
   校验通过后用 nodes CA 签发 client + serving 证书，响应同时下发 nodes/control 两个
   信任锚（节点用 control CA 校验控制面客户端，用 nodes CA 校验同伴组件）。
@@ -66,11 +66,11 @@ def _serving_sans(component: str, base_url_host: str) -> list[str]:
     """serving 证书 SAN 只由控制面决定，不采信客户端自报列表。
 
     - nvmet-host：唯一调用方是 agent 的 UDS 客户端，固定以服务身份
-      kurrent-nvmet-host 校验服务端；
+      hexchora-nvmet-host 校验服务端；
     - agent：控制面按台账登记的 base_url 主机名（IP 或 DNS）访问它。
     """
     if component == "nvmet-host":
-        return ["kurrent-nvmet-host"]
+        return ["hexchora-nvmet-host"]
     return [base_url_host] if base_url_host else []
 
 

@@ -20,13 +20,13 @@ var Exit = os.Exit
 
 // Fatal 运行时失败：打印错误并以退出码 1 结束。
 func Fatal(format string, args ...any) {
-	fmt.Fprintf(os.Stderr, "kurrent: "+format+"\n", args...)
+	fmt.Fprintf(os.Stderr, "hexchora: "+format+"\n", args...)
 	Exit(1)
 }
 
 // UsageError 用法错误：错误信息 + 该命令用法，退出码 2（区别于运行时失败的 1）。
 func UsageError(usage string, err error) {
-	fmt.Fprintf(os.Stderr, "kurrent: %v\n\n%s", err, strings.TrimRight(usage, "\n")+"\n")
+	fmt.Fprintf(os.Stderr, "hexchora: %v\n\n%s", err, strings.TrimRight(usage, "\n")+"\n")
 	Exit(2)
 }
 

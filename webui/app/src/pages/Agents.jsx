@@ -360,7 +360,7 @@ function AgentForm({ agentId, initial, onClose, onSaved }) {
 
 // 加入节点弹窗：签发绑定节点身份的 bootstrap token（agent_id 由控制面签发时分配，
 // join 写入节点状态文件 storager/state/agent.id）并输出带控制面地址与数据面地址的 join 命令
-//（节点粘贴即用：声明 storager/kurrent.yaml 缺失时由 join 按命令生成；
+//（节点粘贴即用：声明 storager/hexchora.yaml 缺失时由 join 按命令生成；
 // nvmet-host 凭据由 enroll 按能力自动派生）。
 function JoinAgentModal({ onClose }) {
   const { t } = useI18n()

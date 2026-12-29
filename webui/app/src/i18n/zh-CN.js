@@ -1,6 +1,6 @@
 const zh = {
   "nav": {
-    "brand": "Kurrent",
+    "brand": "Hexchora",
     "dashboard": "总览",
     "workers": "Worker",
     "devices": "设备池",
@@ -18,8 +18,8 @@ const zh = {
     "tokenLabel": "管理令牌",
     "tokenPlaceholder": "粘贴管理令牌",
     "checking": "正在验证身份…",
-    "invalid": "凭据无效或已过期（kurrent token create --usage admin 签发）",
-    "certHint": "已导入管理证书的浏览器自动完成认证，无需登录；管理令牌由 kurrent token create --usage admin 签发。"
+    "invalid": "凭据无效或已过期（hexchora token create --usage admin 签发）",
+    "certHint": "已导入管理证书的浏览器自动完成认证，无需登录；管理令牌由 hexchora token create --usage admin 签发。"
   },
   "dashboard": {
     "title": "总览",
@@ -605,7 +605,7 @@ const zh = {
     "tokenLabel": "bootstrap token",
     "expires": "有效期至",
     "burnHint": "令牌默认一次性、有效期 60 分钟；明文仅本次可见，应妥善保存",
-    "joinCmdHint": "在存储节点上执行（命令已包含控制面地址、节点 ID 与数据面地址；storager/kurrent.yaml 缺失时由 join 自动生成）：",
+    "joinCmdHint": "在存储节点上执行（命令已包含控制面地址、节点 ID 与数据面地址；storager/hexchora.yaml 缺失时由 join 自动生成）：",
     "copyBtn": "复制命令",
     "copied": "已复制",
     "joinGuide": "节点 ID 由控制面在签发 bootstrap token 时分配，join 首次执行写入节点状态文件 storager/state/agent.id；昵称由控制面台账管理，加入后可在节点卡片中编辑。加入后自动登记（默认磁盘角色），如需自定义角色，可在登记后通过节点卡片编辑调整。",
@@ -679,7 +679,7 @@ const zh = {
     "iqnLabel": "IQN",
     "colOs": "系统",
     "colRemark": "备注",
-    "iqnPlaceholder": "iqn.2026-07.com.controller:my-lun",
+    "iqnPlaceholder": "iqn.2026-12.com.hexchora:my-lun",
     "iqnOptional": "IQN (可选)",
     "type": "类型",
     "empty": "空白盘 (新建)",
@@ -1188,7 +1188,7 @@ const zh = {
       "static": "检查 nginx /tftp/ 静态映射与宿主文件权限。",
       "dataPlane": "在存储节点确认 nvmet 子系统与 4421 端口 TLS 监听（storager/nvmet-host）。",
       "workers": "在 Workers 页绑定设备并创建系统盘。",
-      "secureBoot": "从构建机重新导出 snponly-sb.efi、manifest.json 与 boot CA 证书，并把 KURRENT_BOOT_HTTPS_PORT 与固件内嵌端口对齐。"
+      "secureBoot": "从构建机重新导出 snponly-sb.efi、manifest.json 与 boot CA 证书，并把 HEXCHORA_BOOT_HTTPS_PORT 与固件内嵌端口对齐。"
     },
     "fixGo": {
       "workers": "前往 Worker",

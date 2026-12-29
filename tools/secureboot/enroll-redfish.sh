@@ -10,7 +10,7 @@
 #   4. read the database back and verify the certificate fingerprint
 #   5. optionally enable Secure Boot (takes effect after reboot)
 #
-# Credentials come from KURRENT_BMC_USER / KURRENT_BMC_PASSWORD or a 0600
+# Credentials come from HEXCHORA_BMC_USER / HEXCHORA_BMC_PASSWORD or a 0600
 # credential file; they are never passed on the command line or logged.
 # Private keys are not read. `--dry-run` performs every read and no write.
 #
@@ -82,8 +82,8 @@ def parse_args(argv):
 
 
 def load_credentials(args):
-    user = os.environ.get("KURRENT_BMC_USER")
-    password = os.environ.get("KURRENT_BMC_PASSWORD")
+    user = os.environ.get("HEXCHORA_BMC_USER")
+    password = os.environ.get("HEXCHORA_BMC_PASSWORD")
     if args.credential_file:
         path = args.credential_file
         try:
@@ -103,7 +103,7 @@ def load_credentials(args):
         user = values.get("user", user)
         password = values.get("password", password)
     if not user or password is None or password == "":
-        die("missing BMC credentials: set KURRENT_BMC_USER/KURRENT_BMC_PASSWORD "
+        die("missing BMC credentials: set HEXCHORA_BMC_USER/HEXCHORA_BMC_PASSWORD "
             "or pass --credential-file", 1)
     return user, password
 

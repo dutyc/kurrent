@@ -25,7 +25,7 @@ def users_file(client):
 
 @pytest.fixture()
 def secure(monkeypatch):
-    monkeypatch.setenv("KURRENT_CP_INSECURE", "")
+    monkeypatch.setenv("HEXCHORA_CP_INSECURE", "")
 
 
 def _issue(client, **body):

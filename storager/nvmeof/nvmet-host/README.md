@@ -13,7 +13,7 @@
 | 层 | 组件 | 职责 |
 |---|---|---|
 | 内核 | 宿主 `nvmet` / `nvmet-tcp` 模块 | 数据面 target（NVMe/TCP TLS 1.3，单口 4421） |
-| 容器 | 本组件（`kurrent-nvmet-host` 容器） | configfs 操作：subsystem/namespace/数据面端口/hosts(`dhchap_key`)；PSK 注入内核全局 `.nvme` keyring；启动清理历史明文口 |
+| 容器 | 本组件（`hexchora-nvmet-host` 容器） | configfs 操作：subsystem/namespace/数据面端口/hosts(`dhchap_key`)；PSK 注入内核全局 `.nvme` keyring；启动清理历史明文口 |
 | 存储节点 | Agent（4840） | 盘文件管理（克隆/扫描）、后端调度、凭据推送转调本服务 |
 | 控制面 | control-plane（unix socket，经 nginx 443 `/api/cp` 对外） | 凭据库（按 Worker）、/boot-vars 注入（含 TLS PSK/端口）、绑定关系权威 |
 
@@ -23,36 +23,36 @@
 # 1. 宿主前置（唯一宿主步骤，需 root；幂等，含重启持久化——模块写 /etc/modules-load.d、
 #    configfs 写 /etc/fstab；tlshd 只检查不代装）：
 sudo bash ../host-prepare.sh
-#    只读诊断（无需 root，部署前排查用，仓库根执行）：kurrent host check --role storage
+#    只读诊断（无需 root，部署前排查用，仓库根执行）：hexchora host check --role storage
 
-# 2. 节点侧加入（推荐主路径，仓库根执行）：生成/合并 storager/kurrent.yaml、落 bootstrap
+# 2. 节点侧加入（推荐主路径，仓库根执行）：生成/合并 storager/hexchora.yaml、落 bootstrap
 #    凭据、按 backend 起整套编排（Agent + 本组件），详见 cli/README.md 与节点声明示例；
 #    join 对 nvmet 后端预检宿主前置（模块 + configfs + tlshd），未就绪报错并指路步骤 1。
-kurrent join <cp-url> --token <bootstrap-token>   # token: kurrent token create 签发
+hexchora join <cp-url> --token <bootstrap-token>   # token: hexchora token create 签发
 
 # 3. 仅重启本编排（声明/镜像已就位时；改过组件代码则加 --build）：
-#    挂载源由 kurrent join 注入；手工执行时从部署记录渲染，再补上声明的盘目录
+#    挂载源由 hexchora join 注入；手工执行时从部署记录渲染，再补上声明的盘目录
 cd storager/nvmeof
-eval "$(kurrent deployment show -o env)"
-KURRENT_DISK_DIR=/data/storager_img docker compose up -d
+eval "$(hexchora deployment show -o env)"
+HEXCHORA_DISK_DIR=/data/storager_img docker compose up -d
 
 # 4. 验证（共享卷 UDS；mTLS 健康检查脚本在容器内执行）
-docker exec kurrent-nvmet-host python /app/healthcheck.py; echo $?
+docker exec hexchora-nvmet-host python /app/healthcheck.py; echo $?
 # → 0（configfs 就绪）
 ```
 
 > **本组件无独立配置**：身份（`storager/state/agent.id`，证书 CN=`nvmet-<agent_id>`）与 enroll
-> 入口（`spec.controlPlane.url`）分别读节点状态文件与节点声明 `storager/kurrent.yaml`（与 Agent 共享、只读挂载）；
+> 入口（`spec.controlPlane.url`）分别读节点状态文件与节点声明 `storager/hexchora.yaml`（与 Agent 共享、只读挂载）；
 > 一次性引导凭据读 `storager/bootstrap/nvmet-host.token`（由 Agent enroll 上报 `backend=nvmet` 时
 > 控制面派生下发，**不手工签发**）。
 
 > **证书吊销与恢复**：启动时若本地 client / serving 序列号命中公开 nodes CRL
 > （`GET /crl/nodes.crl`），本服务用上面的派生凭据重新 enroll 并覆盖本地证书；凭据缺失时
-> 启动失败并提示等待 Agent 重新 enroll。吊销后的恢复在节点执行 `kurrent join` 即可——join 会
+> 启动失败并提示等待 Agent 重新 enroll。吊销后的恢复在节点执行 `hexchora join` 即可——join 会
 > 等待派生凭据写出并重启本容器，**不需要手工删除证书**。
 
 > 容器无 privileged：configfs bind mount 后容器内 root 写操作是普通文件写 + symlink 创建，无需特权。
-> 本服务管理面只监听共享卷 UDS `/run/kurrent/nvmet/nvmet-host.sock`（目录 0700），无 TCP 监听、局域网不可达；
+> 本服务管理面只监听共享卷 UDS `/run/hexchora/nvmet/nvmet-host.sock`（目录 0700），无 TCP 监听、局域网不可达；
 > Agent 经同一共享卷访问，mTLS 客户端证书鉴权。数据面 4421 仍为宿主监听，暴露面自行用防火墙约束。
 
 > **宿主前置（TLS 数据面，缺任一即数据面不可用）**：内核带 `CONFIG_NVME_TCP_TLS` /
@@ -62,7 +62,7 @@ docker exec kurrent-nvmet-host python /app/healthcheck.py; echo $?
 > 会话里残留的旧 PSK 遮蔽 `.nvme` 中的新 PSK，表现为 PSK 轮换后仍按旧值握手。本服务启动时
 > `ensure_tls_port()` 建 `ports/2`（`4421`，`tsas=tls1.3`），失败则 `tls_ready` 保持 false、
 > `/capabilities.port.ready` 如实报 false——控制面据此**拒绝引导**（默认全链路加密，不做明文降级）。
-> `storager/nvmeof/host-prepare.sh` 与 `kurrent join` 预检 nvmet/nvmet-tcp、configfs 与 tlshd
+> `storager/nvmeof/host-prepare.sh` 与 `hexchora join` 预检 nvmet/nvmet-tcp、configfs 与 tlshd
 > 版本/运行状态；上一条的内核编译项仍需手工确认。
 
 ### tlshd 1.5.0 安装/升级
@@ -92,7 +92,7 @@ sudo systemctl daemon-reload && sudo systemctl restart tlshd
 
 > 不用 `--with-systemd`：上游单元会与发行版单元同名（`/usr/lib/systemd/system/tlshd.service`），
 > 覆盖后升级发行版包容易产生双份二进制。`-c /etc/tlshd/config` 沿用发行版配置。
-> 仅升级 `ktls-utils` 不够：`kurrent host check --role storage` 与 `kurrent join` 都以**服务实际执行的
+> 仅升级 `ktls-utils` 不够：`hexchora host check --role storage` 与 `hexchora join` 都以**服务实际执行的
 > 二进制**为准判定版本。
 
 ## 环境变量
@@ -101,22 +101,22 @@ sudo systemctl daemon-reload && sudo systemctl restart tlshd
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `KURRENT_CONFIG_FILE` | `/etc/kurrent/kurrent.yaml` | 节点声明路径覆盖（测试注入用；compose 挂载 `../kurrent.yaml` 只读） |
-| `KURRENT_NODE_ID_FILE` | `/etc/kurrent/state/agent.id` | 节点身份文件（compose 挂载 `${KURRENT_NODE_STATE_DIR}/state` 只读；测试注入用） |
+| `HEXCHORA_CONFIG_FILE` | `/etc/hexchora/hexchora.yaml` | 节点声明路径覆盖（测试注入用；compose 挂载 `../hexchora.yaml` 只读） |
+| `HEXCHORA_NODE_ID_FILE` | `/etc/hexchora/state/agent.id` | 节点身份文件（compose 挂载 `${HEXCHORA_NODE_STATE_DIR}/state` 只读；测试注入用） |
 | `NVMET_CONFIGFS` | `/sys/kernel/config/nvmet` | configfs 根（测试可注入） |
 | `NVMET_TLS_PORT_ID` | `2` | 数据面端口 ID（**空字符串 = 关闭数据面**，联调用；控制面因端口未就绪拒绝引导） |
 | `NVMET_TLS_TRSVCID` | `4421` | 数据面端口 trsvcid（`tsas=tls1.3`） |
 | `NVMET_PLAIN_PORT_ID` | `1` | 历史明文口 ID——**仅启动迁移用**：存在即拆除（先摘挂载再删口），不再创建/挂载 |
 | `NVMET_PLAIN_TRSVCID` | `4420` | 历史明文口 trsvcid（仅用于迁移日志措辞） |
 | `NVMET_KEYS_FILE` | `/proc/keys` | 定位内核 `.nvme` keyring serial 用（测试注入） |
-| `KURRENT_PKI_SELF_CHECK` | `1` | 启动吊销自检开关（`0` = 关闭，排障用） |
+| `HEXCHORA_PKI_SELF_CHECK` | `1` | 启动吊销自检开关（`0` = 关闭，排障用） |
 
-管理面为共享卷 UDS 常量（`/run/kurrent/nvmet/nvmet-host.sock`，目录 0700），无监听地址/端口；compose 不注入。
+管理面为共享卷 UDS 常量（`/run/hexchora/nvmet/nvmet-host.sock`，目录 0700），无监听地址/端口；compose 不注入。
 
 身份、控制面入口与引导凭据都不经 env 下发：身份读状态根下的 `storager/state/agent.id`，enroll 入口读节点声明
 `spec.controlPlane.url`，派生凭据读 `storager/bootstrap/nvmet-host.token`。compose 的挂载源
-（`KURRENT_NODE_STATE_DIR` / `KURRENT_AGENT_ID` / `KURRENT_CP_CA_FILE` / `KURRENT_DISK_DIR`）由
-`kurrent join` 在调用 compose 时注入，不落盘为配置文件。
+（`HEXCHORA_NODE_STATE_DIR` / `HEXCHORA_AGENT_ID` / `HEXCHORA_CP_CA_FILE` / `HEXCHORA_DISK_DIR`）由
+`hexchora join` 在调用 compose 时注入，不落盘为配置文件。
 
 ## API（全部 mTLS 鉴权，Agent 是唯一调用方）
 
@@ -137,9 +137,9 @@ sudo systemctl daemon-reload && sudo systemctl restart tlshd
 ## 认证模型（按 Worker 跟盘，2026-08-22 裁定）
 
 - 子系统 = 盘，**NQN 为权威**：`<base_nqn>:<worker_id>.<os>.<os_tag>`（如
-  `nqn.2026-07.com.kurrent:worker-01.ubuntu.0d26b6f33a89`；`os_tag` 为盘级 12 位随机 hex），
+  `nqn.2026-12.com.hexchora:worker-01.ubuntu.0d26b6f33a89`；`os_tag` 为盘级 12 位随机 hex），
   IQN 由 NQN 派生而非相反；`attr_allow_any_host=0`（严格）
-- 连接认证 = DH-HMAC-CHAP（target 认证 host）：客户端 Host NQN（worker 维度派生 `nqn.2026-07.com.kurrent:host.<worker_id>`）
+- 连接认证 = DH-HMAC-CHAP（target 认证 host）：客户端 Host NQN（worker 维度派生 `nqn.2026-12.com.hexchora:host.<worker_id>`）
   须在全局 `hosts/<hostnqn>/` 有对应条目：`dhchap_key` = 该 worker 的 DHHC-1 密钥
   （`DHHC-1:01:<base64>` 明文，无换行）——**写 key 即启用认证，内核无独立 control 属性**
 - `allowed_hosts/` 是**准入白名单**：严格模式下必须把全局 `hosts/<hostnqn>` symlink 进
@@ -147,21 +147,21 @@ sudo systemctl daemon-reload && sudo systemctl restart tlshd
   否则 EINVAL）；反之 `attr_allow_any_host=1` 时内核**拒绝** link 显式 host——所以准入始终走严格模式
 - hosts 矩阵随绑定关系同步：控制面在 **nvmet 建盘即自动签发密钥**、凭据轮换/吊销、设备换绑时推送 Agent，
   Agent 转调本服务
-- 无 UUID 回退：Host NQN 恒为 worker 派生（`nqn.2026-07.com.kurrent:host.<worker_id>`），每 worker 单条目
+- 无 UUID 回退：Host NQN 恒为 worker 派生（`nqn.2026-12.com.hexchora:host.<worker_id>`），每 worker 单条目
 - 同一 worker 挂多盘时多子系统共用一个 hostnqn：吊销逐个摘链，全局条目在最后一个引用摘除后回收
   （内核 configfs 对仍被 allowed_hosts 引用的目录 rmdir 返回 EBUSY，按引用扫描处理）
 
 ## 传输加密（NVMe/TCP TLS 1.3，单端口）
 
 设计（源码级机制、实测证据与验收判据）见本地蓝图层 `.local/blueprint/nvme-tcp-tls-in-kernel.md` /
-`.local/blueprint/nvme-tcp-tls-in-firmware.md`（含主仓改动清单 `.local/blueprint/nvme-tcp-tls-kurrent-changes.md`；
+`.local/blueprint/nvme-tcp-tls-in-firmware.md`（含主仓改动清单 `.local/blueprint/nvme-tcp-tls-hexchora-changes.md`；
 `.local/blueprint/` 不入版本库）。
 
 - **单端口全链路加密**：数据面只有 `4421` 一个口（`tsas=tls1.3`，写 tsas 时内核自动置 `treq=required`）；
   iPXE 固件段（`sanboot` 直连，固件自带 TLS 1.3 PSK 客户端）与 GRUB 之后的内核段（`nvme connect --tls`）
   **共用本口**。历史明文口 `4420` 不再创建：启动时 `remove_legacy_plain_port()` 拆除残留（先摘
   `ports/1/subsystems/*` 挂载再 `rmdir`），使升级后的宿主收敛到单口。
-- **PSK 是认证密钥的纯函数**：`HMAC-SHA256(raw_key, b"kurrent-nvme-tls-psk-v1")` → 64 hex，由控制面
+- **PSK 是认证密钥的纯函数**：`HMAC-SHA256(raw_key, b"hexchora-nvme-tls-psk-v1")` → 64 hex，由控制面
   `workers._derive_tls_psk` 现算——不新增存储字段，轮换/吊销认证密钥即原子地轮换/吊销 PSK。
 - **目标端无需 configfs 密钥配置**：nvmet 建 port 时即取内核全局 `.nvme` keyring（`port->keyring`），
   只需把 `psk` key 放进去。identity = `NVMe0R01 <hostnqn> <subsysnqn>`（ver 0 不带 digest，内核按前缀匹配）。

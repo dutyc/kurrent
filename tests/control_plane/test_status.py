@@ -31,11 +31,11 @@ def _register_agent(client, auth_headers):
 
 class TestStatusSnapshot:
     def test_requires_authentication(self, client, monkeypatch):
-        monkeypatch.setenv("KURRENT_CP_INSECURE", "")
+        monkeypatch.setenv("HEXCHORA_CP_INSECURE", "")
         assert client.get("/status").status_code == 401
 
     def test_viewer_can_read_status(self, client, monkeypatch):
-        monkeypatch.setenv("KURRENT_CP_INSECURE", "")
+        monkeypatch.setenv("HEXCHORA_CP_INSECURE", "")
         users_store.upsert("alice", ["viewer"])
         res = client.get("/status", headers={
             "X-Client-Cert-DN": "/CN=alice/O=viewer",

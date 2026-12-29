@@ -1,9 +1,9 @@
-"""nvmet-host 宿主服务单测夹具：临时 kurrent.yaml + importlib 加载。
+"""nvmet-host 宿主服务单测夹具：临时 hexchora.yaml + importlib 加载。
 
 NVMET_CONFIGFS 重定向到临时目录（mock configfs），PKI 引导跳过（预生成占位 client.crt
 使 ensure_pki() 走 ready 分支，单测不连控制面）；
-节点声明式配置写为临时 kurrent.yaml 并经 KURRENT_CONFIG_FILE 指向（main.py 顶层
-import .config 即加载，不再读 NVMET_HOST_*/KURRENT_* 业务 env）；
+节点声明式配置写为临时 hexchora.yaml 并经 HEXCHORA_CONFIG_FILE 指向（main.py 顶层
+import .config 即加载，不再读 NVMET_HOST_*/HEXCHORA_* 业务 env）；
 模块以独立名字 nvmet_host_main 加载，避免与 Agent 的 app 包名冲突。
 main.py 顶层 `from .config import CONFIG` / `from .pki_client import ensure_pki`
 相对导入无 parent package：预注册独立包 nvmet_host_app + 本目录 config/pki_client，
@@ -28,32 +28,32 @@ from pki_testkit import gen_pki_dir  # noqa: E402
 _SPEC_DIR = PROJECT_ROOT / "storager" / "nvmeof" / "nvmet-host" / "app"
 
 # TestClient 没有 TLS peer cert；单测跳过 CN/CRL 闸门（闸门本身由 test_component_security 覆盖）
-os.environ["KURRENT_COMPONENT_INSECURE"] = "1"
+os.environ["HEXCHORA_COMPONENT_INSECURE"] = "1"
 # 单测不连控制面：关闭启动吊销自检（自检本身由 tests/component/test_pki_selfcheck 覆盖）
-os.environ["KURRENT_PKI_SELF_CHECK"] = "0"
+os.environ["HEXCHORA_PKI_SELF_CHECK"] = "0"
 
 _STATE = Path(tempfile.mkdtemp(prefix="nvmet-host-test-"))
-_PKI_DIR = gen_pki_dir(_STATE / "pki", serving_sans=("kurrent-nvmet-host",))
+_PKI_DIR = gen_pki_dir(_STATE / "pki", serving_sans=("hexchora-nvmet-host",))
 _NODE_ID_FILE = _STATE / "state" / "agent.id"
 _NODE_ID_FILE.parent.mkdir(parents=True, exist_ok=True)
 _NODE_ID_FILE.write_text("0123456789af\n", encoding="utf-8")
-os.environ["KURRENT_NODE_ID_FILE"] = str(_NODE_ID_FILE)
-_CONF_FILE = _STATE / "kurrent.yaml"
+os.environ["HEXCHORA_NODE_ID_FILE"] = str(_NODE_ID_FILE)
+_CONF_FILE = _STATE / "hexchora.yaml"
 _CONF_FILE.write_text(
-    f"""apiVersion: kurrent.io/v1
+    f"""apiVersion: hexchora.io/v1
 kind: NodeConfiguration
 spec:
   agent:
     backend: nvmet
     storagerIp: 192.168.1.10
     diskDir: /tmp/disks
-    nqnBase: nqn.2026-07.com.test
+    nqnBase: nqn.2026-12.com.test
   controlPlane:
     url: "https://127.0.0.1"
 """,
     encoding="utf-8",
 )
-os.environ["KURRENT_CONFIG_FILE"] = str(_CONF_FILE)
+os.environ["HEXCHORA_CONFIG_FILE"] = str(_CONF_FILE)
 os.environ["NVMET_CONFIGFS"] = str(_STATE / "configfs-nvmet")
 
 # main.py 顶层相对导入 .config/.pki_client：spec 加载的模块无 parent package，

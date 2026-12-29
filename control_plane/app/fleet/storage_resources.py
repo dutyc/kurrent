@@ -1457,7 +1457,7 @@ _reconcile_started = False
 def start_storage_reconciler() -> None:
     global _reconcile_started
     try:
-        interval = float(os.getenv("KURRENT_CP_STORAGE_RECONCILE_INTERVAL", "15"))
+        interval = float(os.getenv("HEXCHORA_CP_STORAGE_RECONCILE_INTERVAL", "15"))
     except ValueError:
         interval = 15.0
     if interval <= 0 or _reconcile_started:

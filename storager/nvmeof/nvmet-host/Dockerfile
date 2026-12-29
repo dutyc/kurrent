@@ -22,5 +22,5 @@ RUN pip install --no-cache-dir \
 COPY app ./app
 COPY healthcheck.py /app/healthcheck.py
 
-# 管理面只走共享卷 UDS（/run/kurrent/nvmet/nvmet-host.sock），无 TCP 监听；数据面 4421 由内核提供
+# 管理面只走共享卷 UDS（/run/hexchora/nvmet/nvmet-host.sock），无 TCP 监听；数据面 4421 由内核提供
 CMD ["python", "-m", "app.main"]

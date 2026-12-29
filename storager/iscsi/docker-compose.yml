@@ -1,17 +1,17 @@
 # iSCSI 后端独立编排（stgt 用户态 / lio 内核态，二选一）；与 nvmeof/ 互斥（同一节点同一时刻仅一个后端）。
-# 部署/重启：kurrent join（由它注入宿主挂载路径环境变量并收敛容器）
-# 本文件为完整编排：含共享 Agent 服务（代码在 storager/agent/，配置来源：../kurrent.yaml，
+# 部署/重启：hexchora join（由它注入宿主挂载路径环境变量并收敛容器）
+# 本文件为完整编排：含共享 Agent 服务（代码在 storager/agent/，配置来源：../hexchora.yaml，
 # 节点声明式配置；身份/凭据/PKI 都在仓库外的节点状态根，join 写入）。
 # 注：storager-agent 服务块与 storager/nvmeof/docker-compose.yml 保持一致。
 
-name: kurrent-storage
+name: hexchora-storage
 
 services:
   # storager-iscsi:
   #   build:
   #     context: ./stgt
   #     dockerfile: Dockerfile
-  #   image: kurrent-stgt
+  #   image: hexchora-stgt
   #   container_name: storager-iscsi
   #   restart: unless-stopped
   #   network_mode: host
@@ -27,7 +27,7 @@ services:
     build:
       context: ./lio
       dockerfile: Dockerfile
-    image: kurrent-lio
+    image: hexchora-lio
     container_name: storager-iscsi
     restart: unless-stopped
     network_mode: host
@@ -36,11 +36,11 @@ services:
       - /sys/kernel/config:/sys/kernel/config
       - /etc/localtime:/etc/localtime:ro
       - /lib/modules:/lib/modules:ro
-      # 盘镜像目录：宿主路径经 KURRENT_DISK_DIR 插值（kurrent.yaml spec.agent.diskDir 权威，join 注入）
-      - ${KURRENT_DISK_DIR:?run kurrent join to provide the disk directory}:/home/iscsi_img
+      # 盘镜像目录：宿主路径经 HEXCHORA_DISK_DIR 插值（hexchora.yaml spec.agent.diskDir 权威，join 注入）
+      - ${HEXCHORA_DISK_DIR:?run hexchora join to provide the disk directory}:/home/iscsi_img
       # LIO 运行态 saveconfig：只挂载状态根下的配置文件（join 预先创建），持久化且不写入工作区；
       # targetcli 会把 /etc/rtslib-fb-target 目录设为 0600，不能挂载整个目录到状态根
-      - ${KURRENT_NODE_STATE_DIR:?run kurrent join to provide the node state root}/lio-target/saveconfig.json:/etc/rtslib-fb-target/saveconfig.json
+      - ${HEXCHORA_NODE_STATE_DIR:?run hexchora join to provide the node state root}/lio-target/saveconfig.json:/etc/rtslib-fb-target/saveconfig.json
     command:
       - sh
       - -c
@@ -54,7 +54,7 @@ services:
         exec targetclid                    # 起管理守并占住前台
 
   # ── 存储节点 Agent（控制面数据面接口）──
-  # 经 docker.sock 调度 storager-iscsi 容器；配置来源：../kurrent.yaml（kurrent join 生成/更新）
+  # 经 docker.sock 调度 storager-iscsi 容器；配置来源：../hexchora.yaml（hexchora join 生成/更新）
   storager-agent:
     build:
       context: ../agent
@@ -69,16 +69,16 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock   # 用来 exec 进后端容器（stgt/lio 由 Agent 驱动）
       - /etc/localtime:/etc/localtime:ro
-      # 盘镜像目录：宿主路径经 KURRENT_DISK_DIR 插值（kurrent.yaml spec.agent.diskDir 权威，join 注入）
-      - ${KURRENT_DISK_DIR:?run kurrent join to provide the disk directory}:/home/iscsi_img
-      - ${KURRENT_NODE_STATE_DIR:?run kurrent join to provide the node state root}/logs:/var/log/kurrent
+      # 盘镜像目录：宿主路径经 HEXCHORA_DISK_DIR 插值（hexchora.yaml spec.agent.diskDir 权威，join 注入）
+      - ${HEXCHORA_DISK_DIR:?run hexchora join to provide the disk directory}:/home/iscsi_img
+      - ${HEXCHORA_NODE_STATE_DIR:?run hexchora join to provide the node state root}/logs:/var/log/hexchora
       # 组件 PKI：本组件证书目录（可写，引导/轮换时落盘）；宿主路径在节点状态根下
-      - ${KURRENT_NODE_STATE_DIR:?run kurrent join to provide the node state root}/pki/agent-${KURRENT_AGENT_ID:?run kurrent join to provide the node identity}:/etc/kurrent/pki
+      - ${HEXCHORA_NODE_STATE_DIR:?run hexchora join to provide the node state root}/pki/agent-${HEXCHORA_AGENT_ID:?run hexchora join to provide the node identity}:/etc/hexchora/pki
       # 控制面 nginx 服务器证书（自签，作为 enroll/renew 的 TOFU 信任根；--cp-ca 可覆盖）
-      - ${KURRENT_CP_CA_FILE:?run kurrent join to provide the control-plane trust anchor}:/etc/kurrent/cp-ca.crt:ro
+      - ${HEXCHORA_CP_CA_FILE:?run hexchora join to provide the control-plane trust anchor}:/etc/hexchora/cp-ca.crt:ro
       # 节点声明式配置与身份状态：agent 挂载只读节点配置与身份文件
-      - ../kurrent.yaml:/etc/kurrent/kurrent.yaml:ro
-      - ${KURRENT_NODE_STATE_DIR:?run kurrent join to provide the node state root}/state:/etc/kurrent/state:ro
-      # 引导凭据目录：agent.token 由 kurrent join 写入；
+      - ../hexchora.yaml:/etc/hexchora/hexchora.yaml:ro
+      - ${HEXCHORA_NODE_STATE_DIR:?run hexchora join to provide the node state root}/state:/etc/hexchora/state:ro
+      # 引导凭据目录：agent.token 由 hexchora join 写入；
       # （本节点无 nvmet-host 组件，不产生派生凭据）
-      - ${KURRENT_NODE_STATE_DIR:?run kurrent join to provide the node state root}/bootstrap:/etc/kurrent/bootstrap
+      - ${HEXCHORA_NODE_STATE_DIR:?run hexchora join to provide the node state root}/bootstrap:/etc/hexchora/bootstrap

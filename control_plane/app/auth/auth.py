@@ -5,7 +5,7 @@
   1. X-Client-Cert-DN + X-Client-Class=human：nginx 443 mTLS 校验后按 issuer 注入；
      CN 必须存在于 state/users 表，组来自该文件（证书字段不承载组）
   2. Authorization: Bearer：管理 token（pki 台账校验，usage=admin）
-  3. Cookie kurrent_session：HMAC-SHA256 签名会话（滑动续期），浏览器登录态
+  3. Cookie hexchora_session：HMAC-SHA256 签名会话（滑动续期），浏览器登录态
 - 授权（authorize_request 路由依赖）：读请求 viewer 组即可，写请求需 admin 组
 - 主体类（principal.py）：路由声明允许类，全局依赖在认证前比对并拒绝越类访问
 - 审计：authenticate 把身份写入 operations.current_actor，record() 自动附加 actor
@@ -13,7 +13,7 @@
 信任前提：X-Client-Class 只由 nginx 在 mTLS SUCCESS 时按 issuer 注入；控制面只监听
 unix socket，客户端无法自带头绕过（P1）。证书不再解析 O 字段。
 
-开发模式：KURRENT_CP_INSECURE=1 显式放行（Identity=insecure/admin 组），生产严禁；
+开发模式：HEXCHORA_CP_INSECURE=1 显式放行（Identity=insecure/admin 组），生产严禁；
 不存在"未配置凭据即放行"的空放行路径。
 """
 
@@ -38,8 +38,8 @@ from . import audit
 log = logging.getLogger("control-plane")
 
 # __Host- 前缀：Secure + Path=/ + 无 Domain（浏览器强制约束，防子域注入）
-SESSION_COOKIE = "__Host-kurrent_session"
-LEGACY_SESSION_COOKIE = "kurrent_session"  # 无状态旧会话：仅用于登出时清除
+SESSION_COOKIE = "__Host-hexchora_session"
+LEGACY_SESSION_COOKIE = "hexchora_session"  # 无状态旧会话：仅用于登出时清除
 WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
 

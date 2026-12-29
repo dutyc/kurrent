@@ -12,7 +12,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
-	"kurrent/cli/internal/fsx"
+	"hexchora/cli/internal/fsx"
 	"math/big"
 	"net"
 	"net/http"

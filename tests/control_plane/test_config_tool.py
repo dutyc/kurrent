@@ -7,7 +7,7 @@ from control_plane.app.core import config_tool
 from control_plane.app.core import runtime_status
 
 
-MINIMAL = """apiVersion: kurrent.io/v1
+MINIMAL = """apiVersion: hexchora.io/v1
 kind: ControlPlaneConfiguration
 metadata:
   name: test-cp
@@ -44,7 +44,7 @@ def test_validate_reports_unknown_field(capsys):
 def test_show_dumps_defaults(capsys):
     assert config_tool.run("show", MINIMAL) == 0
     data = yaml.safe_load(capsys.readouterr().out)
-    assert data["apiVersion"] == "kurrent.io/v1"
+    assert data["apiVersion"] == "hexchora.io/v1"
     assert data["spec"]["auth"]["sessionTtlHours"] == 12
     assert data["spec"]["serverCert"]["rotateOnChange"] is False
     assert data["spec"]["crypto"]["tls"]["management"]["minVersion"] == "1.2"
@@ -60,7 +60,7 @@ def test_config_status_reports_effective_declaration(client, auth_headers):
     res = client.get("/config", headers=auth_headers)
     assert res.status_code == 200, res.text
     body = res.json()
-    assert body["apiVersion"] == "kurrent.io/v1"
+    assert body["apiVersion"] == "hexchora.io/v1"
     assert body["kind"] == "ControlPlaneConfiguration"
     assert body["spec"]["networking"]["interface"] == "eth-test0"
     assert body["spec"]["auth"]["sessionTtlHours"] == 12

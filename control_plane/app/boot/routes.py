@@ -80,7 +80,7 @@ def boot_phase(request: Request):
 @router.get("/boot/ipxe")
 @principal("anonymous")
 def boot_ipxe(request: Request):
-    """IPv6 首跳引导脚本（不鉴权、限速）：地址与端口只来自声明与 KURRENT_HTTPS_PORT。
+    """IPv6 首跳引导脚本（不鉴权、限速）：地址与端口只来自声明与 HEXCHORA_HTTPS_PORT。
 
     由 DHCPv6 option 59 下发给 iPXE 用户类；预置 controller_ip（裸 IPv6）、
     https-port 与 https-url（[addr] 形式）后直接 chain boot.ipxe.cfg，不经过 TFTP
@@ -745,7 +745,7 @@ def _boot_vars_json(payload: dict[str, Any]) -> dict[str, Any]:
 def _base_iqn_from_target(iqn: str | None) -> str:
     if iqn and ":" in iqn:
         return iqn.rsplit(":", 1)[0]
-    return "iqn.2026-07.com.controller"
+    return "iqn.2026-12.com.hexchora"
 
 
 def _credential_secret_for(worker_id: str) -> str | None:

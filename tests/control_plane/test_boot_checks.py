@@ -21,7 +21,7 @@ from control_plane.app.storage import operations
 def _write_self_signed(cert_dir: Path) -> None:
     cert_dir.mkdir(parents=True, exist_ok=True)
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "kurrent-test")])
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "hexchora-test")])
     now = datetime.datetime.now(datetime.timezone.utc)
     cert = (
         x509.CertificateBuilder()
@@ -255,7 +255,7 @@ def test_secure_boot_optional_and_degraded():
         "boot_ca_matches": True,
         "boot_https_port": 4443,
         "boot_ca_sha256": "a" * 64,
-        "signer": "CN=kurrent-firmware signing",
+        "signer": "CN=hexchora-firmware signing",
         "signer_present": True,
         "controller_source": "dynamic",
         "controller": None,

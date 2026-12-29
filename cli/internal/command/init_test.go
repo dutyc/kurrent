@@ -1,12 +1,12 @@
-// kurrent init / config print 沙盒测试：临时仓库 + fake docker，验证声明校验、
-// 应用（--config 其他路径 → control_plane/kurrent.yaml）、收敛启动调用序列、
+// hexchora init / config print 沙盒测试：临时仓库 + fake docker，验证声明校验、
+// 应用（--config 其他路径 → control_plane/hexchora.yaml）、收敛启动调用序列、
 // 模板输出与 example 同源。
 package command
 
 import (
 	"io"
-	"kurrent/cli/internal/deploy"
-	"kurrent/cli/internal/fsx"
+	"hexchora/cli/internal/deploy"
+	"hexchora/cli/internal/fsx"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,10 +15,10 @@ import (
 )
 
 // cpYAML 完整控制面声明（模板编辑后的形态：networking.interface + 地址族块）。
-const cpYAML = `apiVersion: kurrent.io/v1
+const cpYAML = `apiVersion: hexchora.io/v1
 kind: ControlPlaneConfiguration
 metadata:
-  name: kurrent-cp
+  name: hexchora-cp
 spec:
   networking:
     interface: enp3s0
@@ -29,10 +29,10 @@ spec:
       dns: 223.5.5.5
 `
 
-// writeControlPlaneConfig 把声明写入 control_plane/kurrent.yaml。
+// writeControlPlaneConfig 把声明写入 control_plane/hexchora.yaml。
 func writeControlPlaneConfig(t *testing.T, cpDir, content string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(cpDir, "kurrent.yaml"), []byte(content), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(cpDir, "hexchora.yaml"), []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -40,17 +40,17 @@ func writeControlPlaneConfig(t *testing.T, cpDir, content string) {
 func TestInitBasic(t *testing.T) {
 	repo, cp, _, logFile := newFakeRepo(t)
 	writeControlPlaneConfig(t, cp, cpYAML)
-	err := initRun(initOpts{dir: cp, configFile: filepath.Join(cp, "kurrent.yaml"), healthWait: 500 * time.Millisecond})
+	err := initRun(initOpts{dir: cp, configFile: filepath.Join(cp, "hexchora.yaml"), healthWait: 500 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}
 	// 声明原样保留（init 不改写用户文件）
-	data, err := os.ReadFile(filepath.Join(cp, "kurrent.yaml"))
+	data, err := os.ReadFile(filepath.Join(cp, "hexchora.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(data), "192.168.80.0/24") {
-		t.Error("kurrent.yaml was overwritten by init")
+		t.Error("hexchora.yaml was overwritten by init")
 	}
 	// 收敛序列：compose up -d（仓库根）→ restart 控制面 → restart dnsmasq
 	logData, err := os.ReadFile(logFile)
@@ -59,9 +59,9 @@ func TestInitBasic(t *testing.T) {
 	}
 	log := string(logData)
 	for _, want := range []string{
-		"FAKE-DOCKER " + repo + " compose --project-name kurrent up -d",
-		"FAKE-DOCKER " + repo + " compose --project-name kurrent restart kurrent-control-plane",
-		"FAKE-DOCKER " + repo + " compose --project-name kurrent restart kurrent-dnsmasq",
+		"FAKE-DOCKER " + repo + " compose --project-name hexchora up -d",
+		"FAKE-DOCKER " + repo + " compose --project-name hexchora restart hexchora-control-plane",
+		"FAKE-DOCKER " + repo + " compose --project-name hexchora restart hexchora-dnsmasq",
 	} {
 		if !strings.Contains(log, want) {
 			t.Errorf("docker call is missing %s\n%s", want, log)
@@ -97,7 +97,7 @@ func TestInitAdoptStateAllowsSharedStateRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := initRun(initOpts{
-		dir: cp, configFile: filepath.Join(cp, "kurrent.yaml"),
+		dir: cp, configFile: filepath.Join(cp, "hexchora.yaml"),
 		adoptState: true, healthWait: 100 * time.Millisecond,
 	}); err != nil {
 		t.Fatalf("shared-root adoption failed: %v", err)
@@ -125,7 +125,7 @@ func TestInitAdoptStateSkipsCompletedCopyDuringCleanupRetry(t *testing.T) {
 	_, cp, storager, _ := newFakeRepo(t)
 	writeControlPlaneConfig(t, cp, cpYAML)
 	opts := initOpts{
-		dir: cp, configFile: filepath.Join(cp, "kurrent.yaml"),
+		dir: cp, configFile: filepath.Join(cp, "hexchora.yaml"),
 		healthWait: 100 * time.Millisecond,
 	}
 	if err := initRun(opts); err != nil {
@@ -179,7 +179,7 @@ func TestInitAdoptStateRecoversAfterBootstrapFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	opts := initOpts{
-		dir: cp, configFile: filepath.Join(cp, "kurrent.yaml"),
+		dir: cp, configFile: filepath.Join(cp, "hexchora.yaml"),
 		adoptState: true, healthWait: 100 * time.Millisecond,
 	}
 	t.Setenv("FAKE_DOCKER_FAIL", "up -d")
@@ -249,7 +249,7 @@ func TestInitAdoptStatePreservesRunningStoragePKI(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := initRun(initOpts{
-		dir: cp, configFile: filepath.Join(cp, "kurrent.yaml"),
+		dir: cp, configFile: filepath.Join(cp, "hexchora.yaml"),
 		adoptState: true, healthWait: 100 * time.Millisecond,
 	}); err != nil {
 		t.Fatalf("shared-root adoption failed: %v", err)
@@ -288,7 +288,7 @@ func TestInitAdoptStateResumesInterruptedAdoption(t *testing.T) {
 		t.Fatal(err)
 	}
 	opts := initOpts{
-		dir: cp, configFile: filepath.Join(cp, "kurrent.yaml"),
+		dir: cp, configFile: filepath.Join(cp, "hexchora.yaml"),
 		adoptState: true, healthWait: 100 * time.Millisecond,
 	}
 	if err := initRun(opts); err == nil || !strings.Contains(err.Error(), "migrate legacy node state") {
@@ -334,11 +334,11 @@ func TestInitAdoptStateResumesInterruptedAdoption(t *testing.T) {
 }
 
 func TestInitIdempotentRerun(t *testing.T) {
-	// 声明收敛语义（配置即声明）：kurrent.yaml 已存在 = 正常重跑（改声明后重跑生效），不拒绝
+	// 声明收敛语义（配置即声明）：hexchora.yaml 已存在 = 正常重跑（改声明后重跑生效），不拒绝
 	_, cp, _, _ := newFakeRepo(t)
 	writeControlPlaneConfig(t, cp, cpYAML)
 	for i := 0; i < 2; i++ {
-		if err := initRun(initOpts{dir: cp, configFile: filepath.Join(cp, "kurrent.yaml"), healthWait: 500 * time.Millisecond}); err != nil {
+		if err := initRun(initOpts{dir: cp, configFile: filepath.Join(cp, "hexchora.yaml"), healthWait: 500 * time.Millisecond}); err != nil {
 			t.Fatalf("rerun #%d failed: %v", i+1, err)
 		}
 	}
@@ -346,7 +346,7 @@ func TestInitIdempotentRerun(t *testing.T) {
 
 func TestInitMissingConfig(t *testing.T) {
 	_, cp, _, _ := newFakeRepo(t)
-	err := initRun(initOpts{dir: cp, configFile: filepath.Join(cp, "kurrent.yaml")})
+	err := initRun(initOpts{dir: cp, configFile: filepath.Join(cp, "hexchora.yaml")})
 	if err == nil || !strings.Contains(err.Error(), "print init-defaults") {
 		t.Fatalf("err = %v, want print init-defaults guidance", err)
 	}
@@ -358,23 +358,23 @@ func TestInitAppliesExternalConfig(t *testing.T) {
 	if err := os.WriteFile(external, []byte(cpYAML), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// --config 指向其他路径：校验后应用为 control_plane/kurrent.yaml（compose 挂载权威位）
+	// --config 指向其他路径：校验后应用为 control_plane/hexchora.yaml（compose 挂载权威位）
 	if err := initRun(initOpts{dir: cp, configFile: external, healthWait: 500 * time.Millisecond}); err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(filepath.Join(cp, "kurrent.yaml"))
+	data, err := os.ReadFile(filepath.Join(cp, "hexchora.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(data), "192.168.80.0/24") {
-		t.Error("the external declaration was not applied to control_plane/kurrent.yaml")
+		t.Error("the external declaration was not applied to control_plane/hexchora.yaml")
 	}
 }
 
 func TestInitValidatesSubnet(t *testing.T) {
 	_, cp, _, _ := newFakeRepo(t)
 	writeControlPlaneConfig(t, cp, strings.Replace(cpYAML, "192.168.80.0/24", "192.168.80.0", 1))
-	err := initRun(initOpts{dir: cp, configFile: filepath.Join(cp, "kurrent.yaml")})
+	err := initRun(initOpts{dir: cp, configFile: filepath.Join(cp, "hexchora.yaml")})
 	if err == nil || !strings.Contains(err.Error(), "CIDR") {
 		t.Fatalf("err = %v, want CIDR error", err)
 	}
@@ -383,7 +383,7 @@ func TestInitValidatesSubnet(t *testing.T) {
 func TestInitValidatesDhcpRange(t *testing.T) {
 	_, cp, _, _ := newFakeRepo(t)
 	writeControlPlaneConfig(t, cp, strings.Replace(cpYAML, "192.168.80.50,192.168.80.100", "192.168.80.50", 1))
-	err := initRun(initOpts{dir: cp, configFile: filepath.Join(cp, "kurrent.yaml")})
+	err := initRun(initOpts{dir: cp, configFile: filepath.Join(cp, "hexchora.yaml")})
 	if err == nil || !strings.Contains(err.Error(), "dhcpRange") {
 		t.Fatalf("err = %v, want dhcpRange error", err)
 	}
@@ -392,7 +392,7 @@ func TestInitValidatesDhcpRange(t *testing.T) {
 func TestInitValidatesGatewayDNS(t *testing.T) {
 	_, cp, _, _ := newFakeRepo(t)
 	writeControlPlaneConfig(t, cp, strings.Replace(cpYAML, "192.168.80.2", "not-an-ip", 1))
-	err := initRun(initOpts{dir: cp, configFile: filepath.Join(cp, "kurrent.yaml")})
+	err := initRun(initOpts{dir: cp, configFile: filepath.Join(cp, "hexchora.yaml")})
 	if err == nil || !strings.Contains(err.Error(), "gateway") {
 		t.Fatalf("err = %v, want gateway error", err)
 	}
@@ -401,7 +401,7 @@ func TestInitValidatesGatewayDNS(t *testing.T) {
 func TestInitMissingNetworkingKeys(t *testing.T) {
 	_, cp, _, _ := newFakeRepo(t)
 	writeControlPlaneConfig(t, cp, strings.Replace(cpYAML, "    interface: enp3s0\n", "", 1))
-	err := initRun(initOpts{dir: cp, configFile: filepath.Join(cp, "kurrent.yaml")})
+	err := initRun(initOpts{dir: cp, configFile: filepath.Join(cp, "hexchora.yaml")})
 	if err == nil || !strings.Contains(err.Error(), "spec.networking.interface") {
 		t.Fatalf("err = %v, want a missing networking.interface error", err)
 	}
@@ -411,7 +411,7 @@ func TestInitRejectsInterfaceWhitespace(t *testing.T) {
 	_, cp, _, _ := newFakeRepo(t)
 	writeControlPlaneConfig(t, cp, strings.Replace(cpYAML,
 		"    interface: enp3s0\n", "    interface: \" enp3s0 \"\n", 1))
-	err := initRun(initOpts{dir: cp, configFile: filepath.Join(cp, "kurrent.yaml")})
+	err := initRun(initOpts{dir: cp, configFile: filepath.Join(cp, "hexchora.yaml")})
 	if err == nil || !strings.Contains(err.Error(), "spec.networking.interface") ||
 		!strings.Contains(err.Error(), "without whitespace") {
 		t.Fatalf("err = %v, want interface whitespace error", err)
@@ -427,10 +427,10 @@ const cpYAMLIPv6 = cpYAML + `    ipv6:
 `
 
 // cpYAMLIPv6Only 仅声明 IPv6 地址族（无 ipv4 块）。
-const cpYAMLIPv6Only = `apiVersion: kurrent.io/v1
+const cpYAMLIPv6Only = `apiVersion: hexchora.io/v1
 kind: ControlPlaneConfiguration
 metadata:
-  name: kurrent-cp
+  name: hexchora-cp
 spec:
   networking:
     interface: enp3s0
@@ -442,10 +442,10 @@ spec:
 `
 
 // cpYAMLLegacyFlat 旧平铺 IPv4 字段（必须拒绝）。
-const cpYAMLLegacyFlat = `apiVersion: kurrent.io/v1
+const cpYAMLLegacyFlat = `apiVersion: hexchora.io/v1
 kind: ControlPlaneConfiguration
 metadata:
-  name: kurrent-cp
+  name: hexchora-cp
 spec:
   networking:
     interface: enp3s0
@@ -456,20 +456,20 @@ spec:
 `
 
 // cpYAMLNoFamily 只有 interface、没有任何地址族块（必须拒绝）。
-const cpYAMLNoFamily = `apiVersion: kurrent.io/v1
+const cpYAMLNoFamily = `apiVersion: hexchora.io/v1
 kind: ControlPlaneConfiguration
 metadata:
-  name: kurrent-cp
+  name: hexchora-cp
 spec:
   networking:
     interface: enp3s0
 `
 
 // cpYAMLNetworkingScalar spec.networking 不是 mapping（必须拒绝）。
-const cpYAMLNetworkingScalar = `apiVersion: kurrent.io/v1
+const cpYAMLNetworkingScalar = `apiVersion: hexchora.io/v1
 kind: ControlPlaneConfiguration
 metadata:
-  name: kurrent-cp
+  name: hexchora-cp
 spec:
   networking: disabled
 `
@@ -478,7 +478,7 @@ func TestInitAcceptsIPv4IPv6Networking(t *testing.T) {
 	_, cp, _, _ := newFakeRepo(t)
 	writeControlPlaneConfig(t, cp, cpYAMLIPv6)
 	if err := initRun(initOpts{
-		dir: cp, configFile: filepath.Join(cp, "kurrent.yaml"), healthWait: 100 * time.Millisecond,
+		dir: cp, configFile: filepath.Join(cp, "hexchora.yaml"), healthWait: 100 * time.Millisecond,
 	}); err != nil {
 		t.Fatalf("valid IPv4+IPv6 declaration rejected: %v", err)
 	}
@@ -488,11 +488,11 @@ func TestInitAcceptsIPv6OnlyNetworking(t *testing.T) {
 	_, cp, _, _ := newFakeRepo(t)
 	writeControlPlaneConfig(t, cp, cpYAMLIPv6Only)
 	if err := initRun(initOpts{
-		dir: cp, configFile: filepath.Join(cp, "kurrent.yaml"), healthWait: 100 * time.Millisecond,
+		dir: cp, configFile: filepath.Join(cp, "hexchora.yaml"), healthWait: 100 * time.Millisecond,
 	}); err != nil {
 		t.Fatalf("valid IPv6-only declaration rejected: %v", err)
 	}
-	if err := validateControlPlaneConfig([]byte(cpYAML), "kurrent.yaml"); err != nil {
+	if err := validateControlPlaneConfig([]byte(cpYAML), "hexchora.yaml"); err != nil {
 		t.Fatalf("valid IPv4-only declaration rejected: %v", err)
 	}
 }
@@ -804,7 +804,7 @@ func TestValidateControlPlaneConfigIPv6(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := validateControlPlaneConfig([]byte(tc.body), "kurrent.yaml")
+			err := validateControlPlaneConfig([]byte(tc.body), "hexchora.yaml")
 			if tc.wantErr == "" {
 				if err != nil {
 					t.Fatalf("unexpected error: %v", err)
@@ -862,12 +862,12 @@ func captureStdout(t *testing.T, fn func()) string {
 
 func TestPrintInitDefaults(t *testing.T) {
 	got := captureStdout(t, func() { cmdConfig([]string{"print", "init-defaults"}) })
-	example, err := os.ReadFile(filepath.Join("..", "..", "..", "control_plane", "kurrent.yaml.example"))
+	example, err := os.ReadFile(filepath.Join("..", "..", "..", "control_plane", "hexchora.yaml.example"))
 	if err != nil {
 		t.Fatalf("read example: %v", err)
 	}
 	if got != string(example) {
-		t.Errorf("print init-defaults output differs from kurrent.yaml.example (edit the example first)")
+		t.Errorf("print init-defaults output differs from hexchora.yaml.example (edit the example first)")
 	}
 	for _, want := range []string{
 		"kind: ControlPlaneConfiguration", "interface:", "ipv4:", "dhcpRange:", "bootstrapTokenTtlMinutes:",
@@ -896,12 +896,12 @@ func TestPrintInitDefaults(t *testing.T) {
 
 func TestPrintNodeDefaults(t *testing.T) {
 	got := captureStdout(t, func() { cmdConfig([]string{"print", "node-defaults"}) })
-	example, err := os.ReadFile(filepath.Join("..", "..", "..", "storager", "kurrent.yaml.example"))
+	example, err := os.ReadFile(filepath.Join("..", "..", "..", "storager", "hexchora.yaml.example"))
 	if err != nil {
 		t.Fatalf("read example: %v", err)
 	}
 	if got != string(example) {
-		t.Errorf("print node-defaults output differs from kurrent.yaml.example (edit the example first)")
+		t.Errorf("print node-defaults output differs from hexchora.yaml.example (edit the example first)")
 	}
 	for _, want := range []string{
 		"kind: NodeConfiguration", "backend:", "diskDir:", "nqnBase:", "controlPlane:",
@@ -934,12 +934,12 @@ func TestInitFullSchemaValidationFailureDoesNotApply(t *testing.T) {
 		!strings.Contains(err.Error(), "unknownField") {
 		t.Fatalf("err = %v, want full validation failure with field errors", err)
 	}
-	data, _ := os.ReadFile(filepath.Join(cp, "kurrent.yaml"))
+	data, _ := os.ReadFile(filepath.Join(cp, "hexchora.yaml"))
 	if !strings.Contains(string(data), "192.168.80.50,192.168.80.100") {
-		t.Error("validation failed but control_plane/kurrent.yaml was overwritten")
+		t.Error("validation failed but control_plane/hexchora.yaml was overwritten")
 	}
 	log := readLog(t, logFile)
-	if strings.Contains(log, "up -d") || strings.Contains(log, "compose --project-name kurrent restart") {
+	if strings.Contains(log, "up -d") || strings.Contains(log, "compose --project-name hexchora restart") {
 		t.Errorf("the control plane was started despite the validation failure:\n%s", log)
 	}
 }
@@ -957,15 +957,15 @@ func TestInitRollsBackOnHealthFailure(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "rolled back to the previous declaration") {
 		t.Fatalf("err = %v, want rollback guidance", err)
 	}
-	data, _ := os.ReadFile(filepath.Join(cp, "kurrent.yaml"))
+	data, _ := os.ReadFile(filepath.Join(cp, "hexchora.yaml"))
 	if !strings.Contains(string(data), "192.168.80.50,192.168.80.100") {
 		t.Error("the previous declaration was not restored after the health check failure")
 	}
 	log := readLog(t, logFile)
-	if n := strings.Count(log, "compose --project-name kurrent restart kurrent-control-plane"); n < 2 {
+	if n := strings.Count(log, "compose --project-name hexchora restart hexchora-control-plane"); n < 2 {
 		t.Errorf("expected restart on apply plus restart on rollback, got %d:\n%s", n, log)
 	}
-	if !strings.Contains(log, "compose --project-name kurrent restart kurrent-dnsmasq") {
+	if !strings.Contains(log, "compose --project-name hexchora restart hexchora-dnsmasq") {
 		t.Errorf("dnsmasq must be restarted to load the old conf after rollback:\n%s", log)
 	}
 }
@@ -983,7 +983,7 @@ func TestInitFailsWhenDnsmasqDoesNotStayRunning(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "dnsmasq did not stay running") {
 		t.Fatalf("err = %v, want a dnsmasq startup failure", err)
 	}
-	data, _ := os.ReadFile(filepath.Join(cp, "kurrent.yaml"))
+	data, _ := os.ReadFile(filepath.Join(cp, "hexchora.yaml"))
 	if !strings.Contains(string(data), "192.168.80.50,192.168.80.100") {
 		t.Error("the previous declaration was not restored after the dnsmasq startup failure")
 	}
@@ -1015,10 +1015,10 @@ func readLog(t *testing.T, path string) string {
 func TestInitCreatesMasterKeyIdempotently(t *testing.T) {
 	_, cp, _, _ := newFakeRepo(t)
 	writeControlPlaneConfig(t, cp, cpYAML)
-	if err := initRun(initOpts{dir: cp, configFile: filepath.Join(cp, "kurrent.yaml"), healthWait: 500 * time.Millisecond}); err != nil {
+	if err := initRun(initOpts{dir: cp, configFile: filepath.Join(cp, "hexchora.yaml"), healthWait: 500 * time.Millisecond}); err != nil {
 		t.Fatal(err)
 	}
-	keyPath := filepath.Join(fsx.UserHomeDir(), ".config", "kurrent", "ca-master.key")
+	keyPath := filepath.Join(fsx.UserHomeDir(), ".config", "hexchora", "ca-master.key")
 	data, err := os.ReadFile(keyPath)
 	if err != nil {
 		t.Fatal(err)
@@ -1030,7 +1030,7 @@ func TestInitCreatesMasterKeyIdempotently(t *testing.T) {
 	if err != nil || fi.Mode().Perm() != 0o600 {
 		t.Fatalf("master key mode = %v, %v; want 0600", fi.Mode().Perm(), err)
 	}
-	if err := initRun(initOpts{dir: cp, configFile: filepath.Join(cp, "kurrent.yaml"), healthWait: 500 * time.Millisecond}); err != nil {
+	if err := initRun(initOpts{dir: cp, configFile: filepath.Join(cp, "hexchora.yaml"), healthWait: 500 * time.Millisecond}); err != nil {
 		t.Fatal(err)
 	}
 	after, _ := os.ReadFile(keyPath)

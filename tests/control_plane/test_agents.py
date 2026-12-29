@@ -146,7 +146,7 @@ class TestAgentCrud:
 
     def test_requires_token(self, client, monkeypatch, agent_payload):
         """无凭据 401（关闭开发模式；认证器链行为见 test_auth.py）。"""
-        monkeypatch.setenv("KURRENT_CP_INSECURE", "")
+        monkeypatch.setenv("HEXCHORA_CP_INSECURE", "")
         assert client.get("/agents").status_code == 401
         assert client.post("/agents", json=agent_payload).status_code == 401
 
@@ -195,7 +195,7 @@ class TestAgentProbe:
     def test_probe_derives_params(self, client, auth_headers, monkeypatch):
         monkeypatch.setattr(AgentClient, "healthz", lambda self: {"status": "ok"})
         monkeypatch.setattr(AgentClient, "capabilities", lambda self: {
-            "backend": "lio", "cd": True, "base_nqn": "nqn.2026-07.com.test",
+            "backend": "lio", "cd": True, "base_nqn": "nqn.2026-12.com.test",
         })
         res = client.post("/agents/probe", json={
             "base_url": "http://ag-probe:8000",
@@ -206,7 +206,7 @@ class TestAgentProbe:
         assert body["tags"] == ["storage"]  # tags 纯人工标签：后端类型不进 tags
         assert body["storager_ip"] == "ag-probe"
         assert body["backend"] == "lio"  # 后端类型单独返回（/boot-vars 实时查 capabilities 判定）
-        assert body["base_nqn"] == "nqn.2026-07.com.test"
+        assert body["base_nqn"] == "nqn.2026-12.com.test"
         # 不落盘：agents 列表仍为空
         assert client.get("/agents", headers=auth_headers).json() == []
 
@@ -302,7 +302,7 @@ class TestAgentLuns:
     def test_create_disk_lun(self, client, auth_headers, agent_payload, mock_agent_client):
         client.post("/agents", json=agent_payload, headers=auth_headers)
         res = client.post("/agents/a1b2c3d4e5f6/luns/disk", json={
-            "iqn": "iqn.2026-07.com.test:worker-01.ubuntu",
+            "iqn": "iqn.2026-12.com.test:worker-01.ubuntu",
             "filename": "worker-01.ubuntu.img",
             "master": "ubuntu-24.04-master",
         }, headers=auth_headers)
@@ -325,7 +325,7 @@ class TestAgentLuns:
         agent_payload["enabled"] = False
         client.post("/agents", json=agent_payload, headers=auth_headers)
         res = client.post("/agents/a1b2c3d4e5f6/luns/disk", json={
-            "iqn": "iqn.2026-07.com.test:worker-01.ubuntu",
+            "iqn": "iqn.2026-12.com.test:worker-01.ubuntu",
             "filename": "worker-01.ubuntu.img",
             "master": "ubuntu-24.04-master",
         }, headers=auth_headers)
@@ -531,7 +531,7 @@ class TestMasterTags:
 
     def test_master_tag_requires_token(self, client, monkeypatch, agent_payload):
         """无凭据 401（关闭开发模式；认证器链行为见 test_auth.py）。"""
-        monkeypatch.setenv("KURRENT_CP_INSECURE", "")
+        monkeypatch.setenv("HEXCHORA_CP_INSECURE", "")
         assert client.put("/agents/a1b2c3d4e5f6/masters/x/tag", json={"os": "ubuntu"}).status_code == 401
         assert client.delete("/agents/a1b2c3d4e5f6/masters/x/tag").status_code == 401
 
@@ -614,15 +614,15 @@ class TestAgentLunOwnership:
             "worker-01": {
                 "disks": [
                     {
-                        "iqn": "iqn.2026-07.com.kurrent:w1.ubuntu.t1",
-                        "nqn": "nqn.2026-07.com.kurrent:w1.ubuntu.t1",
+                        "iqn": "iqn.2026-12.com.hexchora:w1.ubuntu.t1",
+                        "nqn": "nqn.2026-12.com.hexchora:w1.ubuntu.t1",
                         "agent": "a1b2c3d4e5f6",
                         "os": "ubuntu", "os_version": "24.04", "os_tag": "t1", "remark": "lab",
                         "source": {"type": "master", "name": "ubuntu.img"},
                     },
                     {
-                        "iqn": "iqn.2026-07.com.kurrent:w1.alma.t2",
-                        "nqn": "nqn.2026-07.com.kurrent:w1.alma.t2",
+                        "iqn": "iqn.2026-12.com.hexchora:w1.alma.t2",
+                        "nqn": "nqn.2026-12.com.hexchora:w1.alma.t2",
                         "agent": "bbbbbbbbbbbb",
                         "os": "alma", "os_version": "9", "os_tag": "t2", "remark": "",
                         "source": {"type": "master", "name": "alma.img"},
@@ -631,20 +631,20 @@ class TestAgentLunOwnership:
             },
             "worker-02": {
                 "disks": [{
-                    "iqn": "iqn.2026-07.com.kurrent:w2.ubuntu.t2",
-                    "nqn": "nqn.2026-07.com.kurrent:w2.ubuntu.t2",
+                    "iqn": "iqn.2026-12.com.hexchora:w2.ubuntu.t2",
+                    "nqn": "nqn.2026-12.com.hexchora:w2.ubuntu.t2",
                     "agent": "a1b2c3d4e5f6",
                     "os": "ubuntu", "os_version": "24.04", "os_tag": "t2", "remark": "",
                     "source": {"type": "master", "name": "ubuntu.img"},
                 }],
                 "cd": {
-                    "iqn": "iqn.2026-07.com.kurrent:w2.cd",
-                    "nqn": "nqn.2026-07.com.kurrent:w2.cd",
+                    "iqn": "iqn.2026-12.com.hexchora:w2.cd",
+                    "nqn": "nqn.2026-12.com.hexchora:w2.cd",
                     "agent": "a1b2c3d4e5f6",
                 },
             },
             "worker-03": {
-                "cd": {"iqn": "iqn.2026-07.com.kurrent:w3.cd", "agent": "bbbbbbbbbbbb"},
+                "cd": {"iqn": "iqn.2026-12.com.hexchora:w3.cd", "agent": "bbbbbbbbbbbb"},
             },
         }
         monkeypatch.setattr(routes_agents.workers_repo, "load", lambda: ledger)
@@ -657,12 +657,12 @@ class TestAgentLunOwnership:
         disk = next(b for b in bindings if b["os_tag"] == "t1")
         assert disk["worker_id"] == "worker-01" and disk["kind"] == "disk"
         assert disk["os"] == "ubuntu" and disk["os_version"] == "24.04" and disk["remark"] == "lab"
-        assert disk["iqn"] == "iqn.2026-07.com.kurrent:w1.ubuntu.t1"
-        assert disk["nqn"] == "nqn.2026-07.com.kurrent:w1.ubuntu.t1"
+        assert disk["iqn"] == "iqn.2026-12.com.hexchora:w1.ubuntu.t1"
+        assert disk["nqn"] == "nqn.2026-12.com.hexchora:w1.ubuntu.t1"
         assert disk["aliases"] == [disk["iqn"], disk["nqn"]]
         cd = next(b for b in bindings if b["kind"] == "cd")
         assert cd["worker_id"] == "worker-02"
-        assert cd["aliases"] == ["iqn.2026-07.com.kurrent:w2.cd", "nqn.2026-07.com.kurrent:w2.cd"]
+        assert cd["aliases"] == ["iqn.2026-12.com.hexchora:w2.cd", "nqn.2026-12.com.hexchora:w2.cd"]
         assert all(b["worker_id"] != "worker-03" for b in bindings)
         assert body["master_uses"] == {"ubuntu.img": ["worker-01", "worker-02"]}
 

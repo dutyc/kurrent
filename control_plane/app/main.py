@@ -65,7 +65,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="Kurrent Control Plane",
+    title="Hexchora Control Plane",
     lifespan=lifespan,
     # 全路由主体类比对先于各路由的认证依赖执行（越类 403）
     dependencies=[Depends(enforce_principal)],
@@ -122,7 +122,7 @@ except Exception as exc:
     log.exception("dnsmasq: failed to rebuild dhcp-hosts projection")
     runtime_status.record_error("failed to rebuild the dhcp-hosts projection", exc)
 
-# 派生件按声明生成；失败记录到 runtime_status（/healthz 503 → kurrent init 回滚声明）
+# 派生件按声明生成；失败记录到 runtime_status（/healthz 503 → hexchora init 回滚声明）
 runtime_status.reset()
 
 # 启动时按 spec.networking 生成 dnsmasq.conf（yml 是权威，conf 为派生物）

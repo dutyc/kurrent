@@ -20,7 +20,7 @@ def gen_pki_dir(target: Path, serving_sans=("127.0.0.1",)) -> Path:
     """在 target 下生成 ca.crt / ca-control.crt / ca-nodes.crt + client.crt/key。"""
     target.mkdir(parents=True, exist_ok=True)
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "kurrent-test-ca")])
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "hexchora-test-ca")])
     now = datetime.datetime.now(datetime.timezone.utc)
     ca = (x509.CertificateBuilder().subject_name(name).issuer_name(name)
           .public_key(key.public_key()).serial_number(x509.random_serial_number())

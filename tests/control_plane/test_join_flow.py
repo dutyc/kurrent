@@ -354,7 +354,7 @@ class TestTokenEndpoint:
 
     def test_requires_bearer(self, client, tmp_pki, monkeypatch):
         """无凭据 401（关闭开发模式；认证器链行为见 test_auth.py）。"""
-        monkeypatch.setenv("KURRENT_CP_INSECURE", "")
+        monkeypatch.setenv("HEXCHORA_CP_INSECURE", "")
         resp = client.post("/pki/tokens", json={"agent_id": "456789abcdef"})
         assert resp.status_code == 401
 
@@ -542,7 +542,7 @@ class TestServingSansDerivation:
         assert resp.status_code == 201, resp.text
         san = _san_values(resp.json()["certificates"]["serving.crt"])
         assert san.get_values_for_type(x509.IPAddress) == []
-        assert san.get_values_for_type(x509.DNSName) == ["kurrent-nvmet-host"]
+        assert san.get_values_for_type(x509.DNSName) == ["hexchora-nvmet-host"]
 
     def test_ipv6_base_url_serving_san_is_ip_literal(self, client, tmp_pki):
         token = _token(tmp_pki, "c0ffeeabcdea")

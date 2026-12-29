@@ -133,7 +133,7 @@ def _get(port: int, ctx: ssl.SSLContext) -> int:
 @pytest.fixture()
 def gate_server(tmp_path, monkeypatch):
     monkeypatch.delenv(security.INSECURE_ENV, raising=False)
-    ca_key, ca_cert = _ca("kurrent-ca-control")
+    ca_key, ca_cert = _ca("hexchora-ca-control")
     _write(tmp_path / "ca-control.crt", _cert_pem(ca_cert))
     server_key, server_cert = _leaf(ca_key, ca_cert, "localhost",
                                     ExtendedKeyUsageOID.SERVER_AUTH,
@@ -162,7 +162,7 @@ def gate_server(tmp_path, monkeypatch):
     def probe(request: Request):
         ident = security.verify_peer(
             request.scope, allowed_cns={"control-plane"},
-            issuer_cn="kurrent-ca-control", crl_kind="control", store=store)
+            issuer_cn="hexchora-ca-control", crl_kind="control", store=store)
         return {"cn": ident.cn}
 
     security.install_peer_cert_hook()
@@ -214,7 +214,7 @@ def test_revocation_applies_without_restart(gate_server):
 
 def test_cert_from_other_ca_rejected_at_handshake(gate_server):
     tmp = gate_server["tmp"]
-    other_key, other_ca = _ca("kurrent-ca-users")
+    other_key, other_ca = _ca("hexchora-ca-users")
     key, cert = _leaf(other_key, other_ca, "control-plane",
                       ExtendedKeyUsageOID.CLIENT_AUTH)
     _write(tmp / "other.crt", _cert_pem(cert))

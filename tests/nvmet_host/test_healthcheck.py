@@ -1,4 +1,4 @@
-"""nvmet-host 健康检查 UDS mTLS 身份：服务端身份使用 kurrent-nvmet-host。"""
+"""nvmet-host 健康检查 UDS mTLS 身份：服务端身份使用 hexchora-nvmet-host。"""
 
 import datetime
 import importlib.util
@@ -24,7 +24,7 @@ def _load():
     return module
 
 
-def test_uds_healthcheck_uses_kurrent_nvmet_host_identity(monkeypatch):
+def test_uds_healthcheck_uses_hexchora_nvmet_host_identity(monkeypatch):
     hc = _load()
     calls = {}
 
@@ -45,11 +45,11 @@ def test_uds_healthcheck_uses_kurrent_nvmet_host_identity(monkeypatch):
 
     monkeypatch.setattr(hc.socket, "socket", lambda *args, **kwargs: FakeSock())
     conn = hc.UnixHTTPSConnection(
-        "/run/kurrent/nvmet/nvmet-host.sock", FakeContext(), 3.0)
-    assert conn.host == "kurrent-nvmet-host"
+        "/run/hexchora/nvmet/nvmet-host.sock", FakeContext(), 3.0)
+    assert conn.host == "hexchora-nvmet-host"
     conn.connect()
-    assert calls["server_hostname"] == "kurrent-nvmet-host"
-    assert calls["path"] == "/run/kurrent/nvmet/nvmet-host.sock"
+    assert calls["server_hostname"] == "hexchora-nvmet-host"
+    assert calls["path"] == "/run/hexchora/nvmet/nvmet-host.sock"
     assert conn.sock == "wrapped"
 
 
@@ -58,7 +58,7 @@ def _write_pki(pki_dir: Path, *, server_san: str) -> tuple[Path, Path, Path]:
     pki_dir.mkdir(parents=True, exist_ok=True)
     now = datetime.datetime.now(datetime.timezone.utc)
     ca_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "kurrent-test-ca")])
+    ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "hexchora-test-ca")])
     ca_cert = (
         x509.CertificateBuilder()
         .subject_name(ca_name).issuer_name(ca_name)
@@ -183,7 +183,7 @@ def _start_health_server(sock_path: Path, server_crt: Path, server_key: Path, ca
 
 @pytest.mark.parametrize(
     ("server_san", "want_rc"),
-    [("kurrent-nvmet-host", 0), ("wrong-host.example", 1)],
+    [("hexchora-nvmet-host", 0), ("wrong-host.example", 1)],
 )
 def test_healthcheck_real_uds_mtls_and_server_san(tmp_path, monkeypatch, server_san, want_rc):
     hc = _load()

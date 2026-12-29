@@ -1,4 +1,4 @@
-// host_check.go：宿主机只读基线检查（kurrent host check 与 join 的存储节点预检共用）。
+// host_check.go：宿主机只读基线检查（hexchora host check 与 join 的存储节点预检共用）。
 //
 // 监听面、Docker 守护进程与防火墙检查对两种角色都生效（端口白名单按角色区分）；
 // control 另查控制面容器暴露面与凭据权限，storage 另查内核 nvmet 前置。
@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"kurrent/cli/internal/deploy"
+	"hexchora/cli/internal/deploy"
 	"net"
 	"net/url"
 	"os"
@@ -108,14 +108,14 @@ func (e HostEnv) configFile(root string) string {
 	if e.ConfigFile != "" {
 		return e.ConfigFile
 	}
-	return filepath.Join(root, "control_plane", "kurrent.yaml")
+	return filepath.Join(root, "control_plane", "hexchora.yaml")
 }
 
 func (e HostEnv) nodeConfigFile(root string) string {
 	if e.NodeConfigFile != "" {
 		return e.NodeConfigFile
 	}
-	return filepath.Join(root, "storager", "kurrent.yaml")
+	return filepath.Join(root, "storager", "hexchora.yaml")
 }
 
 func (e HostEnv) moduleRoot() string {
@@ -217,7 +217,7 @@ func InferHostRole(env HostEnv) (HostRole, error) {
 	control, storage := false, false
 	for _, c := range parseComposePS(out) {
 		switch c.service {
-		case "kurrent-control-plane", "kurrent-dnsmasq", "kurrent-nginx":
+		case "hexchora-control-plane", "hexchora-dnsmasq", "hexchora-nginx":
 			control = true
 		case "storager-agent", "storager-iscsi", "nvmet-host":
 			storage = true
@@ -231,7 +231,7 @@ func InferHostRole(env HostEnv) (HostRole, error) {
 	case storage:
 		return RoleStorage, nil
 	}
-	return "", fmt.Errorf("no Kurrent containers are running; pass --role control|storage|all")
+	return "", fmt.Errorf("no Hexchora containers are running; pass --role control|storage|all")
 }
 
 func RunHostChecks(env HostEnv, root string, role HostRole) HostReport {
@@ -482,8 +482,8 @@ func allowedPorts(role HostRole) (tcp, udp map[string]bool) {
 		// 管理面与安全启动引导面端口可经 compose 环境变量改，默认 443/4443；
 		// 53 为 DNS，80 为 WebUI 入口
 		for _, p := range []string{"53", "80",
-			envPort("KURRENT_HTTPS_PORT", "443"),
-			envPort("KURRENT_BOOT_HTTPS_PORT", "4443")} {
+			envPort("HEXCHORA_HTTPS_PORT", "443"),
+			envPort("HEXCHORA_BOOT_HTTPS_PORT", "4443")} {
 			tcp[p] = true
 		}
 		// 53 为 DNS，67 为 DHCPv4，69 为 TFTP，547 为 DHCPv6 服务端口
@@ -559,7 +559,7 @@ func listComposeContainers(env HostEnv) ([]composeContainer, bool) {
 
 func controlPlaneExposureCheck(env HostEnv, containers []composeContainer) HostCheck {
 	c := HostCheck{ID: "control.control-plane", Title: "control plane exposure"}
-	cp, ok := findComposeService(containers, "kurrent-control-plane")
+	cp, ok := findComposeService(containers, "hexchora-control-plane")
 	if !ok {
 		c.Status = checkSkip
 		c.Detail = "the control plane container is not running"
@@ -582,7 +582,7 @@ func publishedToHost(ports string) bool {
 
 func dockerSocketCheck(env HostEnv, containers []composeContainer) HostCheck {
 	c := HostCheck{ID: "control.docker-socket", Title: "docker.sock mount"}
-	cp, ok := findComposeService(containers, "kurrent-control-plane")
+	cp, ok := findComposeService(containers, "hexchora-control-plane")
 	if !ok {
 		c.Status = checkSkip
 		c.Detail = "the control plane container is not running"
@@ -607,7 +607,7 @@ func dockerSocketCheck(env HostEnv, containers []composeContainer) HostCheck {
 
 func nginxPKICheck(env HostEnv, containers []composeContainer) HostCheck {
 	c := HostCheck{ID: "control.nginx-pki", Title: "nginx PKI mounts"}
-	webui, ok := findComposeService(containers, "kurrent-nginx")
+	webui, ok := findComposeService(containers, "hexchora-nginx")
 	if !ok {
 		c.Status = checkSkip
 		c.Detail = "the webui container is not running"
@@ -1056,7 +1056,7 @@ func declaredAddressCheck(env HostEnv, d *declaredNetworking) HostCheck {
 	if want == nil {
 		c.Status = checkFail
 		c.Detail = "declared IPv6 bootServerIp is not a valid address: " + d.BootServerIP
-		c.Hint = "fix spec.networking.ipv6.bootServerIp and re-run kurrent init"
+		c.Hint = "fix spec.networking.ipv6.bootServerIp and re-run hexchora init"
 		return c
 	}
 	if !env.hasTool("ip") {
@@ -1185,7 +1185,7 @@ func dnsmasqIPv6Check(env HostEnv, root string) HostCheck {
 	if len(missing) > 0 {
 		c.Status = checkFail
 		c.Detail = "rendered dnsmasq.conf is missing IPv6 services: " + strings.Join(missing, ", ")
-		c.Hint = "run kurrent init to render dnsmasq.conf from spec.networking"
+		c.Hint = "run hexchora init to render dnsmasq.conf from spec.networking"
 		return c
 	}
 	c.Status = checkOK
@@ -1272,13 +1272,13 @@ func tlsSnippetCheck(env HostEnv) HostCheck {
 		if err != nil {
 			c.Status = checkFail
 			c.Detail = "missing " + path
-			c.Hint = "run kurrent init to render spec.crypto"
+			c.Hint = "run hexchora init to render spec.crypto"
 			return c
 		}
 		if !fi.Mode().IsRegular() || fi.Mode().Perm()&0o022 != 0 {
 			c.Status = checkFail
 			c.Detail = fmt.Sprintf("%s is not a regular file with safe permissions (mode=%04o)", path, uint32(fi.Mode().Perm()))
-			c.Hint = "run kurrent init to rewrite the rendered TLS snippets"
+			c.Hint = "run hexchora init to rewrite the rendered TLS snippets"
 			return c
 		}
 	}
@@ -1291,7 +1291,7 @@ func tlsSnippetCheck(env HostEnv) HostCheck {
 // 当前用户；记录存在且可解析。未配置状态根时显式 SKIP（--strict 视为失败）。
 func deploymentChecks(env HostEnv, root string) []HostCheck {
 	if !env.DeploymentChecked {
-		const detail = "not checked: no state root configured (pass --state-dir or set KURRENT_STATE_DIR)"
+		const detail = "not checked: no state root configured (pass --state-dir or set HEXCHORA_STATE_DIR)"
 		return []HostCheck{
 			{ID: "control.state-root", Title: "state root outside the repository", Status: checkSkip, Detail: detail},
 			{ID: "control.Deployment-record", Title: "deployment record", Status: checkSkip, Detail: detail},
@@ -1311,7 +1311,7 @@ func deploymentChecks(env HostEnv, root string) []HostCheck {
 	case insideRepo:
 		c.Status = checkFail
 		c.Detail = stateRoot + " is inside the checkout"
-		c.Hint = "pass --state-dir with a path outside the repository (default ~/.local/state/kurrent)"
+		c.Hint = "pass --state-dir with a path outside the repository (default ~/.local/state/hexchora)"
 	case statErr != nil:
 		c.Status = checkSkip
 		c.Detail = "not initialized: " + stateRoot
@@ -1325,7 +1325,7 @@ func deploymentChecks(env HostEnv, root string) []HostCheck {
 		}
 		if st, ok := fi.Sys().(*syscall.Stat_t); ok && int(st.Uid) != env.uidValue() {
 			c.Status = checkFail
-			c.Detail = fmt.Sprintf("%s is owned by uid %d (kurrent runs as uid %d)", stateRoot, st.Uid, env.uidValue())
+			c.Detail = fmt.Sprintf("%s is owned by uid %d (hexchora runs as uid %d)", stateRoot, st.Uid, env.uidValue())
 			c.Hint = fmt.Sprintf("sudo chown -R \"$(id -u):$(id -g)\" %s", stateRoot)
 		}
 	}
@@ -1335,11 +1335,11 @@ func deploymentChecks(env HostEnv, root string) []HostCheck {
 	case env.DeploymentErr != "":
 		r.Status = checkFail
 		r.Detail = env.DeploymentErr
-		r.Hint = "remove ~/.kurrent/deployment.yaml and re-run kurrent init"
+		r.Hint = "remove ~/.hexchora/deployment.yaml and re-run hexchora init"
 	case env.Deployment == nil:
 		r.Status = checkWarn
 		r.Detail = "no deployment record (<state>/deployment.yaml)"
-		r.Hint = "run kurrent init (or --adopt-state for a legacy deployment)"
+		r.Hint = "run hexchora init (or --adopt-state for a legacy deployment)"
 	default:
 		r.Status = checkOK
 		r.Detail = fmt.Sprintf("repo=%s state=%s status=%s", env.Deployment.RepoRoot, env.Deployment.StateDir, env.Deployment.Status)
@@ -1360,7 +1360,7 @@ func credentialChecks(env HostEnv, root string) []HostCheck {
 	var checks []HostCheck
 	paths := []string{
 		filepath.Join(stateDir, "pki", "ca"),
-		filepath.Join(stateDir, "kurrent.db"),
+		filepath.Join(stateDir, "hexchora.db"),
 		filepath.Join(stateDir, "audit.db"),
 		filepath.Join(stateDir, "admin.conf"),
 	}
@@ -1430,11 +1430,11 @@ func masterKeyChecks(env HostEnv, root string) []HostCheck {
 	case keyPath == "":
 		c.Status = checkFail
 		c.Detail = "cannot determine the CA master key path"
-		c.Hint = "set KURRENT_CA_MASTER_KEY_FILE or run kurrent init"
+		c.Hint = "set HEXCHORA_CA_MASTER_KEY_FILE or run hexchora init"
 	case err != nil:
 		c.Status = checkFail
 		c.Detail = "missing or unreadable: " + keyPath
-		c.Hint = "run kurrent init to generate the CA master key (keep an offline backup)"
+		c.Hint = "run hexchora init to generate the CA master key (keep an offline backup)"
 	default:
 		mode := fi.Mode().Perm()
 		data, readErr := env.read(keyPath)
@@ -1464,7 +1464,7 @@ func masterKeyChecks(env HostEnv, root string) []HostCheck {
 		!strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
 		placement.Status = checkFail
 		placement.Detail = fmt.Sprintf("%s is inside the state root %s", keyPath, stateRoot)
-		placement.Hint = "move the master key outside the state root and set KURRENT_CA_MASTER_KEY_FILE"
+		placement.Hint = "move the master key outside the state root and set HEXCHORA_CA_MASTER_KEY_FILE"
 	} else {
 		placement.Status = checkOK
 		placement.Detail = keyPath + " is outside " + stateRoot

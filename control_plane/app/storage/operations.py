@@ -14,7 +14,7 @@ _CATEGORY_EXPR = """CASE
     ELSE 'other' END"""
 
 # 当前请求身份（认证器链写入）：record 自动附加 actor，无认证上下文记空。
-current_actor: contextvars.ContextVar[str] = contextvars.ContextVar("kurrent_actor", default="")
+current_actor: contextvars.ContextVar[str] = contextvars.ContextVar("hexchora_actor", default="")
 
 
 def record(op: str, status: str, conn=None, **extra) -> dict:

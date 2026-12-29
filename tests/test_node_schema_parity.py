@@ -35,7 +35,7 @@ def _load_module(path: Path, package: str):
 
 def _valid_node() -> dict:
     return {
-        "apiVersion": "kurrent.io/v1",
+        "apiVersion": "hexchora.io/v1",
         "kind": "NodeConfiguration",
         "spec": {
             "agent": {
@@ -43,7 +43,7 @@ def _valid_node() -> dict:
                 "storagerIp": "192.168.1.10",
                 "advertiseUrl": "https://10.0.0.1:4840",
                 "diskDir": "/data/storager_img",
-                "nqnBase": "nqn.2026-07.com.kurrent",
+                "nqnBase": "nqn.2026-12.com.hexchora",
             },
             "controlPlane": {"url": "https://10.0.0.1"},
         },
@@ -52,59 +52,59 @@ def _valid_node() -> dict:
 
 CORPUS = [
     _valid_node(),
-    {**_valid_node(), "apiVersion": "kurrent.io/v2"},
+    {**_valid_node(), "apiVersion": "hexchora.io/v2"},
     {**_valid_node(), "kind": "Other"},
     {**_valid_node(), "metadata": {"name": "3f2a9c1d8b7e"}},
     {**_valid_node(), "metadata": {"remark": "production storage"}},
     {**_valid_node(), "spec": {"agent": {"storagerIp": "192.168.1.10",
-                                        "diskDir": "/x", "nqnBase": "nqn.2026-07.com.x"}}},
+                                        "diskDir": "/x", "nqnBase": "nqn.2026-12.com.x"}}},
     {**_valid_node(), "spec": {"agent": {"storagerIp": "192.168.1.10",
-                                        "diskDir": "relative", "nqnBase": "nqn.2026-07.com.x"},
+                                        "diskDir": "relative", "nqnBase": "nqn.2026-12.com.x"},
                               "controlPlane": {"url": "https://10.0.0.1"}}},
     {**_valid_node(), "spec": {"agent": {"storagerIp": "192.168.1.10",
                                         "diskDir": "/x", "nqnBase": "bad"},
                               "controlPlane": {"url": "https://10.0.0.1"}}},
     {**_valid_node(), "spec": {"agent": {"storagerIp": "192.168.1.10",
-                                        "diskDir": "/x", "nqnBase": "nqn.2026-07.com.x",
+                                        "diskDir": "/x", "nqnBase": "nqn.2026-12.com.x",
                                         "unknownField": 1},
                               "controlPlane": {"url": "https://10.0.0.1"}}},
     {**_valid_node(), "spec": {"agent": {"storagerIp": "192.168.1.10",
-                                        "diskDir": "/x", "nqnBase": "nqn.2026-07.com.x"},
+                                        "diskDir": "/x", "nqnBase": "nqn.2026-12.com.x"},
                               "controlPlane": {"url": "ftp://10.0.0.1"}}},
     {**_valid_node(), "spec": {"agent": {"storagerIp": "host.docker.internal",
-                                        "diskDir": "/x", "nqnBase": "nqn.2026-07.com.x"},
+                                        "diskDir": "/x", "nqnBase": "nqn.2026-12.com.x"},
                               "controlPlane": {"url": "https://10.0.0.1"}}},
-    {**_valid_node(), "spec": {"agent": {"diskDir": "/x", "nqnBase": "nqn.2026-07.com.x"},
+    {**_valid_node(), "spec": {"agent": {"diskDir": "/x", "nqnBase": "nqn.2026-12.com.x"},
                               "controlPlane": {"url": "https://10.0.0.1"}}},
     {**_valid_node(), "spec": {"agent": {"backend": "stgt", "diskDir": "/x",
-                                        "nqnBase": "nqn.2026-07.com.x"},
+                                        "nqnBase": "nqn.2026-12.com.x"},
                               "controlPlane": {"url": "https://10.0.0.1"}}},
     {**_valid_node(), "spec": {"agent": {"backend": "lio", "diskDir": "/x",
-                                        "nqnBase": "nqn.2026-07.com.x"},
+                                        "nqnBase": "nqn.2026-12.com.x"},
                               "controlPlane": {"url": "https://10.0.0.1"}}},
     {**_valid_node(), "spec": {"agent": {"storagerIp": "fe80::1%eth0",
-                                        "diskDir": "/x", "nqnBase": "nqn.2026-07.com.x"},
+                                        "diskDir": "/x", "nqnBase": "nqn.2026-12.com.x"},
                               "controlPlane": {"url": "https://10.0.0.1"}}},
     {**_valid_node(), "spec": {"agent": {"storagerIp": "::ffff:192.168.1.10",
-                                        "diskDir": "/x", "nqnBase": "nqn.2026-07.com.x"},
+                                        "diskDir": "/x", "nqnBase": "nqn.2026-12.com.x"},
                               "controlPlane": {"url": "https://10.0.0.1"}}},
     {**_valid_node(), "spec": {"agent": {"storagerIp": "2001:db8::10",
-                                        "diskDir": "/x", "nqnBase": "nqn.2026-07.com.x"},
+                                        "diskDir": "/x", "nqnBase": "nqn.2026-12.com.x"},
                               "controlPlane": {"url": "https://10.0.0.1"}}},
     {**_valid_node(), "spec": {"agent": {"storagerIp": "fd00::10",
-                                        "diskDir": "/x", "nqnBase": "nqn.2026-07.com.x"},
+                                        "diskDir": "/x", "nqnBase": "nqn.2026-12.com.x"},
                               "controlPlane": {"url": "https://10.0.0.1"}}},
     {**_valid_node(), "spec": {"agent": {"storagerIp": "::",
-                                        "diskDir": "/x", "nqnBase": "nqn.2026-07.com.x"},
+                                        "diskDir": "/x", "nqnBase": "nqn.2026-12.com.x"},
                               "controlPlane": {"url": "https://10.0.0.1"}}},
     {**_valid_node(), "spec": {"agent": {"storagerIp": "::1",
-                                        "diskDir": "/x", "nqnBase": "nqn.2026-07.com.x"},
+                                        "diskDir": "/x", "nqnBase": "nqn.2026-12.com.x"},
                               "controlPlane": {"url": "https://10.0.0.1"}}},
     {**_valid_node(), "spec": {"agent": {"storagerIp": "fe80::1",
-                                        "diskDir": "/x", "nqnBase": "nqn.2026-07.com.x"},
+                                        "diskDir": "/x", "nqnBase": "nqn.2026-12.com.x"},
                               "controlPlane": {"url": "https://10.0.0.1"}}},
     {**_valid_node(), "spec": {"agent": {"storagerIp": "ff02::1",
-                                        "diskDir": "/x", "nqnBase": "nqn.2026-07.com.x"},
+                                        "diskDir": "/x", "nqnBase": "nqn.2026-12.com.x"},
                               "controlPlane": {"url": "https://10.0.0.1"}}},
 ]
 
@@ -131,27 +131,27 @@ def _outcome(model, data: dict):
 
 @pytest.fixture(scope="module")
 def schemas(tmp_path_factory):
-    agent = _load_module(AGENT_SCHEMA, "kurrent_parity_agent")
+    agent = _load_module(AGENT_SCHEMA, "hexchora_parity_agent")
     state = tmp_path_factory.mktemp("node")
-    config_file = state / "kurrent.yaml"
+    config_file = state / "hexchora.yaml"
     config_file.write_text(yaml.safe_dump(_valid_node(), allow_unicode=True), encoding="utf-8")
     node_id_file = state / "agent.id"
     node_id_file.write_text("3f2a9c1d8b7e\n", encoding="utf-8")
-    old_config = os.environ.get("KURRENT_CONFIG_FILE")
-    old_id = os.environ.get("KURRENT_NODE_ID_FILE")
-    os.environ["KURRENT_CONFIG_FILE"] = str(config_file)
-    os.environ["KURRENT_NODE_ID_FILE"] = str(node_id_file)
+    old_config = os.environ.get("HEXCHORA_CONFIG_FILE")
+    old_id = os.environ.get("HEXCHORA_NODE_ID_FILE")
+    os.environ["HEXCHORA_CONFIG_FILE"] = str(config_file)
+    os.environ["HEXCHORA_NODE_ID_FILE"] = str(node_id_file)
     try:
-        nvmet = _load_module(NVMET_CONFIG, "kurrent_parity_nvmet")
+        nvmet = _load_module(NVMET_CONFIG, "hexchora_parity_nvmet")
     finally:
         if old_config is None:
-            os.environ.pop("KURRENT_CONFIG_FILE", None)
+            os.environ.pop("HEXCHORA_CONFIG_FILE", None)
         else:
-            os.environ["KURRENT_CONFIG_FILE"] = old_config
+            os.environ["HEXCHORA_CONFIG_FILE"] = old_config
         if old_id is None:
-            os.environ.pop("KURRENT_NODE_ID_FILE", None)
+            os.environ.pop("HEXCHORA_NODE_ID_FILE", None)
         else:
-            os.environ["KURRENT_NODE_ID_FILE"] = old_id
+            os.environ["HEXCHORA_NODE_ID_FILE"] = old_id
     return agent, nvmet
 
 
@@ -170,13 +170,13 @@ def test_validation_outcomes_identical(schemas):
 
 def test_node_and_control_plane_yaml_examples_validate(schemas):
     agent, nvmet = schemas
-    node_doc = yaml.safe_load((ROOT / "storager" / "kurrent.yaml.example").read_text(encoding="utf-8"))
+    node_doc = yaml.safe_load((ROOT / "storager" / "hexchora.yaml.example").read_text(encoding="utf-8"))
     assert _outcome(agent.NodeConfiguration, node_doc) == ("ok", [])
     assert _outcome(nvmet.NodeConfiguration, node_doc) == ("ok", [])
 
     from control_plane.app.core.config_schema import ControlPlaneConfiguration
     cp_doc = yaml.safe_load(
-        (ROOT / "control_plane" / "kurrent.yaml.example").read_text(encoding="utf-8"))
+        (ROOT / "control_plane" / "hexchora.yaml.example").read_text(encoding="utf-8"))
     cp = ControlPlaneConfiguration.model_validate(cp_doc)
     assert cp.spec.networking.interface == "enp3s0"
     assert cp.spec.networking.ipv4 is not None

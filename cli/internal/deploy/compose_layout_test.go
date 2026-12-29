@@ -83,16 +83,16 @@ func TestRootComposePinsProjectAndStateRoot(t *testing.T) {
 					t.Errorf("%s still mounts legacy in-repository state: %s", service, volume)
 				}
 			}
-			if strings.Contains(source, "KURRENT_STATE_DIR") || strings.Contains(source, "KURRENT_NODE_STATE_DIR") || strings.Contains(source, "KURRENT_CP_CA_FILE") {
+			if strings.Contains(source, "HEXCHORA_STATE_DIR") || strings.Contains(source, "HEXCHORA_NODE_STATE_DIR") || strings.Contains(source, "HEXCHORA_CP_CA_FILE") {
 				stateMounts++
 			}
 			if strings.Contains(volume, "/app/state") || strings.Contains(volume, "/app/bootstrap") || strings.Contains(volume, "/app/dnsmasq") {
-				if !strings.Contains(source, "${KURRENT_STATE_DIR") {
-					t.Errorf("%s state mount is not sourced from KURRENT_STATE_DIR: %s", service, volume)
+				if !strings.Contains(source, "${HEXCHORA_STATE_DIR") {
+					t.Errorf("%s state mount is not sourced from HEXCHORA_STATE_DIR: %s", service, volume)
 				}
 			}
-			if strings.Contains(volume, "/etc/kurrent/kurrent.yaml") && !strings.Contains(source, "${KURRENT_CONFIG_FILE") {
-				t.Errorf("%s declaration mount is not sourced from KURRENT_CONFIG_FILE: %s", service, volume)
+			if strings.Contains(volume, "/etc/hexchora/hexchora.yaml") && !strings.Contains(source, "${HEXCHORA_CONFIG_FILE") {
+				t.Errorf("%s declaration mount is not sourced from HEXCHORA_CONFIG_FILE: %s", service, volume)
 			}
 		}
 	}
@@ -103,13 +103,13 @@ func TestRootComposePinsProjectAndStateRoot(t *testing.T) {
 
 func TestControlPlaneMountsMasterKeyReadOnly(t *testing.T) {
 	doc := readCompose(t, filepath.Join("..", "..", "..", "docker-compose.yml"))
-	control, ok := doc.Services["kurrent-control-plane"]
+	control, ok := doc.Services["hexchora-control-plane"]
 	if !ok {
-		t.Fatal("kurrent-control-plane service is missing")
+		t.Fatal("hexchora-control-plane service is missing")
 	}
 	foundEnv := false
 	for _, entry := range control.Environment {
-		if entry == "KURRENT_CP_CA_MASTER_KEY_FILE=/run/secrets/ca-master.key" {
+		if entry == "HEXCHORA_CP_CA_MASTER_KEY_FILE=/run/secrets/ca-master.key" {
 			foundEnv = true
 		}
 	}
@@ -119,16 +119,16 @@ func TestControlPlaneMountsMasterKeyReadOnly(t *testing.T) {
 	foundMount := false
 	for _, volume := range control.Volumes {
 		parts := splitVolume(volume)
-		if len(parts) == 3 && parts[0] == "${KURRENT_CA_MASTER_KEY_FILE:?run kurrent init to provide the CA master key}" &&
+		if len(parts) == 3 && parts[0] == "${HEXCHORA_CA_MASTER_KEY_FILE:?run hexchora init to provide the CA master key}" &&
 			parts[1] == "/run/secrets/ca-master.key" && parts[2] == "ro" {
 			foundMount = true
 		}
 	}
 	if !foundMount {
-		t.Fatalf("control-plane does not mount KURRENT_CA_MASTER_KEY_FILE read-only: %v", control.Volumes)
+		t.Fatalf("control-plane does not mount HEXCHORA_CA_MASTER_KEY_FILE read-only: %v", control.Volumes)
 	}
 	for service, svc := range doc.Services {
-		if service == "kurrent-control-plane" {
+		if service == "hexchora-control-plane" {
 			continue
 		}
 		for _, volume := range svc.Volumes {
@@ -163,27 +163,27 @@ func TestStorageComposePinsProjectAndNodeState(t *testing.T) {
 				}
 			}
 		}
-		for _, dest := range []string{"/etc/kurrent/state", "/etc/kurrent/bootstrap", "/etc/kurrent/pki", "/etc/kurrent/cp-ca.crt", "/var/log/kurrent"} {
+		for _, dest := range []string{"/etc/hexchora/state", "/etc/hexchora/bootstrap", "/etc/hexchora/pki", "/etc/hexchora/cp-ca.crt", "/var/log/hexchora"} {
 			source, ok := destinations[dest]
 			if !ok {
 				t.Errorf("%s: missing mount for %s", file, dest)
 				continue
 			}
-			if dest == "/etc/kurrent/cp-ca.crt" {
-				if !strings.Contains(source, "${KURRENT_CP_CA_FILE") {
-					t.Errorf("%s: %s is not sourced from KURRENT_CP_CA_FILE: %s", file, dest, source)
+			if dest == "/etc/hexchora/cp-ca.crt" {
+				if !strings.Contains(source, "${HEXCHORA_CP_CA_FILE") {
+					t.Errorf("%s: %s is not sourced from HEXCHORA_CP_CA_FILE: %s", file, dest, source)
 				}
 				continue
 			}
-			if !strings.Contains(source, "${KURRENT_NODE_STATE_DIR") {
-				t.Errorf("%s: %s is not sourced from KURRENT_NODE_STATE_DIR: %s", file, dest, source)
+			if !strings.Contains(source, "${HEXCHORA_NODE_STATE_DIR") {
+				t.Errorf("%s: %s is not sourced from HEXCHORA_NODE_STATE_DIR: %s", file, dest, source)
 			}
 		}
 		if strings.Contains(file, "iscsi") {
 			source, ok := destinations["/etc/rtslib-fb-target/saveconfig.json"]
 			if !ok {
 				t.Errorf("%s: missing mount for /etc/rtslib-fb-target/saveconfig.json", file)
-			} else if !strings.Contains(source, "${KURRENT_NODE_STATE_DIR") ||
+			} else if !strings.Contains(source, "${HEXCHORA_NODE_STATE_DIR") ||
 				!strings.HasSuffix(source, "/lio-target/saveconfig.json") {
 				t.Errorf("%s: /etc/rtslib-fb-target/saveconfig.json is not sourced from the node state root: %s", file, source)
 			}

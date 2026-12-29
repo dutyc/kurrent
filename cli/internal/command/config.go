@@ -4,20 +4,20 @@
 // schema（python -m app.config_tool，stdin 传入候选文件），CLI 不维护第二套字段
 // 白名单；status 经已认证的 GET /config 读取运行态生效声明与派生件漂移。
 //
-//	kurrent config print init-defaults > control_plane/kurrent.yaml
-//	kurrent config print node-defaults  > storager/kurrent.yaml
-//	kurrent config validate [--node] [--config PATH] [--dir REPO]
-//	kurrent config show     [--node] [--config PATH] [--dir REPO]
-//	kurrent config status
+//	hexchora config print init-defaults > control_plane/hexchora.yaml
+//	hexchora config print node-defaults  > storager/hexchora.yaml
+//	hexchora config validate [--node] [--config PATH] [--dir REPO]
+//	hexchora config show     [--node] [--config PATH] [--dir REPO]
+//	hexchora config status
 package command
 
 import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"kurrent/cli/internal/cli"
-	"kurrent/cli/internal/cpapi"
-	"kurrent/cli/internal/deploy"
+	"hexchora/cli/internal/cli"
+	"hexchora/cli/internal/cpapi"
+	"hexchora/cli/internal/deploy"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -131,7 +131,7 @@ func configInspect(cmd string, p parsedArgs) error {
 			// Read-only declaration validation only needs non-empty compose interpolation values.
 			query = deploy.DeployQuery{
 				RepoRoot: root,
-				StateDir: filepath.Join(os.TempDir(), "kurrent-config-inspect"),
+				StateDir: filepath.Join(os.TempDir(), "hexchora-config-inspect"),
 			}
 		} else {
 			return err
@@ -140,9 +140,9 @@ func configInspect(cmd string, p parsedArgs) error {
 	switch kind {
 	case "ControlPlaneConfiguration":
 		composeDir = root
-		image = "kurrent-control-plane"
+		image = "hexchora-control-plane"
 		module = "app.core.config_tool"
-		label = "control_plane/kurrent.yaml"
+		label = "control_plane/hexchora.yaml"
 		project = query.Project()
 		buildEnv = query.ComposeEnv()
 	case "NodeConfiguration":
@@ -154,7 +154,7 @@ func configInspect(cmd string, p parsedArgs) error {
 		composeDir = filepath.Join(root, "storager", sub)
 		image = "storager-agent"
 		module = "app.config_tool"
-		label = "storager/kurrent.yaml"
+		label = "storager/hexchora.yaml"
 		project = query.StorageProject()
 		// compose 的 ${VAR:?} 在 build 阶段同样参与渲染；校验镜像不挂载这些路径，
 		// 只需满足插值（真实值由 join 在启动容器时注入）。
@@ -168,7 +168,7 @@ func configInspect(cmd string, p parsedArgs) error {
 			configFile, kind)
 	}
 
-	fmt.Fprintf(os.Stderr, "==> kurrent config %s: building the %s validation image\n", cmd, image)
+	fmt.Fprintf(os.Stderr, "==> hexchora config %s: building the %s validation image\n", cmd, image)
 	if err := composeRunStderr(composeDir, project, buildEnv, "build", image); err != nil {
 		return err
 	}
@@ -199,11 +199,11 @@ func resolveConfigFile(root, explicit string, node bool) (string, error) {
 	}
 	var path, template string
 	if node {
-		path = filepath.Join(root, "storager", "kurrent.yaml")
-		template = "kurrent config print node-defaults > storager/kurrent.yaml"
+		path = filepath.Join(root, "storager", "hexchora.yaml")
+		template = "hexchora config print node-defaults > storager/hexchora.yaml"
 	} else {
-		path = filepath.Join(root, "control_plane", "kurrent.yaml")
-		template = "kurrent config print init-defaults > control_plane/kurrent.yaml"
+		path = filepath.Join(root, "control_plane", "hexchora.yaml")
+		template = "hexchora config print init-defaults > control_plane/hexchora.yaml"
 	}
 	if _, err := os.Stat(path); err != nil {
 		return "", fmt.Errorf("declaration file does not exist: %s\nGenerate a template first and edit it: %s", path, template)
@@ -258,17 +258,17 @@ func runConfigTool(image, module, cmd string, configData []byte) (string, error)
 	return stdout.String(), nil
 }
 
-// cpDefaultsTemplate 控制面声明模板（与 control_plane/kurrent.yaml.example 同源）。
+// cpDefaultsTemplate 控制面声明模板（与 control_plane/hexchora.yaml.example 同源）。
 const cpDefaultsTemplate = `# Control-plane declarative configuration: all business policy lives in this file.
 # Container paths and container names belong to the deployment manifest (docker-compose.yml);
 # runtime state (registration window, etc.) lives in state/settings.json and is not declarative.
 # Runtime files are not committed: this template matches
-# ` + "`" + `kurrent config print init-defaults` + "`" + `. Generate or copy it as kurrent.yaml, edit it,
-# then run kurrent init to validate and start the control plane (.gitignore ignores kurrent.yaml).
-apiVersion: kurrent.io/v1
+# ` + "`" + `hexchora config print init-defaults` + "`" + `. Generate or copy it as hexchora.yaml, edit it,
+# then run hexchora init to validate and start the control plane (.gitignore ignores hexchora.yaml).
+apiVersion: hexchora.io/v1
 kind: ControlPlaneConfiguration
 metadata:
-  name: kurrent-cp
+  name: hexchora-cp
 spec:
   # PXE deployment network declaration:
   # the control plane renders dnsmasq.conf from this block at startup (the YAML is authoritative;
@@ -330,36 +330,36 @@ spec:
   agentTimeoutSec: 10
 `
 
-// nodeDefaultsTemplate 节点声明模板（与 storager/kurrent.yaml.example 同源）。
+// nodeDefaultsTemplate 节点声明模板（与 storager/hexchora.yaml.example 同源）。
 const nodeDefaultsTemplate = `# Node declarative configuration
 #
-# Authoritative source: this template matches ` + "`" + `kurrent config print node-defaults` + "`" + `.
-# Generate or copy it as storager/kurrent.yaml, then edit it (kurrent.yaml is not committed).
-# kurrent join <cp-url> --token <token> --agent-id <id> validates it and converges the agent
-# (the address and node id are carried by the printed command; join generates kurrent.yaml
+# Authoritative source: this template matches ` + "`" + `hexchora config print node-defaults` + "`" + `.
+# Generate or copy it as storager/hexchora.yaml, then edit it (hexchora.yaml is not committed).
+# hexchora join <cp-url> --token <token> --agent-id <id> validates it and converges the agent
+# (the address and node id are carried by the printed command; join generates hexchora.yaml
 # when missing). The agent and nvmet-host containers mount the same file
-# (/etc/kurrent/kurrent.yaml, read-only) and each loads its own spec subtree.
+# (/etc/hexchora/hexchora.yaml, read-only) and each loads its own spec subtree.
 #
 # Layering: this file declares node-level business configuration (data-plane parameters) only.
 # - Container paths (pki/cp-ca/logs/cache/disk mounts) and listen/internal addresses belong
 #   to the deployment manifest (docker-compose.yml); the application fixes mount targets in constants.
 # - Node identity is node state, not declaration: <state>/storager/state/agent.id holds the
-#   12 lowercase hex agent_id (written once by join from --agent-id, printed by kurrent token create).
+#   12 lowercase hex agent_id (written once by join from --agent-id, printed by hexchora token create).
 # - The nickname is owned by the control-plane ledger (agents.yml); edit it in the WebUI or CLI.
 # - Bootstrap credentials live in separate files under <state>/storager/bootstrap/: agent.token (bound to the
 #   node identity; written by join, single-use, 60 minutes) and nvmet-host.token (derived by the
 #   control plane when an agent enrolls with backend=nvmet and returned in the response; bound to
 #   agent_id, without knowing the backend in advance).
-# - diskDir = host storage path (declaration; join passes it to compose as the KURRENT_DISK_DIR
+# - diskDir = host storage path (declaration; join passes it to compose as the HEXCHORA_DISK_DIR
 #   interpolation variable for the mount source; no .env file is written).
 #
 # Validation semantics (pydantic v2): unknown fields are rejected (extra="forbid"), missing
 # required fields fail, defaults are injected, and path/NQN semantics are validated.
-# kurrent join and kurrent config validate use the same schema inside the agent image before
+# hexchora join and hexchora config validate use the same schema inside the agent image before
 # writing, so configuration errors do not wait for container startup.
-# The container path is fixed at /etc/kurrent/kurrent.yaml (KURRENT_CONFIG_FILE can override
+# The container path is fixed at /etc/hexchora/hexchora.yaml (HEXCHORA_CONFIG_FILE can override
 # it for test injection).
-apiVersion: kurrent.io/v1
+apiVersion: hexchora.io/v1
 kind: NodeConfiguration
 spec:
   agent:
@@ -368,7 +368,7 @@ spec:
     # Data-plane IP address (required for backend nvmet; IPv4 or IPv6 literal without a
     # zone id, e.g. 192.168.1.10 or fd00:80::10; join writes --storager-ip here)
     storagerIp: fd00:80::10
-    # Control-plane reachable address (enroll registers it as agents.yml base_url; kurrent join
+    # Control-plane reachable address (enroll registers it as agents.yml base_url; hexchora join
     # derives https://<cp-host>:4840 by default, preserving IPv6 brackets; edit this key for
     # NAT and similar cases; the agent listens on port 4840 under host networking)
     # advertiseUrl: https://[fd00:80::10]:4840
@@ -378,10 +378,10 @@ spec:
     # The control plane does not declare an NQN domain: both host NQN and disk NQN bases use
     # this field (reported through capabilities.base_nqn during enroll; the control plane
     # reassembles it from the disk NQN prefix)
-    nqnBase: nqn.2026-07.com.kurrent
+    nqnBase: nqn.2026-12.com.hexchora
   controlPlane:
     # Control-plane API endpoint (the mTLS target for agent/nvmet-host enroll/renew; points at
-    # the declared control-plane address; unrelated to the WebUI/nginx entry; kurrent join
+    # the declared control-plane address; unrelated to the WebUI/nginx entry; hexchora join
     # <cp-url> syncs the command address into this key, so a pre-filled value is allowed but
     # the command wins; IPv6 hosts must be bracketed, e.g. https://[fd00:80::2])
     url: https://[fd00:80::2]

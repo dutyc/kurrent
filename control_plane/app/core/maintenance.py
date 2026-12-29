@@ -5,7 +5,7 @@ nginx 只在启动/reload 时读取 ssl_crl；CRL 的 nextUpdate 是 7 天，而
 CRL 校验会拒绝全部客户端证书——管理面失联。这里按 spec.pki.crlRefreshHours
 （默认 12h，schema 约束小于 7 天）重签并 reload，保证长跑安全边界。
 
-间隔可用 KURRENT_CP_CRL_REFRESH_INTERVAL（秒）覆盖；<=0 关闭（测试环境）。
+间隔可用 HEXCHORA_CP_CRL_REFRESH_INTERVAL（秒）覆盖；<=0 关闭（测试环境）。
 """
 
 import logging
@@ -27,7 +27,7 @@ _last_retention = 0.0
 
 
 def refresh_interval_seconds() -> int:
-    raw = os.getenv("KURRENT_CP_CRL_REFRESH_INTERVAL")
+    raw = os.getenv("HEXCHORA_CP_CRL_REFRESH_INTERVAL")
     if raw is None:
         return int(settings.crl_refresh_hours) * 3600
     try:

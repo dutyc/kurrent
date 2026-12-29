@@ -14,7 +14,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"kurrent/cli/internal/fsx"
+	"hexchora/cli/internal/fsx"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -64,7 +64,7 @@ const MasterKeyBytes = 32
 func EnsureMasterKey(q DeployQuery) (string, error) {
 	path := q.MasterKeyFile()
 	if path == "" {
-		return "", fmt.Errorf("cannot determine the CA master key path (set KURRENT_CA_MASTER_KEY_FILE)")
+		return "", fmt.Errorf("cannot determine the CA master key path (set HEXCHORA_CA_MASTER_KEY_FILE)")
 	}
 	if pathWithin(path, q.StateDir) {
 		return "", fmt.Errorf("CA master key %s must be outside the state root %s", path, q.StateDir)
@@ -117,7 +117,7 @@ func AssertOwnedAndWritable(path string) error {
 		return fmt.Errorf("inspect %s: %w", path, err)
 	}
 	if st, ok := fi.Sys().(*syscall.Stat_t); ok && effectiveUID() != 0 && int(st.Uid) != effectiveUID() {
-		return fmt.Errorf("%s is owned by uid %d, but kurrent runs as uid %d; fix it with:\n  %s",
+		return fmt.Errorf("%s is owned by uid %d, but hexchora runs as uid %d; fix it with:\n  %s",
 			path, st.Uid, effectiveUID(), fmt.Sprintf(chownRemediation, path))
 	}
 	if err := syscall.Access(path, 0x2); err != nil { // W_OK
@@ -242,7 +242,7 @@ func AssertLegacyOwnership(paths []string) error {
 // dockerComposeReady 预检 docker CLI 与 compose v2 可用。
 func dockerComposeReady() error {
 	if _, err := exec.LookPath("docker"); err != nil {
-		return fmt.Errorf("docker is not installed or not on PATH (kurrent drives the deployment with docker compose)")
+		return fmt.Errorf("docker is not installed or not on PATH (hexchora drives the deployment with docker compose)")
 	}
 	cmd := exec.Command("docker", "compose", "version")
 	if err := cmd.Run(); err != nil {
@@ -328,7 +328,7 @@ func PreflightControlPlane(q DeployQuery, legacy legacyLayout, adopt bool) error
 		}
 	}
 	if effectiveUID() == 0 {
-		fmt.Fprintln(os.Stderr, "kurrent: running as root; management credentials are installed into /root/.kurrent")
+		fmt.Fprintln(os.Stderr, "hexchora: running as root; management credentials are installed into /root/.hexchora")
 	}
 	return nil
 }
@@ -845,7 +845,7 @@ func adoptNodePKIDir(src, dst string) error {
 		return err
 	}
 	if diverged {
-		fmt.Fprintf(os.Stderr, "kurrent: keeping existing node PKI %s (differs from legacy control-plane state)\n", dst)
+		fmt.Fprintf(os.Stderr, "hexchora: keeping existing node PKI %s (differs from legacy control-plane state)\n", dst)
 		return nil
 	}
 	for _, rel := range missing {

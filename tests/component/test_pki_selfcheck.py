@@ -45,7 +45,7 @@ def _name(cn: str):
     return x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn)])
 
 
-def _ca(cn: str = "kurrent-ca-nodes"):
+def _ca(cn: str = "hexchora-ca-nodes"):
     key = _key()
     now = dt.datetime.now(dt.timezone.utc)
     cert = (x509.CertificateBuilder().subject_name(_name(cn)).issuer_name(_name(cn))
@@ -168,7 +168,7 @@ def _client(mod, pki: Path, *, token=None, cp_base="https://cp", cp_ca=None):
 
 @pytest.fixture(autouse=True)
 def _enable_self_check(monkeypatch):
-    monkeypatch.setenv("KURRENT_PKI_SELF_CHECK", "1")
+    monkeypatch.setenv("HEXCHORA_PKI_SELF_CHECK", "1")
 
 
 @pytest.mark.parametrize("mod", MODULES)
@@ -333,7 +333,7 @@ def _san_client(mod, pki_dir, advertise_url=None):
 
 
 def test_serving_san_matches_current_identity(tmp_path, monkeypatch):
-    expected = {AGENT: "192.0.2.10", NVMET: "kurrent-nvmet-host"}
+    expected = {AGENT: "192.0.2.10", NVMET: "hexchora-nvmet-host"}
     for mod in (AGENT, NVMET):
         pki = _make_pki(tmp_path / mod.__name__, serving_sans=[expected[mod]])
         monkeypatch.setattr(mod.PkiClient, "_self_revoked", lambda self: False)
